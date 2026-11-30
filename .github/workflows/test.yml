@@ -385,7 +385,7 @@ jobs:
     strategy:
       max-parallel: 1
       matrix:
-        python_version: ['3.14']
+        python_version: ['3.11', '3.14']
 
     steps:
       - uses: actions/checkout@v7
