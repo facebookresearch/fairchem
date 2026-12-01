@@ -467,11 +467,6 @@ jobs:
               target_url: process.env.TARGET_URL,
             });
 
-      - if: ${{ github.event_name == 'workflow_run' }}
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
       # Merge-queue runs need a checkout for paths-filter to diff
       # the queue's merge commit against its base.
       - if: ${{ github.event_name == 'merge_group' }}
@@ -481,25 +476,32 @@ jobs:
 
       # On workflow_run the workflow definition comes from the
       # default branch (a PR cannot rewrite its own test gate).
-      # Detect changed files by diffing the PR head against the
-      # default branch, mirroring the paths-filter outputs below.
+      # List the PR's changed files with the compare API, so nothing
+      # from the PR is fetched, checked out or executed here, and
+      # mirror the paths-filter outputs below. The API lists at most
+      # 300 files; a larger PR is treated as editing .github/ (fail
+      # closed: no tests run until a maintainer dispatches them).
       - if: ${{ github.event_name == 'workflow_run' }}
         id: filter_wr
         env:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          git fetch origin "${{ github.event.repository.default_branch }}"
-          # Fetch the PR head by SHA: the checkout above only has branches
-          # and tags, so a fork PR's commit is otherwise missing. Nothing
-          # from the PR is checked out or executed here.
-          git fetch origin "$HEAD_SHA"
-          files=$(git diff --name-only "origin/${{ github.event.repository.default_branch }}...$HEAD_SHA")
+          files=$(gh api "repos/$REPO/compare/$DEFAULT_BRANCH...$HEAD_SHA" --jq '(.files // [])[].filename')
           echo "$files"
+          count=$(grep -c . <<< "$files" || true)
+          too_many=false
+          if [ "$count" -ge 300 ]; then
+            echo "PR changes $count+ files; cannot verify it leaves .github/ untouched."
+            too_many=true
+          fi
           hit() { grep -qE "$1" <<< "$files"; }
           {
-            hit '^\.github/' && echo "github-changed=true" || echo "github-changed=false"
+            if [ "$too_many" = true ] || hit '^\.github/'; then echo "github-changed=true"; else echo "github-changed=false"; fi
             if hit '^(pyproject\.toml|uv\.lock|ruff\.toml|\.github/workflows/test\.yml|\.github/workflows/_test-package\.yml|packages/fairchem-core/tests/integration/requirements\.txt)$'; then echo "shared=true"; else echo "shared=false"; fi
             if hit '^packages/fairchem-core/'; then echo "core=true"; else echo "core=false"; fi
             if hit '^packages/fairchem-data/fairchem-data-oc/'; then echo "data-oc=true"; else echo "data-oc=false"; fi
