@@ -25,19 +25,24 @@ This page has six parts:
 
 ### Install and log in
 
-Run every command from the repository root. Install the package, and log in to
-Hugging Face with an account that has access to the
-[UMA model](https://huggingface.co/facebook/UMA):
+The suite runs only from a git checkout of fairchem. It is not part of the
+published `fairchem-core` package, so `pip install fairchem-core` does not
+include it. Clone the repository, install `fairchem-core` from the clone in
+editable mode, and log in to Hugging Face with an account that has access to the
+[UMA model](https://huggingface.co/facebook/UMA). Run every later command from
+the repository root:
 
 ```bash
+git clone https://github.com/facebookresearch/fairchem.git
+cd fairchem
 pip install -e 'packages/fairchem-core[dev,extras]'
 hf auth login
 ```
 
 Artifacts go to `regression-artifacts/` in your checkout (ignored by git), so
 the checkout must be on a filesystem that SLURM compute nodes can read. The
-suite finds the checkout from the package it imports, so install it editable as
-above. The suite is not part of the published `fairchem-core` wheel.
+suite finds the checkout from the package it imports, so install with `-e` as
+above; an install without `-e` does not contain the suite.
 
 Fast and full checks grade against the checkpoint's published baseline on
 Hugging Face. See [Select a baseline](#select-a-baseline) to use another one.
