@@ -149,7 +149,7 @@ def test_mapped_baseline_runs_every_task_and_nve_shard_on_the_mapped_head(
 
 
 def test_resume_submits_only_missing_runs(tmp_path, slurm, monkeypatch):
-    status = baseline_status(tmp_path / "artifacts", "full")
+    status = baseline_status(tmp_path / "artifacts", SUITES)
     complete = {
         "state": "complete",
         "identity": {

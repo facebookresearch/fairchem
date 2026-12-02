@@ -47,7 +47,11 @@ from regression_suite.spec.schema import (
     HistogramSpec,
     RegressionSchemaError,
 )
-from regression_suite.suites import CAMPAIGN_SUITES, load_suite
+from regression_suite.suites import (
+    CAMPAIGN_SUITES,
+    STANDARD_SUITES,
+    load_suite,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -274,23 +278,24 @@ def _software_and_hardware(
 def finalize_baseline(
     artifact_dir: str | Path,
     *,
-    campaign: str = "standard",
+    suites: Sequence[str] = STANDARD_SUITES,
     safety_factor: float = 2.0,
     overwrite: bool = False,
     output: str = "baseline.json",
     sealed: str | Path | None = None,
 ) -> dict[str, Any]:
     """
-    Validate calibration and independent verification runs and write a baseline.
+    Validate the calibration and independent verification runs of ``suites``
+    and write a baseline.
 
-    An existing baseline is only extended, for example from the standard to the
-    full campaign, unless ``overwrite`` is set. Given ``sealed``, the baseline
-    and every run it references are also packed into that single file. Runs
-    of a smoke-scope campaign are refused before anything is written.
+    An existing baseline is only extended with more suites, for example from
+    the standard to the full campaign, unless ``overwrite`` is set. Given
+    ``sealed``, the baseline and every run it references are also packed into
+    that single file. Runs of a smoke-scope campaign are refused before
+    anything is written.
     """
     artifact_root = Path(artifact_dir).resolve()
     output_path = artifact_root / output
-    suites = CAMPAIGN_SUITES[campaign]
     existing_baseline = None
     if output_path.exists() and not overwrite:
         existing_baseline = load_baseline(output_path)
@@ -450,10 +455,11 @@ def finalize_baseline(
             f"independent verification failed {len(verification_failures)} "
             "check(s):\n" + "\n".join(verification_failures)
         )
+    campaigns = {frozenset(chosen): name for name, chosen in CAMPAIGN_SUITES.items()}
     payload = {
         "schema": BASELINE_SCHEMA,
         "schema_version": BASELINE_SCHEMA_VERSION,
-        "campaign": campaign,
+        "campaign": campaigns.get(frozenset(suites), "partial"),
         "created_at": datetime.datetime.now(datetime.UTC).isoformat(),
         **campaign_identity,
         **_software_and_hardware(

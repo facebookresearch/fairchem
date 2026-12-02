@@ -46,7 +46,10 @@ from regression_suite.execution.runner import (
     run_suite,
     task_config,
 )
-from regression_suite.execution.settings import selected_suites
+from regression_suite.execution.settings import (
+    off_domain_skips,
+    selected_suites,
+)
 from regression_suite.execution.source import (
     call_in_source,
     clean_commit,
@@ -170,12 +173,12 @@ def _run_task(
 def _finalize_baseline_job(
     artifact_dir: str,
     *,
-    campaign: str,
+    suites: Sequence[str],
     current_link: str | None,
     wandb: WandBReportSettings | None = None,
 ) -> str:
     sealed = sealed_baseline_path(artifact_dir)
-    baseline = finalize_baseline(artifact_dir, campaign=campaign, sealed=sealed)
+    baseline = finalize_baseline(artifact_dir, suites=suites, sealed=sealed)
     if current_link:
         point_current_baseline(sealed, current_link)
     for profile, _tier in PROFILE_TIERS:
@@ -205,12 +208,16 @@ def candidate_run_report(candidate_dir: str | Path) -> dict[str, Any]:
     Build the report of a launched candidate from its launch manifest.
     """
     manifest = load_candidate_launch_manifest(candidate_dir)
-    selected = list(manifest["selected_suites"])
+    skipped = manifest.get("skipped_suites", {})
+    reported = {*manifest["selected_suites"], *skipped}
     return build_candidate_report(
         manifest["baseline_dir"],
         candidate_dir,
         candidate_profile=manifest["profile_config"],
-        suites=selected if selected != manifest["supported_suites"] else None,
+        suites=None
+        if reported == set(manifest["supported_suites"])
+        else sorted(reported),
+        skipped=skipped,
     )
 
 
@@ -295,14 +302,33 @@ def _fragment_state(path: Path, task: SuiteTask, scope: str) -> dict[str, Any]:
     return {"state": "complete", "identity": identity}
 
 
+def launched_suites(artifact_dir: str | Path) -> tuple[str, ...]:
+    """
+    Return the suites of a baseline's submitted launches, in suite order.
+
+    Dry runs and submissions that failed before starting a job do not count.
+    A local launch whose task or finalizer failed counts, since its jobs ran.
+    Launches recorded before baselines could select suites ran their whole
+    campaign.
+    """
+    launched = set()
+    for path in Path(artifact_dir).expanduser().glob("launches/*/launch.json"):
+        manifest = load_json(path)
+        if manifest.get("status") == "submitted" or manifest_job_ids(manifest):
+            launched.update(
+                manifest.get("suites") or CAMPAIGN_SUITES[manifest["campaign"]]
+            )
+    return tuple(suite for suite in SUITES if suite in launched)
+
+
 def baseline_status(
-    artifact_dir: str | Path, campaign: str, scope: str = "full"
+    artifact_dir: str | Path, suites: Sequence[str], scope: str = "full"
 ) -> dict[str, Any]:
     """
-    Inspect a baseline's saved runs without submitting or running inference.
+    Inspect a baseline's saved runs of ``suites`` without submitting or
+    running inference.
     """
     root = Path(artifact_dir).expanduser().resolve()
-    suites = CAMPAIGN_SUITES[campaign]
     fragments = {
         role: {
             f"{task.suite}/{task.profile}": _fragment_state(
@@ -513,6 +539,7 @@ def launch_baseline(
     current_link: str | None = None,
     wandb: WandBReportSettings | None = None,
     map_tasks_to: str | None = None,
+    suites: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """
     Submit or dry-run every missing task of a resumable baseline campaign.
@@ -525,12 +552,27 @@ def launch_baseline(
     returning. Every task runs on ``device``, and together the tasks run
     every case. With ``map_tasks_to``, one of the checkpoint's datasets,
     every case runs on that dataset's head, and the baseline's checks
-    inherit the mapping.
+    inherit the mapping; campaign suites that the mapping moves off-domain
+    are skipped. Named ``suites`` replace the campaign's and always run. A
+    baseline keeps the suites of its earlier submitted launches, so a later
+    launch can add suites to it.
     """
     commit = clean_commit(repo_dir, "baseline")
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
     root = Path(artifact_dir).expanduser().resolve()
-    status = baseline_status(root, campaign)
+    chosen = SUITES if suites else CAMPAIGN_SUITES[campaign]
+    for profile, _tier in PROFILE_TIERS:
+        chosen = selected_suites(suites, profile, chosen, map_tasks_to)
+    launched = launched_suites(root)
+    selected = tuple(suite for suite in SUITES if suite in chosen or suite in launched)
+    skipped = {
+        suite: reason
+        for suite, reason in off_domain_skips(
+            suites, CAMPAIGN_SUITES[campaign], map_tasks_to
+        ).items()
+        if suite not in selected
+    }
+    status = baseline_status(root, selected)
     baseline = status["baseline"]
     if baseline["state"] in {"complete", "partial"}:
         if baseline["scope"] == "smoke":
@@ -554,8 +596,10 @@ def launch_baseline(
                 "artifact_dir": str(root),
                 "baseline_id": baseline["baseline_id"],
                 "map_tasks_to": map_tasks_to,
+                "suites": list(selected),
+                "skipped_suites": skipped,
             }
-    check_task_map(checkpoint, map_tasks_to, CAMPAIGN_SUITES[campaign])
+    check_task_map(checkpoint, map_tasks_to, selected)
     root.mkdir(parents=True, exist_ok=True)
     fragments = {
         f"{role}/{key}": state
@@ -611,7 +655,7 @@ def launch_baseline(
             role,
             [
                 task
-                for task in baseline_tasks(role, CAMPAIGN_SUITES[campaign])
+                for task in baseline_tasks(role, selected)
                 if f"{role}/{task.suite}/{task.profile}" in missing
                 and task.suite not in pinned_suites
             ],
@@ -649,6 +693,8 @@ def launch_baseline(
             "checkpoint_id": checkpoint_id,
             "seed": _BASELINE_SEED,
             "map_tasks_to": map_tasks_to,
+            "suites": list(selected),
+            "skipped_suites": skipped,
         },
         submit=submit and has_work,
         repo_dir=repo_dir,
@@ -658,7 +704,7 @@ def launch_baseline(
             functools.partial(
                 _finalize_baseline_job,
                 str(root),
-                campaign=campaign,
+                suites=selected,
                 current_link=current_link,
                 wandb=wandb,
             )
@@ -712,7 +758,9 @@ def launch_candidate(
     baseline = check_baseline(baseline_root)
     config = profile_config(profile)
     baseline_suites = tuple(suite for suite in SUITES if suite in baseline["suites"])
-    selected = selected_suites(suites, profile, baseline_suites)
+    supported = selected_suites(None, profile, baseline_suites)
+    map_tasks_to = baseline.get("map_tasks_to")
+    selected = selected_suites(suites, profile, baseline_suites, map_tasks_to)
     checkpoint, checkpoint_id = resolve_baseline_checkpoint(
         baseline, checkpoint, checkpoint_id
     )
@@ -740,11 +788,12 @@ def launch_candidate(
             "checkpoint": checkpoint,
             "checkpoint_id": checkpoint_id,
             "seed": baseline["seed"],
-            "map_tasks_to": baseline.get("map_tasks_to"),
+            "map_tasks_to": map_tasks_to,
             "profile": label,
             "profile_config": profile,
             "selected_suites": list(selected),
-            "supported_suites": list(selected_suites(None, profile, baseline_suites)),
+            "supported_suites": list(supported),
+            "skipped_suites": off_domain_skips(suites, supported, map_tasks_to),
         },
         submit=submit,
         repo_dir=repo_dir,

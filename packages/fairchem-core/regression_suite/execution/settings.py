@@ -21,7 +21,7 @@ from regression_suite.spec.profiles import (
     unsupported_suites_for_profile,
 )
 from regression_suite.spec.schema import CommandError
-from regression_suite.suites import SUITES
+from regression_suite.suites import SUITES, load_suite
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -90,20 +90,57 @@ def resolve_device(device: str, run_on: str, *, source: str = "--device cuda") -
     return device
 
 
+def off_domain_skips(
+    configured: Sequence[str] | None,
+    available: Sequence[str],
+    map_tasks_to: str | None,
+) -> dict[str, str]:
+    """
+    Return the available suites that a run mapping every case to
+    ``map_tasks_to`` skips by default, each with the reason to show for it.
+
+    A suite is skipped when it does not run off-domain and none of its plan's
+    cases has ``map_tasks_to`` as its task. Named (configured) suites always
+    run.
+    """
+    if configured is not None or map_tasks_to is None:
+        return {}
+    reason = f"skipped: off-domain for {map_tasks_to} (use --suite to run it)"
+    return {
+        name: reason
+        for name in available
+        if not (suite := load_suite(name)).runs_off_domain
+        and all(case.task_name != map_tasks_to for case in suite.plan().cases)
+    }
+
+
 def selected_suites(
     configured: Sequence[str] | None,
     profile: str,
     available: Sequence[str] = SUITES,
+    map_tasks_to: str | None = None,
 ) -> tuple[str, ...]:
     """
     Return the configured suites, or every available suite ``profile``
-    supports, in suite order.
+    supports that a run mapping its cases to ``map_tasks_to`` does not skip
+    (see ``off_domain_skips``), in suite order.
 
     ``available`` narrows the choice to the suites of a baseline.
     """
     unsupported = unsupported_suites_for_profile(profile)
     if configured is None:
-        return tuple(suite for suite in available if suite not in unsupported)
+        skipped = off_domain_skips(configured, available, map_tasks_to)
+        chosen = tuple(
+            suite
+            for suite in available
+            if suite not in unsupported and suite not in skipped
+        )
+        if skipped and not chosen:
+            raise CommandError(
+                f"every suite left to run is off-domain for {map_tasks_to} "
+                f"({', '.join(skipped)}); name the ones to run with --suite"
+            )
+        return chosen
     selected = {str(suite).replace("_", "-") for suite in configured}
     unknown = selected - set(SUITES)
     if unknown:

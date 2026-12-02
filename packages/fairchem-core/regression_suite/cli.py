@@ -49,6 +49,7 @@ from regression_suite.execution.campaign import (
     candidate_run_report,
     launch_baseline,
     launch_candidate,
+    launched_suites,
     load_candidate_launch_manifest,
     manifest_job_ids,
 )
@@ -62,6 +63,7 @@ from regression_suite.execution.runner import (
 from regression_suite.execution.settings import (
     DeviceUnavailableError,
     load_settings,
+    off_domain_skips,
     resolve_device,
     resolve_run_on,
     selected_suites,
@@ -96,7 +98,11 @@ from regression_suite.spec.schema import (
     CommandError,
     RegressionSchemaError,
 )
-from regression_suite.suites import STANDARD_SUITES, SUITES
+from regression_suite.suites import (
+    CAMPAIGN_SUITES,
+    STANDARD_SUITES,
+    SUITES,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -239,6 +245,11 @@ def _print_launch(kind: str, directory: Path, manifest: Mapping[str, Any]) -> No
     print(f"Status: {manifest.get('status')}")
     if manifest.get("map_tasks_to"):
         print(f"Tasks mapped to {manifest['map_tasks_to']}")
+    suites = manifest.get("suites") or manifest.get("selected_suites")
+    if suites:
+        print(f"Suites: {', '.join(suites)}")
+    for suite, reason in manifest.get("skipped_suites", {}).items():
+        print(f"{suite} {reason}")
     jobs = sorted(manifest_job_ids(manifest))
     if jobs:
         print(f"Jobs: {', '.join(jobs)}")
@@ -256,20 +267,20 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     sealed = sealed_baseline_path(artifact_dir)
     current = baselines / "current"
     campaign = "full" if args.full else "standard"
-    if args.map_tasks_to and (args.finalize or args.publish):
+    if args.full and args.suite:
+        raise CommandError("--full adds nve-md; name it with --suite instead")
+    if (args.map_tasks_to or args.suite) and (args.finalize or args.publish):
         raise CommandError(
-            "--finalize and --publish take the task mapping from the recorded "
-            "runs; drop --map-tasks-to"
+            "--finalize and --publish take the task mapping and suites from the "
+            "recorded runs; drop --map-tasks-to and --suite"
         )
     if args.finalize:
-        # Re-finalizing must not drop suites that an earlier --full launch ran.
-        if any(
-            load_json(manifest)["campaign"] == "full"
-            for manifest in artifact_dir.glob("launches/*/launch.json")
-        ):
-            campaign = "full"
+        # Re-finalizing must not drop suites that an earlier launch ran.
         finalize_baseline(
-            artifact_dir, campaign=campaign, overwrite=True, sealed=sealed
+            artifact_dir,
+            suites=launched_suites(artifact_dir) or STANDARD_SUITES,
+            overwrite=True,
+            sealed=sealed,
         )
         point_current_baseline(sealed, current)
         print(f"Finalized; {sealed} is now the current baseline.")
@@ -303,6 +314,7 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         finalize_resources=slurm_resources(settings, gpu=False),
         wandb=_wandb_settings(settings, group=name, enabled=_publishes(args, settings)),
         map_tasks_to=args.map_tasks_to,
+        suites=args.suite,
     )
     _print_launch("baseline", artifact_dir, manifest)
     if args.dry_run:
@@ -363,11 +375,13 @@ def _check(
     device: str,
     group: str,
     baseline: Mapping[str, Any] | None = None,
+    skipped: Mapping[str, str] | None = None,
     **kwargs: Any,
 ) -> int:
     """
     Run a quick or fast check on ``device`` here or in one blocking SLURM job,
-    print each suite's result, and write the check's JSON and HTML reports.
+    print each suite's result, and write the check's JSON and HTML reports,
+    which list the ``skipped`` suites with their reasons.
 
     With W&B publication on, the reports are published as a run in ``group``;
     a failed publication keeps them and is reported.
@@ -399,7 +413,7 @@ def _check(
         )
         print(f"Submitted {kind} job {job.job_id}; waiting.", flush=True)
         results = job.result()
-    report = build_check_report(results, baseline)
+    report = build_check_report(results, baseline, skipped)
     if args.format == "table":
         for result in results:
             print(render_smoke_result(result), end="\n\n")
@@ -434,9 +448,8 @@ def _check(
 def _quick(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int:
     profile = resolve_profile(args.profile)
     reference = resolve_profile(args.reference)
-    suites = selected_suites(
-        args.suite, profile, SUITES if args.suite else STANDARD_SUITES
-    )
+    default = SUITES if args.suite else STANDARD_SUITES
+    suites = selected_suites(args.suite, profile, default, args.map_tasks_to)
     suites = selected_suites(args.suite, reference, suites)
     checkpoint = args.checkpoint or str(settings.checkpoint)
     resolved = resolve_checkpoint(checkpoint, args.checkpoint_id)[0]
@@ -451,6 +464,7 @@ def _quick(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> in
         run_on=run_on,
         device=resolve_device(args.device, run_on),
         group="quick",
+        skipped=off_domain_skips(args.suite, default, args.map_tasks_to),
         profile=profile,
         reference_profile=reference,
         suites=suites,
@@ -468,9 +482,9 @@ def _fast(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
     )
     _print_baseline(resolved, baseline)
     default = SUITES if args.suite else STANDARD_SUITES
-    suites = selected_suites(
-        args.suite, profile, [suite for suite in default if suite in baseline["suites"]]
-    )
+    available = [suite for suite in default if suite in baseline["suites"]]
+    map_tasks_to = baseline.get("map_tasks_to")
+    suites = selected_suites(args.suite, profile, available, map_tasks_to)
     run_on = resolve_run_on(args.run_on)
     return _check(
         "fast",
@@ -482,6 +496,7 @@ def _fast(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
         device=_baseline_device(baseline, run_on),
         group=baseline_run_directory(resolved.path).name,
         baseline=baseline_provenance(baseline, resolved.path, suites),
+        skipped=off_domain_skips(args.suite, available, map_tasks_to),
         baseline_dir=resolved.path,
         profile=profile,
         suites=suites,
@@ -682,7 +697,11 @@ def _status(_args: argparse.Namespace, settings: DictConfig) -> int:
     baselines = list(_launched_runs(root / "baselines").items())
     for path, launch in baselines[-3:]:
         # Launches recorded before scopes existed were full.
-        status = baseline_status(path, launch["campaign"], launch.get("scope", "full"))
+        status = baseline_status(
+            path,
+            launched_suites(path) or CAMPAIGN_SUITES[launch["campaign"]],
+            launch.get("scope", "full"),
+        )
         counts = {
             role: f"{sum(item['state'] == 'complete' for item in states.values())}"
             f"/{len(states)}"
@@ -734,7 +753,8 @@ _BASELINE_HELP = (
 )
 _MAP_TASKS_HELP = (
     "run every case on this head of the checkpoint, such as omol for an "
-    "omol-only fine-tune"
+    "omol-only fine-tune; elastic and phonon-crystal, which relax crystals, "
+    "are skipped unless named with --suite when none of their cases has this task"
 )
 
 
@@ -770,6 +790,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     baseline.add_argument("--name", help="baseline name (default: checkpoint-commit)")
     baseline.add_argument("--full", action="store_true", help="include NVE MD")
+    baseline.add_argument(
+        "--suite",
+        action="append",
+        help="build only this suite, or add it to the baseline; repeatable",
+    )
     baseline.add_argument("--run-on", choices=("slurm", "local"), default="slurm")
     baseline.add_argument(
         "--device", choices=_DEVICES, default="auto", help=_DEVICE_HELP

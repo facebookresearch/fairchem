@@ -366,7 +366,7 @@ def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, ca
     model = _model(checkpoint, "tiny-omat")
     with _cli_sandbox(tmp_path) as root:
         command = [*_BASELINE, "--name", "omat", "--map-tasks-to", "omat"]
-        assert cli.main([*command, *model]) == 0
+        assert cli.main([*command, "--suite", "autograd-frequencies", *model]) == 0
         assert "Tasks mapped to omat" in capsys.readouterr().out
         sealed = root / "baselines" / "omat.baseline"
         baseline = load_json(open_artifact(sealed) / "baseline.json")
@@ -397,14 +397,73 @@ def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, ca
         assert "tasks mapped to omat" in (report_dir / "index.html").read_text()
 
 
-def _assert_mapped_check_report(root: Path, mode: str) -> dict:
+def test_baseline_of_named_suites_grows_and_checks_grade_only_its_suites(
+    tmp_path, capsys
+):
+    # On an omol-only fine-tune every elastic case, all omat, runs off-domain.
+    checkpoint = write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",))
+    model = _model(checkpoint, "tiny-omol")
+    reason = "skipped: off-domain for omol (use --suite to run it)"
+    suites = ["autograd-frequencies", "elastic"]
+    with _cli_sandbox(tmp_path) as root:
+        sealed = root / "baselines" / "omol.baseline"
+
+        def baseline_suites() -> list[str]:
+            return sorted(load_json(open_artifact(sealed) / "baseline.json")["suites"])
+
+        command = [*_BASELINE, "--name", "omol"]
+        mapped = [*command, "--map-tasks-to", "omol", *model]
+        skipped = [f"{suite} {reason}" for suite in ("elastic", "phonon-crystal")]
+        assert cli.main([*mapped, "--dry-run"]) == 0
+        printed = capsys.readouterr().out.splitlines()
+        assert [line for line in printed if "skipped" in line] == skipped
+        quick = ["quick", "fp32", "--reference", "fp64", "--device", "cpu"]
+        assert cli.main([*quick, "--map-tasks-to", "omol", *model]) == 0
+        printed = capsys.readouterr().out.splitlines()
+        assert [line for line in printed if "skipped" in line] == skipped
+        assert cli.main([*mapped, "--suite", "autograd-frequencies"]) == 0
+        assert baseline_suites() == suites[:1]
+        # A later launch adds a suite, which runs because it is named, and
+        # re-finalizing keeps both.
+        assert cli.main([*mapped, "--suite", "elastic"]) == 0
+        assert baseline_suites() == suites
+        assert cli.main([*command, "--finalize"]) == 0
+        assert baseline_suites() == suites
+        baseline = load_json(open_artifact(sealed) / "baseline.json")
+        assert baseline["campaign"] == "partial"
+        capsys.readouterr()
+
+        # Checks grade only the baseline's suites and skip the off-domain one
+        # unless it is named.
+        check = ["fp32", "--baseline", str(sealed), "--no-wandb", *model]
+        assert cli.main(["fast", *check]) == 0
+        assert f"elastic {reason}" in capsys.readouterr().out.splitlines()
+        fast = _assert_mapped_check_report(root, "fast", "omol")
+        assert [suite["suite"] for suite in fast["suites"]] == suites[:1]
+        assert fast["skipped_suites"] == {"elastic": reason}
+        assert cli.main(["full", *check]) == 0
+        assert f"elastic {reason}" in capsys.readouterr().out.splitlines()
+        (report_dir,) = root.glob("reports/fp32/full/*/")
+        report = load_json(report_dir / "report.json")
+        assert [(s["suite"], s["status"], s["note"]) for s in report["suites"]] == [
+            ("elastic", "SKIPPED", reason),
+            ("autograd-frequencies", "PASS@FP32", None),
+        ]
+        assert reason in (report_dir / "index.html").read_text()
+        shutil.rmtree(root / "fast")
+        assert cli.main(["fast", *check, "--suite", "elastic"]) == 0
+        (result,) = root.glob("fast/*/*/result.json")
+        assert load_json(result)["status"] == "SMOKE_PASS@FP32"
+
+
+def _assert_mapped_check_report(root: Path, mode: str, dataset: str = "omat") -> dict:
     """
-    Check that a check's reports show its omat mapping once, and return the
-    JSON report.
+    Check that a check's reports show its mapping to ``dataset`` once, and
+    return the JSON report.
     """
     (run,) = root.glob(f"reports/fp32/{mode}/*/")
     report = load_json(run / "report.json")
-    assert report["map_tasks_to"] == "omat"
+    assert report["map_tasks_to"] == dataset
     page = (run / "index.html").read_text().lower()
-    assert page.count("tasks mapped to omat") == 1
+    assert page.count(f"tasks mapped to {dataset}") == 1
     return report

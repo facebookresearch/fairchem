@@ -7,6 +7,9 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
 import pytest
 from tests.regression_suite.artifact_factories import sealed_baseline
 from tests.regression_suite.tiny_model import write_tiny_checkpoint
@@ -16,10 +19,16 @@ from regression_suite.artifacts.baselines import (
     baseline_provenance,
     check_baseline,
 )
-from regression_suite.artifacts.storage import fragment_path
+from regression_suite.artifacts.storage import (
+    fragment_path,
+    load_json,
+    write_json_atomic,
+)
 from regression_suite.evaluation.calibration import _campaign_fields
 from regression_suite.evaluation.comparison import summarize_run
 from regression_suite.evaluation.identity import suite_expectation
+from regression_suite.execution import campaign
+from regression_suite.execution.campaign import launched_suites
 from regression_suite.execution.runner import (
     check_task_map,
     run_suite,
@@ -31,7 +40,11 @@ from regression_suite.spec.schema import (
     CommandError,
     RegressionSchemaError,
 )
-from regression_suite.suites import load_suite
+from regression_suite.suites import STANDARD_SUITES, load_suite
+from regression_suite.suites.prediction_fidelity.suite import TASKS
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.serial
 
@@ -52,6 +65,27 @@ def test_suite_expectation_moves_untrained_properties_to_the_mapped_head():
     )
 
 
+@pytest.fixture()
+def root(tmp_path, monkeypatch):
+    """
+    Point the CLI at a scratch artifact root, which is returned, and launch
+    from a stand-in clean checkout.
+    """
+    monkeypatch.setattr(cli, "artifact_root", lambda: tmp_path / "root")
+    monkeypatch.setattr(cli, "checkout_root", lambda: tmp_path / "repo")
+    monkeypatch.setattr(cli, "_short_commit", lambda _repo: "abc12345")
+    monkeypatch.setattr(
+        "regression_suite.execution.source.git_provenance",
+        lambda _repo_dir: ("commit", False),
+    )
+    return tmp_path / "root"
+
+
+def _model(checkpoint: Path) -> list[str]:
+    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", "tiny"]
+    return [*model, "--run-on", "local"]
+
+
 @pytest.mark.parametrize("command", [["baseline", "--dry-run"], ["quick", "fp32"]])
 @pytest.mark.parametrize(
     ("mapping", "error"),
@@ -69,24 +103,148 @@ def test_suite_expectation_moves_untrained_properties_to_the_mapped_head():
     ],
 )
 def test_a_checkpoint_without_a_head_for_every_case_starts_nothing(
-    tmp_path, monkeypatch, capsys, command, mapping, error
+    root, tmp_path, monkeypatch, capsys, command, mapping, error
 ):
     checkpoint = write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",))
-    monkeypatch.setattr(cli, "artifact_root", lambda: tmp_path / "root")
-    monkeypatch.setattr(cli, "checkout_root", lambda: tmp_path / "repo")
-    monkeypatch.setattr(cli, "_short_commit", lambda _repo: "abc12345")
-    monkeypatch.setattr(
-        "regression_suite.execution.source.git_provenance",
-        lambda _repo_dir: ("commit", False),
-    )
     monkeypatch.setattr(cli, "run_quick", lambda **_: pytest.fail("quick started"))
-    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", "tiny-omol"]
 
-    arguments = [*command, *model, *mapping, "--run-on", "local"]
+    arguments = [*command, *_model(checkpoint), *mapping]
     assert cli.main([*arguments, "--device", "cpu", "--no-wandb"]) == 1
 
     assert capsys.readouterr().err == f"Error: {error}\n"
-    assert not (tmp_path / "root").exists()
+    assert not root.exists()
+
+
+_OFF_DOMAIN = "skipped: off-domain for omol (use --suite to run it)"
+_OFF_DOMAIN_SUITES = ["elastic", "phonon-crystal"]
+_ON_OMOL = [suite for suite in STANDARD_SUITES if suite not in _OFF_DOMAIN_SUITES]
+
+
+@pytest.mark.parametrize(
+    ("datasets", "options", "planned", "skipped"),
+    [
+        (("omol",), ["--map-tasks-to", "omol"], _ON_OMOL, _OFF_DOMAIN_SUITES),
+        (("omol",), ["--map-tasks-to", "omol", "--suite", "elastic"], ["elastic"], []),
+        # Both suites' cases are omat, so on an omat head they run as usual.
+        (("omat",), ["--map-tasks-to", "omat"], STANDARD_SUITES, []),
+        (TASKS, [], STANDARD_SUITES, []),
+    ],
+)
+def test_mapped_baselines_skip_suites_off_their_domain_unless_named(
+    root, tmp_path, capsys, datasets, options, planned, skipped
+):
+    checkpoint = write_tiny_checkpoint(tmp_path / "tiny.pt", datasets=datasets)
+    command = ["baseline", "--dry-run", *_model(checkpoint), *options]
+
+    assert cli.main([*command, "--device", "cpu", "--no-wandb"]) == 0
+
+    printed = capsys.readouterr().out.splitlines()
+    assert f"Suites: {', '.join(planned)}" in printed
+    assert [line for line in printed if "skipped" in line] == [
+        f"{suite} {_OFF_DOMAIN}" for suite in skipped
+    ]
+    (launch,) = root.glob("baselines/*/launches/*/launch.json")
+    phases = load_json(launch)["phases"].values()
+    tasks = {task["suite"] for phase in phases for task in phase.get("tasks", [])}
+    assert tasks == set(planned)
+
+
+def _quick_result(suite: str, map_tasks_to: str) -> dict:
+    """
+    Return a passing quick result of one suite without observables.
+    """
+    return {
+        "mode": "quick",
+        "suite": suite,
+        "profile": "fp32-eager",
+        "reference": "fp32-eager",
+        "checkpoint": "tiny",
+        "records_path": "",
+        "reference_path": "",
+        "summary": {
+            "identity": {"map_tasks_to": map_tasks_to},
+            "completion": {"completed_cases": 1, "requested_cases": 1},
+            "observables": {},
+        },
+        "status": "OK",
+        "passed": True,
+        "verdicts": {},
+        "qualification": None,
+        "elapsed_seconds": 0.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("options", "checked", "skipped"),
+    [
+        ([], _ON_OMOL, _OFF_DOMAIN_SUITES),
+        (["--suite", "elastic", "--suite", "phonon-crystal"], _OFF_DOMAIN_SUITES, []),
+    ],
+)
+def test_quick_checks_mapped_to_omol_skip_suites_off_their_domain_unless_named(
+    root, tmp_path, monkeypatch, capsys, options, checked, skipped
+):
+    checkpoint = write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",))
+    runs = []
+
+    def run_quick(*, suites, map_tasks_to, **_options):
+        runs.append(list(suites))
+        return [_quick_result(suite, map_tasks_to) for suite in suites]
+
+    monkeypatch.setattr(cli, "run_quick", run_quick)
+    command = ["quick", "fp32", *_model(checkpoint), "--map-tasks-to", "omol"]
+
+    assert cli.main([*command, *options, "--device", "cpu", "--no-wandb"]) == 0
+
+    assert runs == [checked]
+    lines = [f"{suite} {_OFF_DOMAIN}" for suite in skipped]
+    printed = capsys.readouterr().out.splitlines()
+    assert [line for line in printed if "skipped" in line] == lines
+    (report_dir,) = root.glob("reports/fp32/quick/*/")
+    report = load_json(report_dir / "report.json")
+    assert report["exit_code"] == 0
+    assert report.get("skipped_suites", {}) == dict.fromkeys(skipped, _OFF_DOMAIN)
+    page = (report_dir / "index.html").read_text()
+    assert all(line in page for line in lines)
+
+
+@pytest.mark.parametrize("command", ["fast", "full"])
+def test_checks_of_a_baseline_with_only_off_domain_suites_start_nothing(
+    root, tmp_path, monkeypatch, capsys, command
+):
+    # Built with `baseline --map-tasks-to omol --suite elastic`.
+    baseline = {"suites": {"elastic": {}}, "map_tasks_to": "omol", "device": "cpu"}
+    resolved = SimpleNamespace(path=tmp_path / "baseline", source="local")
+    monkeypatch.setattr(cli, "_resolved_baseline", lambda *_: (resolved, baseline))
+    monkeypatch.setattr(cli, "_print_baseline", lambda *_: None)
+    monkeypatch.setattr(campaign, "check_baseline", lambda _path: baseline)
+    monkeypatch.setattr(cli, "run_fast", lambda **_: pytest.fail("fast started"))
+
+    assert cli.main([command, "fp32", "--run-on", "local", "--no-wandb"]) == 1
+
+    assert capsys.readouterr().err == (
+        "Error: every suite left to run is off-domain for omol (elastic); "
+        "name the ones to run with --suite\n"
+    )
+    assert not root.exists()
+
+
+def test_only_launches_that_started_jobs_add_suites_to_a_baseline(tmp_path):
+    ran = {"reference": {"array_job_id": "local-reference"}}
+    for name, status, phases, suites in [
+        ("dry", "planned", {}, ["elastic"]),
+        ("failed", "submission_failed", {}, ["nve-md"]),
+        # A local launch fails with its finalizer, after its jobs ran.
+        ("finalize-failed", "submission_failed", ran, ["edge-cases"]),
+        ("ran", "submitted", ran, ["phonon-crystal"]),
+        ("ran-later", "submitted", ran, ["inference"]),
+    ]:
+        manifest = {"status": status, "campaign": "standard", "suites": suites}
+        write_json_atomic(
+            tmp_path / "launches" / name / "launch.json", manifest | {"phases": phases}
+        )
+
+    assert launched_suites(tmp_path) == ("edge-cases", "inference", "phonon-crystal")
 
 
 def test_only_cases_on_missing_heads_need_a_mapping(tmp_path):

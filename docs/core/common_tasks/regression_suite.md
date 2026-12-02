@@ -224,7 +224,8 @@ A quick or fast `report.json` has the keys `mode` (`quick` or `fast`),
 `checkpoint`, `created_at` (UTC), `baseline` (the baseline's provenance for a
 fast check, null for a quick one), `suites` (each suite's result, with
 non-finite statistics as null), and `exit_code`, plus `map_tasks_to` when the
-cases ran on one mapped head. Its `index.html` shows the
+cases ran on one mapped head and `skipped_suites` (each skipped suite and why)
+when suites were skipped. Its `index.html` shows the
 same header, a suite table, and each suite's observable statistics. Each
 suite's result is also kept in `SUITE/result.json` beside the report.
 
@@ -331,8 +332,12 @@ the baseline name.
 `--wait` blocks until finalization, `--full` adds the NVE suite
 (about 45 times the GPU time and a few hours of wall time with enough GPUs),
 `--wandb` publishes to W&B, `--finalize` recomputes limits from existing
-runs (CPU only; NVE stays in if any launch used `--full`), and `--publish` uploads an existing sealed baseline. Rerunning
-the command resumes: completed work is never resubmitted.
+runs (CPU only; every suite an earlier launch ran stays in), and `--publish` uploads an existing sealed baseline. Rerunning
+the command resumes: completed work is never resubmitted. `--suite NAME`,
+repeatable, builds only the named suites (name `nve-md` instead of passing
+`--full`); a later launch under the same name adds suites, since a baseline
+keeps those of its earlier submitted launches. To drop a suite, start over
+under a new `--name`.
 
 Baselines are named after the checkpoint and commit, so a new commit starts a
 new baseline and the same commit resumes; `--name` selects another name.
@@ -383,10 +388,17 @@ plans keep their original tasks, as do choices tied to a case's task, such as
 predicting stress for omat cases. The suite compares each profile with FP64
 eager on the same checkpoint, never with DFT, so a crystal evaluated on an
 omol head is a numerical input, not physics. Such off-domain cases can be
-ill-conditioned, for example with near-zero phonon modes, and if held-out
-verification fails on them the baseline does not seal. The finalize log, under
-the baseline's `launches/` directory and printed by local runs, lists each
-failing check; a baseline cannot leave a suite out.
+ill-conditioned, for example with near-zero phonon modes. `elastic` and
+`phonon-crystal` relax crystals and take second derivatives, so when none of
+their cases has the mapped task (all of them are omat), `baseline` and `quick`
+skip them by default and list them as
+`skipped: off-domain for omol (use --suite to run it)`, which never fails a
+command; name one with `--suite` to run it anyway. `fast` and `full` check only
+the suites the baseline contains and skip these two there too unless named, so
+to grade `elastic`, add it with `baseline --suite elastic` under the same name,
+then pass `--suite elastic` to the check. If held-out verification fails on a
+suite, the baseline does not seal. The finalize log, under the baseline's
+`launches/` directory and printed by local runs, lists each failing check.
 
 ### Publish a baseline to Hugging Face (maintainers)
 
@@ -900,9 +912,15 @@ minutes on 32 cores:
 - `baseline` must seal a baseline of every standard suite on the CPU with its
   verification reports, `full fp32` and `fast fp32` must pass against it, and
   `full fp32` with a checkpoint written from another seed must fail;
-- `baseline --map-tasks-to omat` must seal a baseline of an omat-only
-  checkpoint, and `quick`, `fast fp32`, and `full fp32` must pass on that
-  head, `fast` and `full` taking the mapping from the baseline.
+- `baseline --map-tasks-to omat --suite autograd-frequencies` must seal a
+  baseline of an omat-only checkpoint, and `quick`, `fast fp32`, and
+  `full fp32` must pass on that head, `fast` and `full` taking the mapping
+  from the baseline;
+- on an omol-only checkpoint, `baseline --dry-run` and `quick` with
+  `--map-tasks-to omol` must skip `elastic` and `phonon-crystal`, `baseline`
+  with `--suite autograd-frequencies`, then with `--suite elastic` under the
+  same name, must grow one baseline, and `fast fp32` and `full fp32` must pass
+  against it and skip the off-domain `elastic` unless it is named.
 
 Launches export a snapshot of the working tree instead of a commit, so the
 tests also cover uncommitted changes. NVE MD stays out of these tests; even

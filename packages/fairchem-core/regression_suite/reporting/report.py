@@ -570,6 +570,7 @@ def build_candidate_report(
     candidate_profile: str,
     suites: Sequence[str] | None = None,
     role: str = "comparison",
+    skipped: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """
     Build a complete, artifact-only candidate regression report.
@@ -581,6 +582,8 @@ def build_candidate_report(
         suites: Optional subset of suites to include in the report.
         role: Role of the reported runs; ``verification`` reports a baseline's
             held-out runs, which live in the baseline itself.
+        skipped: Suites the candidate skipped by default, each with the reason
+            its report entry notes.
 
     Returns:
         A report containing every selected suite and observable.
@@ -662,18 +665,22 @@ def build_candidate_report(
             else None
         )
         if summary is None:
+            if suite in unsupported:
+                status, note = "UNSUPPORTED", "unsupported by this profile"
+            elif suite in (skipped or {}):
+                status, note = "SKIPPED", skipped[suite]
+            else:
+                status, note = "NOT RUN", None
             suite_reports.append(
                 {
                     "suite": suite,
-                    "status": "UNSUPPORTED" if suite in unsupported else "NOT RUN",
+                    "status": status,
                     "completion": None,
                     "population": None,
                     "tier_pass": None,
                     "tightest_tier": None,
                     "limiting": None,
-                    "note": "unsupported by this profile"
-                    if suite in unsupported
-                    else None,
+                    "note": note,
                     "observables": observables,
                     "gate_curves": gate_curves,
                     "explanation": [list(part) for part in definition.explanation],
@@ -758,8 +765,9 @@ def candidate_report_exit_code(report: Mapping[str, Any]) -> int:
     """
     Return the process status implied by suite qualification results.
 
-    Unsupported profile capabilities remain informational. A numerical failure
-    or a suite that did not run makes the complete candidate report fail.
+    Unsupported profile capabilities and suites skipped by default remain
+    informational. A numerical failure or another suite that did not run makes
+    the complete candidate report fail.
     """
-    passing = {"PASS", "PASS@FP32", "PASS@TF32", "UNSUPPORTED"}
+    passing = {"PASS", "PASS@FP32", "PASS@TF32", "UNSUPPORTED", "SKIPPED"}
     return int(any(suite["status"] not in passing for suite in report["suites"]))
