@@ -22,6 +22,7 @@ from regression_suite.artifacts.baselines import (
     check_baseline,
     load_baseline,
     point_current_baseline,
+    smoke_scope_error,
 )
 from regression_suite.artifacts.storage import (
     fragment_path,
@@ -514,7 +515,8 @@ def launch_baseline(
     finalizer is withheld while a pinned suite still has missing work. The
     finalizer writes the verification reports and, given ``wandb``, publishes
     them. With ``executor="local"`` every phase runs on this machine before
-    returning. Every task runs every case on ``device``.
+    returning. Every task runs on ``device``, and together the tasks run
+    every case.
     """
     commit = clean_commit(repo_dir, "baseline")
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
@@ -523,6 +525,8 @@ def launch_baseline(
     status = baseline_status(root, campaign)
     baseline = status["baseline"]
     if baseline["state"] in {"complete", "partial"}:
+        if baseline["scope"] == "smoke":
+            raise smoke_scope_error(root, new_name=True)
         requested = {
             "checkpoint": checkpoint_id,
             "seed": _BASELINE_SEED,

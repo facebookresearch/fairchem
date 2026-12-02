@@ -11,7 +11,7 @@ import shutil
 
 import huggingface_hub
 import pytest
-from tests.regression_suite.artifact_factories import sealed_baseline
+from tests.regression_suite.artifact_factories import sealed_baseline, smoke_campaign
 
 from regression_suite import cli
 from regression_suite.artifacts.baselines import point_current_baseline
@@ -167,6 +167,49 @@ def test_smoke_scope_baselines_are_refused_before_anything_starts(
         f"Error: {smoke.resolve()} is a smoke-scope baseline, and smoke-scope "
         "baselines were removed; build a full-scope one with "
         "`python -m regression_suite baseline`"
+    ]
+
+
+def _files(directory):
+    return {
+        path: path.readlink() if path.is_symlink() else path.read_bytes()
+        for path in directory.rglob("*")
+        if path.is_symlink() or path.is_file()
+    }
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--finalize"],
+        ["--publish"],
+        ["--device", "cpu", "--run-on", "local", "--no-wandb"],
+    ],
+    ids=["finalize", "publish", "relaunch"],
+)
+def test_old_smoke_campaigns_are_refused_without_changing_a_file(
+    root, monkeypatch, capsys, arguments
+):
+    name = "uma-s-1p2p1-abc12345-smoke"
+    run = smoke_campaign(root / "baselines", name)
+    # Publishing used to pack an unpacked smoke baseline before refusing it.
+    (root / "baselines" / f"{name}.baseline").unlink()
+    before = _files(root)
+    published = []
+    monkeypatch.setattr(cli, "publish_baseline", lambda *args: published.append(args))
+    monkeypatch.setattr(
+        "regression_suite.execution.source.git_provenance",
+        lambda _repo_dir: ("commit", False),
+    )
+
+    assert cli.main(["baseline", "--name", name, *arguments]) == 1
+
+    assert published == []
+    assert _files(root) == before
+    assert capsys.readouterr().err.splitlines() == [
+        f"Error: {run.resolve()} is a smoke-scope baseline, and smoke-scope "
+        "baselines were removed; build a full-scope one under a new name with "
+        "`python -m regression_suite baseline --name <new>`"
     ]
 
 

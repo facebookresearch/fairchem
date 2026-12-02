@@ -16,7 +16,10 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from fairchem.core import __version__ as fairchem_version
-from regression_suite.artifacts.baselines import load_baseline
+from regression_suite.artifacts.baselines import (
+    load_baseline,
+    smoke_scope_error,
+)
 from regression_suite.artifacts.storage import (
     fragment_path,
     load_reference_manifest,
@@ -276,7 +279,8 @@ def finalize_baseline(
 
     An existing baseline is only extended, for example from the standard to the
     full campaign, unless ``overwrite`` is set. Given ``sealed``, the baseline
-    and every run it references are also packed into that single file.
+    and every run it references are also packed into that single file. Runs
+    of a smoke-scope campaign are refused before anything is written.
     """
     artifact_root = Path(artifact_dir).resolve()
     output_path = artifact_root / output
@@ -295,6 +299,8 @@ def finalize_baseline(
         reference_path = fragment_path(artifact_root, suite, "fp64-eager", "reference")
         reference = load_reference_manifest(reference_path)
         identity = reference["identity"]
+        if run_scope(identity) == "smoke":
+            raise smoke_scope_error(artifact_root, new_name=True)
         validate_identity(
             identity,
             {

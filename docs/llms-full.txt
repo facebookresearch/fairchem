@@ -2819,11 +2819,13 @@ creation time, each suite's commit, and, for baselines sealed from now on, the
 fairchem and torch versions and the device name of the reference runs. Older
 baselines without these fields still load.
 
-A baseline always calibrates on every case, because each limit is twice one
-calibration run's statistic and the FP32 error of a single case varied up to
-47 times between identical GPU runs, so a baseline of a few cases often fails
-its held-out verification on the GPU. `fast` and `full` refuse smoke-scope
-baselines built by earlier versions of the suite.
+A baseline always calibrates on every case. Each limit is a fixed multiple
+(2 for the standard suites) of one calibration run's statistic, and the FP32
+error of a single case varied up to 47 times between identical GPU runs, so a
+baseline of a few cases often fails its held-out verification on the GPU.
+`fast`, `full`, and `report --verification` refuse smoke-scope baselines built
+by earlier versions of the suite, and `baseline` refuses to resume, finalize,
+or publish one.
 
 ### Publish a baseline to Hugging Face (maintainers)
 

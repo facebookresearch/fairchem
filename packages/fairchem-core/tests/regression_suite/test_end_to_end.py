@@ -39,7 +39,6 @@ pytestmark = pytest.mark.serial
 
 # Workers record this commit only if they read it from the snapshot marker.
 _SNAPSHOT_COMMIT = "e2e0" * 10
-_PASSING = {"PASS", "PASS@FP32", "PASS@TF32"}
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -301,9 +300,14 @@ def test_full_fails_a_model_with_different_weights(tiny):
 
     assert code == 1
     statuses = {
-        suite["status"] for suite in load_json(report_dir / "report.json")["suites"]
+        suite["suite"]: suite["status"]
+        for suite in load_json(report_dir / "report.json")["suites"]
     }
-    assert statuses - _PASSING
+    # The other seed's weights crash phonon-crystal on its full plan.
+    not_run = {suite for suite, status in statuses.items() if status == "NOT RUN"}
+    assert sorted(statuses) == sorted(STANDARD_SUITES)
+    assert not_run <= {"phonon-crystal"}
+    assert {statuses[suite] for suite in statuses.keys() - not_run} == {"FAIL"}
 
 
 def test_report_json_output_parses_despite_output_while_building(

@@ -24,6 +24,7 @@ from regression_suite.artifacts.baselines import (
     check_baseline,
     load_baseline,
     point_current_baseline,
+    smoke_scope_error,
 )
 from regression_suite.artifacts.sources import (
     add_no_proxy_hosts,
@@ -265,13 +266,15 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         print(f"Finalized; {sealed} is now the current baseline.")
         return 0
     if args.publish:
+        source = sealed if sealed.is_file() else artifact_dir
+        baseline = load_baseline(open_artifact(source) / "baseline.json")
+        if baseline["scope"] == "smoke":
+            raise smoke_scope_error(artifact_dir.resolve(), new_name=True)
         if not sealed.is_file():
             pack_baseline(artifact_dir, sealed)
         add_no_proxy_hosts(tuple(settings.wandb.no_proxy_hosts))
         version = publish_baseline(
-            sealed,
-            load_baseline(open_artifact(sealed) / "baseline.json"),
-            _wandb_settings(settings, group=name),
+            sealed, baseline, _wandb_settings(settings, group=name)
         )
         print(f"Published {sealed} as {version}")
         return 0
