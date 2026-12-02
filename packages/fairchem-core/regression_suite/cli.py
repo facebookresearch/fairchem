@@ -246,15 +246,10 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     repo_dir = checkout_root()
     checkpoint = args.checkpoint or str(settings.checkpoint)
     name = args.name or f"{Path(checkpoint).stem}-{_short_commit(repo_dir)}"
-    smoke = args.scope == "smoke"
-    if smoke and not name.endswith("-smoke"):
-        name += "-smoke"
     baselines = artifact_root() / "baselines"
     artifact_dir = baselines / name
     sealed = sealed_baseline_path(artifact_dir)
-    # Smoke baselines cover too few cases to be any check's default.
-    current = None if smoke else baselines / "current"
-    sealed_status = "is sealed" if smoke else "is now the current baseline"
+    current = baselines / "current"
     campaign = "full" if args.full else "standard"
     if args.finalize:
         # Re-finalizing must not drop suites that an earlier --full launch ran.
@@ -266,13 +261,10 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         finalize_baseline(
             artifact_dir, campaign=campaign, overwrite=True, sealed=sealed
         )
-        if current is not None:
-            point_current_baseline(sealed, current)
-        print(f"Finalized; {sealed} {sealed_status}.")
+        point_current_baseline(sealed, current)
+        print(f"Finalized; {sealed} is now the current baseline.")
         return 0
     if args.publish:
-        if smoke:
-            raise CommandError("smoke baselines are never published")
         if not sealed.is_file():
             pack_baseline(artifact_dir, sealed)
         add_no_proxy_hosts(tuple(settings.wandb.no_proxy_hosts))
@@ -293,16 +285,11 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         submit=not args.dry_run,
         executor=args.run_on,
         device=resolve_device(args.device, args.run_on),
-        scope=args.scope,
-        current_link=None if current is None else str(current),
+        current_link=str(current),
         parallelism=int(settings.slurm.parallelism),
         resources=slurm_resources(settings, gpu=True),
         finalize_resources=slurm_resources(settings, gpu=False),
-        wandb=_wandb_settings(
-            settings,
-            group=name,
-            enabled=_publishes(args, settings) and not smoke,
-        ),
+        wandb=_wandb_settings(settings, group=name, enabled=_publishes(args, settings)),
     )
     _print_launch("baseline", artifact_dir, manifest)
     if args.dry_run:
@@ -311,9 +298,8 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         # Baselines finalized before sealing are packed on first use.
         if not sealed.is_file():
             pack_baseline(artifact_dir, sealed)
-        if current is not None:
-            point_current_baseline(sealed, current)
-        print(f"Already finalized; {sealed} {sealed_status}.")
+        point_current_baseline(sealed, current)
+        print(f"Already finalized; {sealed} is now the current baseline.")
         return 0
     if args.run_on == "slurm":
         if not args.wait:
@@ -321,7 +307,7 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
             return 0
         _wait_for_jobs(manifest_job_ids(manifest))
     if sealed.is_file():
-        print(f"Finalized; {sealed} {sealed_status}.")
+        print(f"Finalized; {sealed} is now the current baseline.")
         for report_dir in sorted((artifact_dir / "reports").glob("verification-*")):
             print(f"  {report_dir.name}: {_publication(report_dir)}")
         return 0
@@ -757,13 +743,6 @@ def _parser() -> argparse.ArgumentParser:
     baseline.add_argument("--checkpoint-id", help="identity for a checkpoint path")
     baseline.add_argument("--name", help="baseline name (default: checkpoint-commit)")
     baseline.add_argument("--full", action="store_true", help="include NVE MD")
-    baseline.add_argument(
-        "--scope",
-        choices=("full", "smoke"),
-        default="full",
-        help="smoke runs only each suite's smoke cases, under a -smoke name that "
-        "never becomes current or is published",
-    )
     baseline.add_argument("--run-on", choices=("slurm", "local"), default="slurm")
     baseline.add_argument(
         "--device", choices=_DEVICES, default="auto", help=_DEVICE_HELP

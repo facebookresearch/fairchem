@@ -21,7 +21,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def sealed_baseline(directory: Path, name: str, device: str = "cpu") -> Path:
+def sealed_baseline(
+    directory: Path, name: str, device: str = "cpu", scope: str = "full"
+) -> Path:
     """
     Seal a valid baseline without suites and return its file.
     """
@@ -33,7 +35,7 @@ def sealed_baseline(directory: Path, name: str, device: str = "cpu") -> Path:
         "campaign": "standard",
         "created_at": "2026-11-05T03:25:37+00:00",
         "device": device,
-        "scope": "full",
+        "scope": scope,
         "suites": {},
     }
     write_json_atomic(

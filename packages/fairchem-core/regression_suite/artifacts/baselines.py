@@ -56,6 +56,7 @@ def check_baseline(
 
     Given ``checkpoint``, the baseline must have been built from it. Names and
     paths compare by stem, and the baseline's file name is never trusted.
+    Smoke-scope baselines, which calibrated on too few cases, are refused.
     """
     try:
         baseline = load_baseline(open_artifact(path) / "baseline.json")
@@ -63,6 +64,12 @@ def check_baseline(
         raise BaselineUnavailableError(
             f"baseline {path} is not available on {socket.gethostname()}: {error}"
         ) from error
+    if baseline["scope"] == "smoke":
+        raise RegressionSchemaError(
+            f"{path} is a smoke-scope baseline, and smoke-scope baselines were "
+            "removed; build a full-scope one with "
+            "`python -m regression_suite baseline`"
+        )
     if baseline_id is not None and baseline["baseline_id"] != baseline_id:
         raise BaselineUnavailableError(
             f"baseline {path} on {socket.gethostname()} is "

@@ -2819,12 +2819,11 @@ creation time, each suite's commit, and, for baselines sealed from now on, the
 fairchem and torch versions and the device name of the reference runs. Older
 baselines without these fields still load.
 
-`--scope smoke` builds the same campaign on each suite's smoke cases only,
-without per-case shards. It is for testing the suite itself, not for
-qualifying candidates: its name gets a `-smoke` suffix, it never becomes the
-current baseline, and it is never published to W&B. `fast` and `full` against
-a smoke baseline run its smoke cases, and saved runs are reused only by
-launches of their own scope.
+A baseline always calibrates on every case, because each limit is twice one
+calibration run's statistic and the FP32 error of a single case varied up to
+47 times between identical GPU runs, so a baseline of a few cases often fails
+its held-out verification on the GPU. `fast` and `full` refuse smoke-scope
+baselines built by earlier versions of the suite.
 
 ### Publish a baseline to Hugging Face (maintainers)
 
@@ -3176,8 +3175,8 @@ its structures from a file.
    rotate vectors and tensors back, and `static_predictions` already does
    this. Every value must be finite.
 6. Pick `smoke_case_ids`. Each ID must name exactly one case in its identity
-   orientation. Quick and fast checks, smoke baselines, and CI run only these
-   cases, so choose a few cheap ones that still exercise the suite.
+   orientation. Quick and fast checks run only these cases, so choose a few
+   cheap ones that still exercise the suite.
 7. Write `explanation` and `observable_descriptions`. The full HTML report
    opens the suite's section with the `(heading, paragraph)` pairs of
    `explanation`, and builds each plot's caption from the observable's
@@ -3236,9 +3235,10 @@ its structures from a file.
         packages/fairchem-core/tests/regression_suite/test_end_to_end.py
     ```
 
-    `test_end_to_end.py` takes a few minutes. It requires `OK` from every
+    `test_end_to_end.py` takes about 12 minutes on 32 cores. It seals a
+    baseline of every standard suite on the CPU and requires `OK` from every
     standard suite in a quick check and `SMOKE_PASS@FP32` in a fast check
-    against a smoke baseline, so keep the smoke cases cheap on the CPU.
+    against it, so keep every case cheap on the CPU.
 14. Seal a new baseline after the change merges. A published baseline has no
     entry for a new suite. Until a maintainer seals one at a commit that
     contains the suite (see
@@ -3330,10 +3330,11 @@ CI runs these tests on their own CPU runners, the `regression` shard of the
 calculator and mock the model, SLURM, and W&B.
 `packages/fairchem-core/tests/regression_suite/test_end_to_end.py` (marked
 `serial`) also runs the real command line end to end on the CPU with a seeded
-random-weight UMA of about 4,000 parameters (`tiny_model.py`), in a few minutes:
+random-weight UMA of about 4,000 parameters (`tiny_model.py`), in about 12
+minutes on 32 cores:
 
 - `quick fp32 --reference fp64` must report `OK` for every standard suite;
-- `baseline --scope smoke` must seal a smoke baseline on the CPU with its
+- `baseline` must seal a baseline of every standard suite on the CPU with its
   verification reports, `full fp32` and `fast fp32` must pass against it, and
   `full fp32` with a checkpoint written from another seed must fail.
 

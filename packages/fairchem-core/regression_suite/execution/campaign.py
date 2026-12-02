@@ -126,7 +126,6 @@ def _run_task(
     checkpoint_id: str,
     seed: int,
     device: str,
-    scope: str,
     staging_dir: str,
     merge: bool = False,
     baseline: str | None = None,
@@ -147,7 +146,6 @@ def _run_task(
         "output_dir": artifact_dir,
         "run_id": _slurm_run_id(task.role),
         "device": device,
-        "scope": scope,
         "seed": seed,
     }
     if task.shard_index is not None:
@@ -239,15 +237,14 @@ class ArrayPhase:
     gpus_per_node: int = 1
 
 
-def _phases(role: str, tasks: Sequence[SuiteTask], scope: str) -> list[ArrayPhase]:
+def _phases(role: str, tasks: Sequence[SuiteTask]) -> list[ArrayPhase]:
     """
-    Split opted-in suites into one GPU task per plan case plus a CPU merge;
-    smoke-scoped runs are never split.
+    Split opted-in suites into one GPU task per plan case plus a CPU merge.
     """
     sharded, regular, merges = [], [], []
     for task in tasks:
         suite = load_suite(task.suite)
-        if scope == "smoke" or not suite.slurm_case_parallel:
+        if not suite.slurm_case_parallel:
             regular.append(task)
             continue
         count = len(suite.plan().cases)
@@ -424,7 +421,6 @@ def _launch(
         checkpoint_id=fields["checkpoint_id"],
         seed=int(fields["seed"]),
         device=fields["device"],
-        scope=fields["scope"],
         staging_dir=str(launch_dir / "staging"),
         **(
             {"baseline": fields["baseline_dir"], "baseline_id": fields["baseline_id"]}
@@ -464,6 +460,9 @@ def _launch(
             )
             write_json_atomic(manifest_path, manifest)
         if finalize is not None:
+            # A local finalizer runs at once and reads the manifest, which a
+            # failed first phase has not written yet.
+            write_json_atomic(manifest_path, manifest)
             dependency = ":".join(job_ids.values()) or None
             finalize_executor = create_executor(
                 launch_dir / "finalize",
@@ -502,7 +501,6 @@ def launch_baseline(
     checkpoint_id: str | None = None,
     executor: str = "slurm",
     device: str = "cuda",
-    scope: str = "full",
     parallelism: int = 64,
     submit: bool = True,
     current_link: str | None = None,
@@ -516,21 +514,20 @@ def launch_baseline(
     finalizer is withheld while a pinned suite still has missing work. The
     finalizer writes the verification reports and, given ``wandb``, publishes
     them. With ``executor="local"`` every phase runs on this machine before
-    returning. Every task runs on ``device``, and a ``smoke`` scope runs
-    only each suite's smoke cases.
+    returning. Every task runs every case on ``device``.
     """
     commit = clean_commit(repo_dir, "baseline")
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
     root = Path(artifact_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    status = baseline_status(root, campaign, scope)
+    status = baseline_status(root, campaign)
     baseline = status["baseline"]
     if baseline["state"] in {"complete", "partial"}:
         requested = {
             "checkpoint": checkpoint_id,
             "seed": _BASELINE_SEED,
             "device": device,
-            "scope": scope,
+            "scope": "full",
         }
         mismatches = [key for key, value in requested.items() if baseline[key] != value]
         if mismatches:
@@ -601,7 +598,6 @@ def launch_baseline(
                 if f"{role}/{task.suite}/{task.profile}" in missing
                 and task.suite not in pinned_suites
             ],
-            scope,
         )
     ]
     if submit:
@@ -627,7 +623,7 @@ def launch_baseline(
             "status": "planned" if has_work else "blocked",
             "executor": executor,
             "device": device,
-            "scope": scope,
+            "scope": "full",
             "git_commit": commit,
             "pinned_suites": pinned_suites,
             "blocked_suites": blocked_suites,
@@ -710,14 +706,12 @@ def launch_candidate(
         _phases(
             "comparison",
             [SuiteTask(suite, label, "comparison") for suite in selected],
-            baseline["scope"],
         ),
         {
             "run_name": run_name,
             "status": "planned",
             "executor": executor,
             "device": baseline["device"],
-            "scope": baseline["scope"],
             "git_commit": commit,
             "baseline_dir": str(baseline_root),
             "baseline_id": baseline["baseline_id"],

@@ -143,16 +143,31 @@ def test_full_publishes_to_wandb_only_when_asked(monkeypatch, tmp_path, hub, lau
     assert declined is None
 
 
-def test_smoke_baselines_are_never_published(root, monkeypatch, capsys):
-    (root / "baselines" / "v12-smoke").mkdir(parents=True)
-    published = []
-    monkeypatch.setattr(cli, "publish_baseline", lambda *args: published.append(args))
+def test_baselines_have_no_scope_option(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["baseline", "--scope", "smoke", "--dry-run"])
 
-    command = ["baseline", "--name", "v12", "--scope", "smoke", "--publish"]
-    assert cli.main(command) == 1
+    assert exit_info.value.code == 2
+    assert "unrecognized arguments: --scope smoke" in capsys.readouterr().err
 
-    assert published == []
-    assert "smoke baselines are never published" in capsys.readouterr().err
+
+@pytest.mark.parametrize("command", ["fast", "full"])
+def test_smoke_scope_baselines_are_refused_before_anything_starts(
+    root, monkeypatch, capsys, tmp_path, command
+):
+    smoke = sealed_baseline(tmp_path, "uma-s-1p2p1-abc12345-smoke", scope="smoke")
+    started = []
+    for name in ("launch_candidate", "run_fast", "create_slurm_executor"):
+        monkeypatch.setattr(cli, name, lambda *args, **kwargs: started.append(args))
+
+    assert cli.main([command, "fp32", "--baseline", str(smoke)]) == 1
+
+    assert started == []
+    assert capsys.readouterr().err.splitlines() == [
+        f"Error: {smoke.resolve()} is a smoke-scope baseline, and smoke-scope "
+        "baselines were removed; build a full-scope one with "
+        "`python -m regression_suite baseline`"
+    ]
 
 
 @pytest.mark.parametrize(

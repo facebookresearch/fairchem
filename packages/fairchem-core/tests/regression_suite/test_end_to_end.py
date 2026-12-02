@@ -30,12 +30,11 @@ from regression_suite.artifacts.storage import (
 from regression_suite.execution.source import SOURCE_MARKER
 from regression_suite.suites import STANDARD_SUITES
 
-# Calibrate a tiny random-weight UMA end to end on CPU. One sealed smoke-scope
-# baseline per module grades every candidate. On CPU, FP64 reruns are bitwise
-# identical and a TF32 profile computes in plain FP32, so FP64 candidates must
-# reach the FP64 tier and FP32 and TF32 candidates exactly the FP32 tier. GPU
-# FP32 is not bitwise reproducible, so a smoke baseline does not seal reliably
-# there; the TF32 tier is covered by real-model campaigns.
+# Calibrate a tiny random-weight UMA end to end on CPU. One sealed baseline per
+# module grades every candidate. On CPU, FP64 reruns are bitwise identical and a
+# TF32 profile computes in plain FP32, so FP64 candidates must reach the FP64
+# tier and FP32 and TF32 candidates exactly the FP32 tier. The TF32 tier is
+# covered by real-model campaigns on the GPU.
 pytestmark = pytest.mark.serial
 
 # Workers record this commit only if they read it from the snapshot marker.
@@ -81,7 +80,7 @@ def _working_tree_snapshot(_repo_dir, commit, destination) -> Path:
 def tiny(tmp_path_factory):
     """
     Point the CLI at a scratch artifact root and a tiny random-weight UMA,
-    launch from a clean snapshot of the working tree, and seal one CPU smoke
+    launch from a clean snapshot of the working tree, and seal one CPU
     baseline for the module.
     """
     scratch = tmp_path_factory.mktemp("tiny")
@@ -114,12 +113,12 @@ def tiny(tmp_path_factory):
         torch.set_num_threads(4)
         try:
             checkpoint = write_tiny_checkpoint(scratch / "tiny.pt")
-            command = ["baseline", "--scope", "smoke", "--device", "cpu", "--no-wandb"]
+            command = ["baseline", "--device", "cpu", "--no-wandb"]
             assert cli.main([*command, "--name", "tiny", *_model(checkpoint)]) == 0
             yield SimpleNamespace(
                 root=root,
                 checkpoint=checkpoint,
-                sealed=root / "baselines" / "tiny-smoke.baseline",
+                sealed=root / "baselines" / "tiny.baseline",
             )
         finally:
             torch.set_num_threads(threads)
@@ -211,10 +210,10 @@ def test_quick_compares_fp32_with_fp64_on_every_standard_suite(tiny, capsys):
     )
 
 
-def test_smoke_baseline_separates_fp32_limits_from_fp64(tiny):
+def test_baseline_separates_fp32_limits_from_fp64(tiny):
     baseline = load_json(open_artifact(tiny.sealed) / "baseline.json")
 
-    assert (baseline["scope"], baseline["device"]) == ("smoke", "cpu")
+    assert (baseline["scope"], baseline["device"]) == ("full", "cpu")
     assert sorted(baseline["suites"]) == sorted(STANDARD_SUITES)
     runs = [
         run
@@ -225,11 +224,12 @@ def test_smoke_baseline_separates_fp32_limits_from_fp64(tiny):
     assert {(run["git_commit"], run["git_dirty"]) for run in runs} == {
         (_SNAPSHOT_COMMIT, False)
     }
-    verification = tiny.root / "baselines" / "tiny-smoke" / "reports"
+    verification = tiny.root / "baselines" / "tiny" / "reports"
     assert {path.parent.name for path in verification.glob("*/index.html")} == {
         f"verification-{profile}-eager" for profile in ("fp64", "fp32", "tf32")
     }
-    assert not (tiny.root / "baselines" / "current").exists()
+    current = tiny.root / "baselines" / "current"
+    assert current.resolve() == tiny.sealed.resolve()
 
     # Limits never decrease toward lower tiers by construction, so only strict
     # separation shows that FP32 noise was measured above the FP64 floor.
@@ -287,7 +287,7 @@ def test_fast_fp32_smoke_passes_at_fp32(tiny, capsys):
     )
     report = _check_report(tiny, "fast", "fp32")
     assert (report["mode"], report["exit_code"]) == ("fast", 0)
-    assert report["baseline"]["name"] == "tiny-smoke"
+    assert report["baseline"]["name"] == "tiny"
     assert json.loads(capsys.readouterr().out) == report
     assert {suite["suite"]: suite["status"] for suite in report["suites"]} == (
         dict.fromkeys(STANDARD_SUITES, "SMOKE_PASS@FP32")
@@ -311,7 +311,7 @@ def test_report_json_output_parses_despite_output_while_building(
 ):
     capsys.readouterr()
     code, candidate, report_dir = _full(
-        tiny, "fp64", tiny.checkpoint, "--format", "json"
+        tiny, "fp64", tiny.checkpoint, "--suite", "inference", "--format", "json"
     )
     assert json.loads(capsys.readouterr().out) == load_json(report_dir / "report.json")
     build = cli.candidate_run_report
