@@ -1,4 +1,4 @@
-include = ["packages/fairchem-core/src/fairchem/core/**/*.py", "packages/fairchem-data/fairchem-data-oc/src/fairchem/data/oc/**/*.py", "packages/*/tests/**/*.py", "packages/fairchem-data/*/tests/**/*.py", "integration-tests/**/*.py"]
+include = ["packages/fairchem-core/src/fairchem/core/**/*.py", "packages/fairchem-core/regression_suite/**/*.py", "packages/fairchem-data/fairchem-data-oc/src/fairchem/data/oc/**/*.py", "packages/*/tests/**/*.py", "packages/fairchem-data/*/tests/**/*.py", "integration-tests/**/*.py"]
 line-length = 88
 
 [lint]
@@ -64,7 +64,7 @@ unfixable = [
 ]
 
 [lint.isort]
-known-first-party = ["fairchem.core"]
+known-first-party = ["fairchem.core", "regression_suite"]
 required-imports = ["from __future__ import annotations"]
 
 [lint.pydocstyle]

@@ -109,16 +109,15 @@ git_describe_command = 'git describe --tags --match fairchem_core-*'
 [tool.hatch.build]
 directory = "../../dist-core"
 
-# The regression suite runs only from a git checkout (see
-# docs/core/common_tasks/regression_suite.md), so it is not published.
 [tool.hatch.build.targets.sdist]
 only-include = ["src/fairchem/core", "src/fairchem/experimental"]
-exclude = ["src/fairchem/core/regression_suite"]
 
 [tool.hatch.build.targets.wheel]
 sources = ["src"]
 only-include = ["src/fairchem/core", "src/fairchem/experimental"]
-exclude = ["src/fairchem/core/regression_suite"]
+# An editable install also imports the regression suite from regression_suite/,
+# which runs only from a checkout and so is in neither the wheel nor the sdist.
+dev-mode-dirs = ["src", "."]
 
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
