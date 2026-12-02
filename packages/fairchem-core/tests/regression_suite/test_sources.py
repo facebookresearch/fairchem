@@ -15,6 +15,7 @@ from unittest.mock import Mock
 
 import huggingface_hub
 import pytest
+from tests.regression_suite.artifact_factories import sealed_baseline
 
 from fairchem.core.regression_suite.artifacts.baselines import (
     BaselineUnavailableError,
@@ -29,7 +30,6 @@ from fairchem.core.regression_suite.artifacts.sources import (
     resolve_baseline,
 )
 from fairchem.core.regression_suite.spec.hashing import file_sha256
-from tests.regression_suite.artifact_factories import sealed_baseline
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 HF_FILE = "regression_baselines/uma-s-1p2p1-c0ffee00.baseline"
@@ -246,5 +246,7 @@ def test_local_baselines_resolve_by_path_name_or_current(tmp_path):
 
 
 def test_missing_local_baseline_explains_how_to_create_one(tmp_path):
-    with pytest.raises(BaselineUnavailableError, match="fairchem-regression baseline"):
+    with pytest.raises(
+        BaselineUnavailableError, match="fairchem.core.regression_suite baseline"
+    ):
         resolve_baseline("current", tmp_path / "baselines")

@@ -37,7 +37,7 @@ hf auth login
 Artifacts go to `regression-artifacts/` in your checkout (ignored by git), so
 the checkout must be on a filesystem that SLURM compute nodes can read. The
 suite finds the checkout from the package it imports, so install it editable as
-above; an installed copy refuses commands that need a checkout.
+above. The suite is not part of the published `fairchem-core` wheel.
 
 Fast and full checks grade against the checkpoint's published baseline on
 Hugging Face. See [Select a baseline](#select-a-baseline) to use another one.

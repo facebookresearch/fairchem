@@ -15,4 +15,4 @@ from __future__ import annotations
 #   evaluation  pairing with FP64, statistics, calibration, and grading
 #   reporting   text, HTML, and W&B reports
 #   execution   runners, campaigns, Slurm launches, and smoke runs
-#   cli.py      the fairchem-regression command
+#   cli.py      the python -m fairchem.core.regression_suite command

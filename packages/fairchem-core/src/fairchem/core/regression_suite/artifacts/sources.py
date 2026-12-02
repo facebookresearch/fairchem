@@ -187,8 +187,8 @@ def _resolve_local(reference: LocalReference, baselines: Path) -> ResolvedBaseli
     # Sealed files are the norm; run directories from before sealing still load.
     if not (path.is_file() or (path / "baseline.json").is_file()):
         raise BaselineUnavailableError(
-            f"no finalized baseline at {path}; run `fairchem-regression baseline` "
-            "or pass --baseline"
+            f"no finalized baseline at {path}; run `python -m "
+            "fairchem.core.regression_suite baseline` or pass --baseline"
         )
     path = path.resolve()
     return ResolvedBaseline(path, str(path))

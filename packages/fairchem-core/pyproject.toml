@@ -56,7 +56,6 @@ cu132 = ["torch==2.13.0"]
 
 [project.scripts]
 fairchem = "fairchem.core._cli:main"
-fairchem-regression = "fairchem.core.regression_suite.cli:main"
 
 [project.urls]
 repository = "https://github.com/facebookresearch/fairchem"
@@ -110,12 +109,16 @@ git_describe_command = 'git describe --tags --match fairchem_core-*'
 [tool.hatch.build]
 directory = "../../dist-core"
 
+# The regression suite runs only from a git checkout (see
+# docs/core/common_tasks/regression_suite.md), so it is not published.
 [tool.hatch.build.targets.sdist]
 only-include = ["src/fairchem/core", "src/fairchem/experimental"]
+exclude = ["src/fairchem/core/regression_suite"]
 
 [tool.hatch.build.targets.wheel]
 sources = ["src"]
 only-include = ["src/fairchem/core", "src/fairchem/experimental"]
+exclude = ["src/fairchem/core/regression_suite"]
 
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"

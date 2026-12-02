@@ -104,6 +104,10 @@ if TYPE_CHECKING:
     from fairchem.core.regression_suite.artifacts.sources import ResolvedBaseline
     from fairchem.core.regression_suite.execution.smoke import SuiteCheck
 
+# The suite ships only in a checkout, not in the published wheel, so it has no
+# console script.
+COMMAND = "python -m fairchem.core.regression_suite"
+
 
 def _timestamp() -> str:
     return datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -314,7 +318,7 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         return 0
     if args.run_on == "slurm":
         if not args.wait:
-            print("Next: fairchem-regression status")
+            print(f"Next: {COMMAND} status")
             return 0
         _wait_for_jobs(manifest_job_ids(manifest))
     if sealed.is_file():
@@ -533,7 +537,7 @@ def _full(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
         return 0
     if run_on == "slurm":
         if not args.wait:
-            print("The report follows the jobs; see: fairchem-regression status")
+            print(f"The report follows the jobs; see: {COMMAND} status")
             return 0
         _wait_for_jobs(manifest_job_ids(manifest))
     if not (report_dir / "report.json").is_file():
@@ -738,7 +742,7 @@ def _add_format(parser: argparse.ArgumentParser) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="fairchem-regression",
+        prog=COMMAND,
         description=(
             "Numerical regression suite. Artifacts live in regression-artifacts/ "
             "of this checkout; see docs/core/common_tasks/regression_suite.md."
