@@ -737,7 +737,6 @@ jobs:
       extras: ''
       extra-packages: lammps
       apt-packages: mpich
-      python-versions: '["3.11", "3.13", "3.14"]'
       test-path: packages/fairchem-lammps/tests
       cov-module: fairchem.lammps
       pytest-args: '-m "not gpu and not pretrained"'
