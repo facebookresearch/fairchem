@@ -37,7 +37,7 @@ class MergeMoleConsistencyError(ValueError):
 
 
 # The released checkpoint nitro mode is for, and the model_id of every checkpoint
-# it accepts: uma_nitro's MD5 allowlist also admits fine-tunes of uma-s-1p2p1,
+# it serves: uma_nitro's MD5 list also admits the fine-tunes of uma-s-1p2p1,
 # which keep this model_id.
 NITRO_CHECKPOINT = "uma-s-1p2p1"
 NITRO_MODEL_ID = "UMA-S-1.2.1"
@@ -48,8 +48,8 @@ class UMANitroNotSupportedError(RuntimeError):
     Raised when a request is outside what UMA Nitro supports.
 
     The predict unit warns and runs the same settings with nitro turned off
-    (multigpu, for the default and nitro presets); any other exception from Nitro
-    propagates.
+    (high-precision for nitro-fp32 and the default, multigpu for nitro-tf32); any
+    other exception from Nitro propagates.
     """
 
 
@@ -142,7 +142,7 @@ class InferenceSettings:
     # Flag to enable or disable the use of tf32 data type for inference.
     # TF32 will slightly reduce accuracy compared to FP32 but will still
     # keep energy conservation in most cases. The predictor warns when it runs
-    # in a reduced-precision mode (tf32 or nitro).
+    # in a reduced-precision mode (tf32=True on CUDA).
     tf32: bool = False
 
     # Flag to enable or disable activation checkpointing during
@@ -189,13 +189,13 @@ class InferenceSettings:
     # Accepts a torch.dtype or a string in ALLOWED_DTYPES (e.g. "float32").
     base_precision_dtype: torch.dtype | str = torch.float32
 
-    # Run the standalone UMA Nitro model (UMA-S-1.2.1 checkpoints on Nitro's MD5
-    # allowlist, CUDA capability 8.x-12.x, one system per call) instead of the
-    # HydraModel. Nitro requires tf32=True to allow its reduced-precision kernels;
-    # compute capability 8.x uses IEEE matmul to meet the numerical limits.
-    # execution_mode does not apply, and compile only affects the HydraModel: a
-    # request Nitro cannot serve warns and runs the same settings with
-    # nitro=False (multigpu, for the default and nitro presets).
+    # Run UMA Nitro (uma-s-1p2p1 and its fine-tunes on GB300, H200, H100, and
+    # A100 GPUs, one system per call) instead of the HydraModel, at TF32 or,
+    # with tf32=False, at FP32-level accuracy where a variant exists
+    # (uma_nitro.NITRO_VARIANTS). execution_mode does not apply,
+    # and compile only affects the HydraModel: a request Nitro cannot serve warns
+    # and runs the same settings with nitro=False, at the same precision
+    # (high-precision for nitro-fp32 and the default, multigpu for nitro-tf32).
     nitro: bool = False
 
     # Execution backend mode for the backbone.
@@ -284,7 +284,7 @@ def inference_settings_batch():
 
 # The multigpu preset is a reduced-precision fast path: merged MOLE and
 # torch.compile with TF32 matrix multiplies on CUDA (tensors stay FP32), trading
-# precision for speed. Multi-worker inference runs it, since Nitro is single-GPU.
+# precision for speed. Multi-worker nitro-tf32 runs it, since Nitro is single-GPU.
 # TF32 does not apply on the CPU.
 def inference_settings_multigpu():
     return InferenceSettings(
@@ -297,19 +297,36 @@ def inference_settings_multigpu():
     )
 
 
-# Nitro is multigpu plus the standalone UMA Nitro model, so a request Nitro
-# cannot serve (another checkpoint, no CUDA, a batch, a composition change, ...)
-# runs multigpu: the same settings with nitro=False. Nitro has its own fused
-# kernels and CUDA graphs; compile=True only applies to that multigpu fallback.
-def inference_settings_nitro():
+# UMA Nitro presets are another preset plus nitro=True, so a request Nitro
+# cannot serve (another checkpoint or GPU, no CUDA, a batch, a composition
+# change, ...) runs that preset, at the same precision: the same settings with
+# nitro=False. Nitro has its own fused kernels and CUDA graphs; compile=True
+# only applies to the fallback.
+
+
+# Nitro at FP32-level accuracy (tf32=False): high-precision plus UMA Nitro.
+def inference_settings_nitro_fp32():
+    settings = inference_settings_high_precision()
+    settings.nitro = True
+    return settings
+
+
+# Nitro with TF32 matrix multiplies: multigpu plus UMA Nitro.
+def inference_settings_nitro_tf32():
     settings = inference_settings_multigpu()
     settings.nitro = True
     return settings
 
 
-# The default is nitro: UMA Nitro where it can run, multigpu everywhere else.
+# "nitro" was the TF32 preset's name; it keeps that meaning.
+def inference_settings_nitro():
+    return inference_settings_nitro_tf32()
+
+
+# The default is nitro-fp32: UMA Nitro at FP32-level accuracy where it can run,
+# high-precision everywhere else.
 def inference_settings_default():
-    return inference_settings_nitro()
+    return inference_settings_nitro_fp32()
 
 
 # this mode corresponds to the default settings used for training and evaluation
@@ -329,21 +346,26 @@ NAME_TO_INFERENCE_SETTING = {
     "batch": inference_settings_batch(),
     "multigpu": inference_settings_multigpu(),
     "traineval": inference_settings_traineval(),
+    "nitro-fp32": inference_settings_nitro_fp32(),
+    "nitro-tf32": inference_settings_nitro_tf32(),
     "nitro": inference_settings_nitro(),
 }
+
+# Names that repeat another preset, so a description names the preset itself.
+PRESET_ALIASES = {"default": "nitro-fp32", "nitro": "nitro-tf32"}
 
 
 def describe_inference_settings(settings: InferenceSettings) -> str:
     """
     A preset's name, or the full settings on one line.
 
-    "default" is an alias of "nitro", so it reports the mode that runs. Presets
-    leave execution_mode to automatic backend selection, which fills it in when
-    the model loads, so the comparison ignores it.
+    Aliases ("default", "nitro") report the preset they name. Presets leave
+    execution_mode to automatic backend selection, which fills it in when the
+    model loads, so the comparison ignores it.
     """
     auto_backend = replace(settings, execution_mode=None)
     for name, preset in NAME_TO_INFERENCE_SETTING.items():
-        if name != "default" and auto_backend == preset:
+        if name not in PRESET_ALIASES and auto_backend == preset:
             return name
     return repr(settings)
 
@@ -352,8 +374,9 @@ def guess_inference_settings(settings: str | InferenceSettings):
     if settings == "turbo":
         raise ValueError(
             "inference_settings='turbo' is no longer available. Use the default "
-            "(nitro), the fastest mode for MD and standard workflows, or "
-            "'multigpu' (turbo's former settings) for multi-worker inference."
+            "(nitro-fp32) or 'nitro-tf32', the fastest modes for MD and standard "
+            "workflows, or 'multigpu' (turbo's former settings) for multi-worker "
+            "inference."
         )
     if isinstance(settings, str):
         assert (

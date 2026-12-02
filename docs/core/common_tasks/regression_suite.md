@@ -62,10 +62,10 @@ reference, both relative and absolute. It needs no baseline and grades nothing.
 
 ```bash
 # On this machine, on its GPU if it has one:
-python -m fairchem.core.regression_suite quick nitro --run-on local
+python -m fairchem.core.regression_suite quick nitro-tf32 --run-on local
 
 # Compare with another profile, on one suite:
-python -m fairchem.core.regression_suite quick nitro \
+python -m fairchem.core.regression_suite quick nitro-tf32 \
     --reference fp64 --suite inference --run-on local
 ```
 
@@ -86,10 +86,10 @@ printing a verdict per suite. It takes about 6 to 8 minutes on one GPU, may run
 on uncommitted code, and is meant as a quick check, not a qualification.
 
 ```bash
-python -m fairchem.core.regression_suite fast nitro --run-on local
+python -m fairchem.core.regression_suite fast nitro-tf32 --run-on local
 
 # From a login node, as one SLURM GPU job:
-python -m fairchem.core.regression_suite fast nitro --run-on slurm
+python -m fairchem.core.regression_suite fast nitro-tf32 --run-on slurm
 ```
 
 The output ends with the overview table, which gives each suite's status
@@ -112,7 +112,7 @@ report and, when W&B publication is on, publishes it there. The report is
 written even if tasks failed, and a suite without records fails in it.
 
 ```bash
-python -m fairchem.core.regression_suite full nitro --run-on slurm
+python -m fairchem.core.regression_suite full nitro-tf32 --run-on slurm
 python -m fairchem.core.regression_suite status        # progress and W&B links
 python -m fairchem.core.regression_suite report        # main table of the latest candidate
 ```
@@ -132,14 +132,15 @@ profiles take their settings from FAIRChem's named inference settings
 
 | Profile | TF32 | Merged MOLE | Compiled | Model or backend | Expected tier |
 | --- | --- | --- | --- | --- | --- |
-| `default` (= `nitro`) | yes | yes | n/a | UMA Nitro | `PASS@TF32` |
-| `nitro` | yes | yes | n/a | UMA Nitro | `PASS@TF32` |
+| `default` (= `nitro-fp32`) | no | yes | n/a | UMA Nitro | `PASS@FP32` |
+| `nitro-fp32` | no | yes | n/a | UMA Nitro | `PASS@FP32` |
+| `nitro-tf32` | yes | yes | n/a | UMA Nitro | `PASS@TF32` |
 | `high-precision` | no | yes | yes | `umas_fast_gpu` | `PASS@FP32` |
 | `multigpu` | yes | yes | yes | `umas_fast_gpu` | `PASS@TF32` |
 | `batch` | no | no | no | `general`, activation checkpointing | `PASS@FP32` |
 
 A Nitro fallback changes the settings during a run, which fails the run, so a
-passing `nitro` or `default` run used UMA Nitro throughout.
+passing `nitro-fp32`, `nitro-tf32` or `default` run used UMA Nitro throughout.
 
 One-axis ablations help localize a failure: `fast-gpu-tf32-eager` and
 `merged-fp32-compiled`. `fp64`, `fp32`, and `tf32` are the eager profiles used
@@ -774,7 +775,8 @@ rebuild.
    hyphens (`my-profile`); `test_settings.py` checks it.
 2. Choose the settings in one of two ways:
    - `preset:` names a FAIRChem inference preset (`default`,
-     `high-precision`, `batch`, `multigpu`, `traineval`, or `nitro`), and an
+     `high-precision`, `batch`, `multigpu`, `traineval`, `nitro-fp32`, or
+     `nitro-tf32`), and an
      optional `inference_settings:` mapping overrides some of its fields.
      The profile then follows the library's preset.
    - `inference_settings:` alone, with

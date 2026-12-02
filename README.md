@@ -43,7 +43,7 @@ demos, and application efforts for materials science and quantum chemistry.
   </a>
 </p>
 
-Uma-nitro brings blazing speedups to UMA. Currently it is only supported on Nvidia Ampere GPUs and above. Speed is heavily optimized on Hopper series and above for single-gpu single-system mode. On unsupported GPU types, the system will fallback to other non-nitro modes. Stay tuned as we bring nitro support for multi-gpu and batch modes. In the sub 5-10 ms/step regime, ASE integrators starts to become a bottleneck. To achieve the true performance capabilities of these models, we recommend moving to non-python/GPU based integrators.
+Uma-nitro brings blazing speedups to UMA, with kernels written and verified for each supported GPU: currently NVIDIA GB300, H200 and A100 (H100 SXM and NVL run the H200 kernels, not yet verified on H100), in single-gpu single-system mode. On other GPU types, the system will fallback to other non-nitro modes; more GPUs will be added as they are verified. Stay tuned as we bring nitro support for multi-gpu and batch modes. In the sub 5-10 ms/step regime, ASE integrators starts to become a bottleneck. To achieve the true performance capabilities of these models, we recommend moving to non-python/GPU based integrators.
 
 The vertical axis is force MAE (meV/Å) on the public OMol25 validation set; the
 horizontal axis is MD speed (ns/day at a 1 fs timestep) from the mean runtime of an ASE
@@ -65,7 +65,7 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
   and raw inference throughput equivalent to **~33 ns/day for 150 atoms**,
   with support for systems up to **15,000 atoms**.
   Special thanks to Emanuele Arcelli and Max Zhdanov (for their [FlashUMA work](https://github.com/ArcelliEmanuele/flash-uma)), Carole-Jean Wu, Christian Puhrsch, Zachary DeVito, Aditya Venkataraman, Michael Lazos, and Animesh Jain, all of whom contributed to and helped improve UMA Nitro.
-  See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#default-mode-nitro).
+  See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#default-mode-nitro-fp32).
 - **Two new UMA-S-1.2.1 models**: `uma-s-1p2p1-ft-d4rev` for molecules (ωB97M-D4rev) and
   `uma-s-1p2p1-ft-r2scan` for materials (r²SCAN, trained on [MAD-1.6](https://arxiv.org/abs/2603.02089)). These improve a wide range of observables compared to experiments. Please be aware of their [limitations](https://facebookresearch.github.io/fairchem/uma#uma-s-1p2p1-fine-tunes).
 - **DFT-D3(BJ) dispersion (including GPU support)** for any ASE calculator, with PBE and r²SCAN presets. These make the respective materials tasks significantly more transferable outside of solid-state systems. See
@@ -203,7 +203,7 @@ from ase.build import molecule
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
 seed = np.random.randint(0, np.iinfo(np.int32).max, dtype=int)
-# the default inference mode (nitro) is the fastest for MD on a single GPU
+# the default inference mode (nitro-fp32) runs UMA Nitro at FP32-level accuracy; "nitro-tf32" is faster
 predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda", seed=seed)
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
@@ -258,7 +258,7 @@ See the [D3 docs](https://facebookresearch.github.io/fairchem/ase-calculator#add
 parameters and references.
 
 #### Multi-GPU Inference and LAMMPs
-If you have multiple gpus (or multiple nodes), we handle all the parallelism for you under the hood by a single flag (workers=N). Use `inference_settings="multigpu"` (formerly `turbo`) with `workers > 1`, since the default (nitro) runs on a single GPU. This is also compatible with LAMMPs to perform large scale MD. See our [docs](https://facebookresearch.github.io/fairchem/summary) for more details. This requires the Ray package to be installed and comes with the extras bundle.
+If you have multiple gpus (or multiple nodes), we handle all the parallelism for you under the hood by a single flag (workers=N). Use `inference_settings="multigpu"` (formerly `turbo`) with `workers > 1`, since the default (nitro-fp32) runs on a single GPU. This is also compatible with LAMMPs to perform large scale MD. See our [docs](https://facebookresearch.github.io/fairchem/summary) for more details. This requires the Ray package to be installed and comes with the extras bundle.
 ```
 pip install fairchem-core[extras]
 ```

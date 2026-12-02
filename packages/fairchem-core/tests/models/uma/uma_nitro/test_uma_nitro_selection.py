@@ -1,0 +1,236 @@
+"""
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+This source code is licensed under the MIT license found in the
+LICENSE file in the root directory of this source tree.
+
+CPU tests for choosing a UMA Nitro variant and for its generated files.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+from tests.models.uma.uma_nitro.nitro_test_utils import random_checkpoint
+
+from fairchem.core.models.uma import uma_nitro
+from fairchem.core.models.uma.uma_nitro import (
+    NITRO_CHECKPOINTS,
+    NITRO_VARIANTS,
+    UMANitroNotSupportedError,
+    nitro_module,
+)
+from fairchem.core.units.mlip_unit import MLIPPredictUnit
+from fairchem.core.units.mlip_unit.api.inference import (
+    NAME_TO_INFERENCE_SETTING,
+    InferenceSettings,
+    describe_inference_settings,
+    guess_inference_settings,
+    inference_settings_high_precision,
+    inference_settings_nitro_tf32,
+)
+
+GB300 = "NVIDIA GB300"
+UMA_S_1P2P1_MD5 = next(iter(NITRO_CHECKPOINTS))
+
+
+@pytest.fixture()
+def gpu(monkeypatch):
+    """
+    Pretend the device has a name and SM count, and the checkpoint an MD5.
+    """
+
+    def set_device(name=GB300, md5=UMA_S_1P2P1_MD5, sms=132):
+        monkeypatch.setattr(
+            uma_nitro.torch.cuda, "get_device_name", lambda device: name
+        )
+        monkeypatch.setattr(
+            uma_nitro.torch.cuda,
+            "get_device_properties",
+            lambda device: SimpleNamespace(multi_processor_count=sms),
+        )
+        monkeypatch.setattr(uma_nitro, "cached_file_md5", lambda path: md5)
+
+    return set_device
+
+
+@pytest.mark.parametrize(
+    ("name", "precision", "variant"),
+    [
+        ("NVIDIA GB300", "tf32", "gb300/tf32"),
+        ("NVIDIA GB300", "fp32", "gb300/fp32"),
+        ("NVIDIA H200", "tf32", "h200/tf32"),
+        ("NVIDIA H200", "fp32", "h200/fp32"),
+        ("NVIDIA H200 NVL", "tf32", "h200/tf32"),
+        ("NVIDIA H100 80GB HBM3", "tf32", "h200/tf32"),
+        ("NVIDIA H100 80GB HBM3", "fp32", "h200/fp32"),
+        ("NVIDIA H100 NVL", "tf32", "h200/tf32"),
+        ("NVIDIA A100-SXM4-80GB", "tf32", "a100/tf32"),
+        ("NVIDIA A100 80GB PCIe", "tf32", "a100/tf32"),
+    ],
+)
+def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
+    gpu(name=name)
+    settings = inference_settings_nitro_tf32()
+    settings.tf32 = precision == "tf32"
+    module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
+    assert module.__name__.endswith(f"_inference_{variant.replace('/', '_')}")
+    assert variant == module._VARIANT
+
+
+@pytest.mark.parametrize(
+    ("name", "tf32", "sms"),
+    [
+        ("NVIDIA A100-SXM4-80GB", False, 108),
+        ("NVIDIA H100 PCIe", True, 114),
+        ("NVIDIA H100 80GB HBM3 MIG 3g.40gb", True, 60),
+        ("NVIDIA GH200 480GB", True, 132),
+        ("NVIDIA B300 SXM6 AC", True, 148),
+        ("NVIDIA B200", True, 148),
+        ("NVIDIA A30", True, 56),
+        ("NVIDIA A800-SXM4-80GB", True, 108),
+        ("NVIDIA L40S", True, 142),
+        ("NVIDIA GeForce RTX 5090", True, 170),
+        ("Tesla T4", True, 40),
+    ],
+    ids=[
+        "a100-fp32",
+        "h100-pcie",
+        "h100-mig",
+        "gh200",
+        "b300",
+        "b200",
+        "a30",
+        "a800",
+        "l40s",
+        "rtx",
+        "t4",
+    ],
+)
+def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
+    gpu(name=name, sms=sms)
+    settings = inference_settings_nitro_tf32()
+    settings.tf32 = tf32
+    with pytest.raises(UMANitroNotSupportedError, match="no Nitro variant"):
+        nitro_module(settings, "x.pt", "cuda")
+
+
+@pytest.mark.parametrize(
+    ("md5", "name"),
+    [
+        ("3497615fd30a24c5b35cd3b41a682e6e", "uma-s-1p2p1"),
+        ("eb6fed512b3f0801b27dfdd6e8c1f9ee", "uma-s-1p2p1-ft-d4rev"),
+        ("fc041fe67c6e1501bf8b71cc490826f7", "uma-s-1p2p1-ft-r2scan"),
+    ],
+)
+def test_uma_s_1p2p1_and_its_fine_tunes_are_supported(gpu, md5, name):
+    gpu(md5=md5)
+    module = nitro_module(inference_settings_nitro_tf32(), f"{name}.pt", "cuda")
+    assert module._VARIANT == "gb300/tf32"
+
+
+def test_other_checkpoints_are_not_supported(gpu):
+    gpu(md5="0" * 32)
+    with pytest.raises(UMANitroNotSupportedError, match="not supported in nitro"):
+        nitro_module(inference_settings_nitro_tf32(), "x.pt", "cuda")
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"merge_mole": False}, "merge_mole=False"),
+        ({"activation_checkpointing": True}, "activation checkpointing"),
+        ({"external_graph_gen": True}, "external graph generation"),
+        ({"predict_untrained_hessian": {"omat"}}, "Hessian"),
+    ],
+)
+def test_unsupported_settings_raise(gpu, change, reason):
+    gpu()
+    settings = inference_settings_nitro_tf32()
+    for name, value in change.items():
+        setattr(settings, name, value)
+    with pytest.raises(UMANitroNotSupportedError, match=reason):
+        nitro_module(settings, "x.pt", "cuda")
+
+
+def test_nitro_fp32_preset():
+    settings = NAME_TO_INFERENCE_SETTING["nitro-fp32"]
+    assert settings.nitro is True
+    assert settings.tf32 is False
+    expected = inference_settings_high_precision()
+    expected.nitro = True
+    assert settings == expected
+    assert isinstance(settings, InferenceSettings)
+
+
+@pytest.mark.parametrize(
+    ("preset", "fallback", "tf32"),
+    [
+        ("default", "high-precision", False),
+        ("nitro-fp32", "high-precision", False),
+        ("nitro-tf32", "multigpu", True),
+        ("nitro", "multigpu", True),
+    ],
+)
+def test_a_predictor_nitro_declines_runs_its_preset_at_the_same_precision(
+    tmp_path, preset, fallback, tf32
+):
+    """
+    On the CPU UMA Nitro always declines, so the predictor loads the preset
+    without nitro: the same precision, through the real loading code.
+    """
+    path = tmp_path / "uma-s.pt"
+    torch.save(random_checkpoint(num_layers=1), path)
+    predictor = MLIPPredictUnit(
+        str(path), "cpu", inference_settings=guess_inference_settings(preset)
+    )
+    assert predictor._nitro is None
+    assert predictor.inference_settings.nitro is False
+    assert predictor.inference_settings.tf32 is tf32
+    assert describe_inference_settings(predictor.inference_settings) == fallback
+
+
+@pytest.mark.parametrize("name", sorted(NITRO_VARIANTS.values()))
+def test_generated_file_sections_compile(name):
+    """
+    Every section of a generated file parses as its own module, and the file
+    embeds the CUDA sources and memory plans its sections read.
+    """
+    module = importlib.import_module(f"fairchem.core.models.uma.uma_nitro.{name}")
+    importer = next(
+        finder
+        for finder in sys.meta_path
+        if getattr(finder, "package", None) == module._PACKAGE
+    )
+    sections = importer.sections
+    assert "build_fast" in sections["__init__"]
+    source = Path(module.__file__).read_text()
+    for key, code in sections.items():
+        tree = ast.parse(code, filename=f"{name}:{key}")
+        assert tree is not None
+    assert any(rel.endswith(".cu") for rel in module._RESOURCES)
+    assert any(rel.endswith("buffers.json") for rel in module._RESOURCES)
+    assert module.__doc__.count(
+        "generated by packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py"
+    )
+    assert source.rstrip().endswith(module._END_MARKER)
+
+
+@pytest.mark.parametrize("name", sorted(NITRO_VARIANTS.values()))
+def test_section_line_numbers_match_the_file(name):
+    module = importlib.import_module(f"fairchem.core.models.uma.uma_nitro.{name}")
+    lines = Path(module.__file__).read_text().splitlines()
+    importer = next(
+        finder
+        for finder in sys.meta_path
+        if getattr(finder, "package", None) == module._PACKAGE
+    )
+    code = importer.sections["__init__"].splitlines()
+    first = next(number for number, text in enumerate(code) if text.strip())
+    assert lines[first] == module._INDENT + code[first]

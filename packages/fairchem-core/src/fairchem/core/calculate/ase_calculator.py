@@ -133,12 +133,15 @@ class FAIRChemCalculator(Calculator):
             name_or_path: A model name from fairchem.core.pretrained.available_models or a path to the checkpoint
                 file
             task_name: Task name
-            inference_settings: Settings for inference. "default" (the same as "nitro")
-                runs UMA Nitro for uma-s-1p2p1 and its fine-tunes on Nitro's
-                checkpoint allowlist on CUDA capability 8.x-12.x and "multigpu"
-                otherwise. "nitro" and "multigpu" are reduced-precision modes;
-                "multigpu" uses merge_mole + compile with TF32 matrix multiplies on
-                CUDA. "high-precision" uses merge_mole + compile in full FP32.
+            inference_settings: Settings for inference. "default" (the same as
+                "nitro-fp32") runs UMA Nitro at FP32-level accuracy for uma-s-1p2p1
+                and its fine-tunes on GB300, H200, and H100 (SXM or NVL) GPUs and
+                "high-precision" otherwise. "nitro-tf32" runs UMA Nitro with TF32
+                matrix multiplies on those GPUs and A100, and "multigpu" otherwise;
+                "nitro" is another name for it. "nitro-tf32" and "multigpu" are
+                reduced-precision modes; "multigpu" uses merge_mole + compile with
+                TF32 matrix multiplies on CUDA. "high-precision" uses merge_mole +
+                compile in full FP32.
                 "multigpu" and "high-precision" fall back automatically if their
                 fixed-input contract is broken. "batch" keeps MOLE unmerged for
                 heterogeneous inputs. More advanced use cases can use a custom

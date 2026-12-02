@@ -14,6 +14,7 @@ import torch
 
 from fairchem.core.units.mlip_unit.api.inference import (
     NAME_TO_INFERENCE_SETTING,
+    PRESET_ALIASES,
     InferenceSettings,
     describe_inference_settings,
     guess_inference_settings,
@@ -22,6 +23,8 @@ from fairchem.core.units.mlip_unit.api.inference import (
     inference_settings_high_precision,
     inference_settings_multigpu,
     inference_settings_nitro,
+    inference_settings_nitro_fp32,
+    inference_settings_nitro_tf32,
     inference_settings_traineval,
 )
 from fairchem.core.units.mlip_unit.predict import (
@@ -66,9 +69,15 @@ def test_turbo_is_no_longer_available_and_points_to_nitro():
         guess_inference_settings("turbo")
 
 
-def test_default_mode_is_nitro():
-    assert inference_settings_default() == inference_settings_nitro()
-    assert guess_inference_settings("default") == inference_settings_nitro()
+def test_default_mode_is_nitro_fp32():
+    assert inference_settings_default() == inference_settings_nitro_fp32()
+    assert guess_inference_settings("default") == inference_settings_nitro_fp32()
+    assert guess_inference_settings("default").tf32 is False
+
+
+def test_nitro_is_the_tf32_preset():
+    assert inference_settings_nitro() == inference_settings_nitro_tf32()
+    assert guess_inference_settings("nitro") == inference_settings_nitro_tf32()
 
 
 def test_multigpu_is_the_reduced_precision_tf32_counterpart_of_high_precision():
@@ -84,28 +93,41 @@ def test_multigpu_is_the_reduced_precision_tf32_counterpart_of_high_precision():
     )
 
 
-def test_nitro_mode_is_multigpu_plus_nitro():
+@pytest.mark.parametrize(
+    ("name", "fallback", "tf32"),
+    [
+        ("nitro-fp32", "high-precision", False),
+        ("default", "high-precision", False),
+        ("nitro-tf32", "multigpu", True),
+        ("nitro", "multigpu", True),
+    ],
+)
+def test_nitro_presets_fall_back_at_the_same_precision(name, fallback, tf32):
     """
-    Turning nitro off, as every Nitro fallback does, gives exactly multigpu.
+    Turning nitro off, as every Nitro fallback does, gives exactly the preset of
+    the same precision: FP32 stays FP32 and TF32 stays TF32.
     """
-    import dataclasses
-
-    nitro = inference_settings_nitro()
+    nitro = guess_inference_settings(name)
 
     assert nitro.nitro is True
-    assert dataclasses.replace(nitro, nitro=False) == inference_settings_multigpu()
-    assert guess_inference_settings("nitro").nitro is True
-    assert guess_inference_settings("default").nitro is True
+    assert nitro.tf32 is tf32
+    without_nitro = dataclasses.replace(nitro, nitro=False)
+    assert without_nitro == guess_inference_settings(fallback)
+    assert without_nitro.tf32 is tf32
+
+
+def test_only_nitro_presets_run_nitro():
     for name in ("high-precision", "batch", "multigpu", "traineval"):
         assert guess_inference_settings(name).nitro is False
 
 
-def test_uma_nitro_survives_omegaconf_roundtrip():
+@pytest.mark.parametrize("name", ["nitro-fp32", "nitro-tf32"])
+def test_uma_nitro_survives_omegaconf_roundtrip(name):
     import hydra
 
-    config = inference_settings_nitro().to_omegaconf()
+    config = guess_inference_settings(name).to_omegaconf()
     assert config["nitro"] is True
-    assert hydra.utils.instantiate(config) == inference_settings_nitro()
+    assert hydra.utils.instantiate(config) == guess_inference_settings(name)
 
 
 @pytest.mark.parametrize(
@@ -171,6 +193,8 @@ def test_to_omegaconf_roundtrip():
 @pytest.mark.parametrize(
     "settings",
     [
+        inference_settings_default(),
+        inference_settings_nitro_fp32(),
         inference_settings_high_precision(),
         inference_settings_batch(),
         inference_settings_traineval(),
@@ -184,10 +208,9 @@ def test_standard_precision_modes_do_not_warn(settings):
 @pytest.mark.parametrize(
     "settings",
     [
-        inference_settings_default(),
         inference_settings_multigpu(),
         InferenceSettings(tf32=True),
-        inference_settings_nitro(),
+        inference_settings_nitro_tf32(),
     ],
 )
 def test_reduced_precision_modes_warn_on_cuda_only(settings):
@@ -200,7 +223,7 @@ def test_reduced_precision_modes_warn_on_cuda_only(settings):
 def test_reduced_precision_warning_is_short_and_says_how_to_get_fp32():
     assert "higher-order derivatives" in _REDUCED_PRECISION_WARNING
     assert "phonon" in _REDUCED_PRECISION_WARNING
-    assert "inference_settings='high-precision'" in _REDUCED_PRECISION_WARNING
+    assert "inference_settings='nitro-fp32'" in _REDUCED_PRECISION_WARNING
     assert len(_REDUCED_PRECISION_WARNING) < 220
 
 
@@ -210,7 +233,7 @@ def test_reduced_precision_warning_is_short_and_says_how_to_get_fp32():
 def test_settings_change_names_changed_fields_and_precision():
     import dataclasses
 
-    nitro = inference_settings_nitro()
+    nitro = inference_settings_nitro_tf32()
     from fairchem.core.models.uma.nn.execution_backends import ExecutionMode
 
     multigpu = dataclasses.replace(
@@ -218,6 +241,13 @@ def test_settings_change_names_changed_fields_and_precision():
     )
     assert _describe_settings_change(nitro, multigpu, "cuda") == (
         "Now running with nitro=False, execution_mode='umas_fast_gpu' (TF32)."
+    )
+    nitro_fp32 = inference_settings_nitro_fp32()
+    high_precision = dataclasses.replace(
+        nitro_fp32, nitro=False, execution_mode=ExecutionMode.UMAS_FAST_GPU
+    )
+    assert _describe_settings_change(nitro_fp32, high_precision, "cuda") == (
+        "Now running with nitro=False, execution_mode='umas_fast_gpu' (FP32)."
     )
     general = dataclasses.replace(multigpu, merge_mole=False, compile=False)
     assert _describe_settings_change(multigpu, general, "cpu") == (
@@ -232,13 +262,16 @@ def test_settings_change_names_changed_fields_and_precision():
 # --- describe_inference_settings ---
 
 
-@pytest.mark.parametrize("name", sorted(set(NAME_TO_INFERENCE_SETTING) - {"default"}))
+@pytest.mark.parametrize(
+    "name", sorted(set(NAME_TO_INFERENCE_SETTING) - set(PRESET_ALIASES))
+)
 def test_presets_describe_as_their_name(name):
     assert describe_inference_settings(guess_inference_settings(name)) == name
 
 
-def test_default_describes_as_nitro():
-    assert describe_inference_settings(inference_settings_default()) == "nitro"
+@pytest.mark.parametrize(("alias", "preset"), sorted(PRESET_ALIASES.items()))
+def test_aliases_describe_as_the_preset_they_name(alias, preset):
+    assert describe_inference_settings(guess_inference_settings(alias)) == preset
 
 
 def test_preset_with_a_selected_backend_keeps_its_name():

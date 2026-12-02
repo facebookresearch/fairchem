@@ -102,14 +102,14 @@ def uma_calculator(model: str, for_speed: bool):
     """
     Create an official FairChem ASE calculator.
 
-    UMA-S is timed with Nitro, the default mode; uma_s_multigpu times the multigpu
+    UMA-S is timed with nitro-tf32, Nitro's TF32 mode; uma_s_multigpu times the multigpu
     mode (formerly turbo) for comparison. Accuracy runs use multigpu, since Nitro
     serves only a fixed composition.
     """
     from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
     model_name = "uma-m-1p1" if model == "uma_m" else "uma-s-1p2p1"
-    settings = "nitro" if model == "uma_s" and for_speed else "multigpu"
+    settings = "nitro-tf32" if model == "uma_s" and for_speed else "multigpu"
     predictor = pretrained_mlip.get_predict_unit(
         model_name,
         device="cuda",
@@ -117,7 +117,7 @@ def uma_calculator(model: str, for_speed: bool):
         workers=1,
         seed=41,
     )
-    if settings == "nitro" and not predictor.inference_settings.nitro:
+    if settings == "nitro-tf32" and not predictor.inference_settings.nitro:
         raise RuntimeError("UMA Nitro is not available on this GPU")
     return FAIRChemCalculator(predictor, task_name="omol")
 

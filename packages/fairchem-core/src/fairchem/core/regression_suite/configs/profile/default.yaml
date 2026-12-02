@@ -1,4 +1,6 @@
-# FAIRChem's default inference preset (nitro): UMA Nitro where it can run.
+# FAIRChem's default inference preset (nitro-fp32): UMA Nitro at FP32-level
+# accuracy where it can run. GPUs without an FP32 variant (A100) fall back, which
+# fails the run.
 label: default
 preset: default
 # Nitro serves one system per call, so each structure gets its own predictor.
