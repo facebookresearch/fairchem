@@ -8,6 +8,9 @@ on:
   push:
   merge_group:
 
+permissions:
+  contents: read
+
 jobs:
   uv-lock:
     runs-on: ubuntu-latest

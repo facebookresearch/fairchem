@@ -6,6 +6,9 @@ on:
         - 'packages/fairchem-demo-ocpapi/**'
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: 32-core-ubuntu  # TODO add macos tests too
