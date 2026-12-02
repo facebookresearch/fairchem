@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
     from fairchem.core.units.mlip_unit import MLIPPredictUnit
 
+# The atoms.info entries that become model input.
+INFO_INPUT_KEYS = ("charge", "spin")
+
 
 class FAIRChemCalculator(Calculator):
     def __init__(
@@ -103,7 +106,7 @@ class FAIRChemCalculator(Calculator):
         a2g_kwargs = {
             "task_name": self.task_name,
             "r_edges": r_edges,
-            "r_data_keys": ["spin", "charge"],
+            "r_data_keys": list(INFO_INPUT_KEYS),
             "max_neigh": max_neigh,
             "radius": radius,
             "target_dtype": predict_unit.inference_settings.base_precision_dtype,
@@ -162,6 +165,10 @@ class FAIRChemCalculator(Calculator):
         """
         Check for any system changes since the last calculation.
 
+        Only the atoms.info entries in INFO_INPUT_KEYS count, because the rest of
+        atoms.info does not reach the model and may hold values such as arrays
+        that cannot be compared with ``!=``.
+
         Args:
             atoms (ase.Atoms): The atomic structure to check.
             tol (float): Tolerance for detecting changes.
@@ -170,7 +177,9 @@ class FAIRChemCalculator(Calculator):
             list: A list of changes detected in the system.
         """
         state = super().check_state(atoms, tol=tol)
-        if (not state) and (self.atoms.info != atoms.info):
+        if not state and any(
+            self.atoms.info.get(key) != atoms.info.get(key) for key in INFO_INPUT_KEYS
+        ):
             state.append("info")
         return state
 
