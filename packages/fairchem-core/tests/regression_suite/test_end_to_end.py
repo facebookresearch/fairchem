@@ -397,7 +397,7 @@ def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, ca
         assert "tasks mapped to omat" in (report_dir / "index.html").read_text()
 
 
-def test_baseline_of_named_suites_grows_and_checks_grade_only_its_suites(
+def test_baseline_of_named_suites_grows_and_checks_grade_exactly_its_suites(
     tmp_path, capsys
 ):
     # On an omol-only fine-tune every elastic case, all omat, runs off-domain.
@@ -433,27 +433,24 @@ def test_baseline_of_named_suites_grows_and_checks_grade_only_its_suites(
         assert baseline["campaign"] == "partial"
         capsys.readouterr()
 
-        # Checks grade only the baseline's suites and skip the off-domain one
-        # unless it is named.
+        # Checks grade exactly the baseline's suites, so the opted-in elastic
+        # needs no --suite, which still narrows a check.
         check = ["fp32", "--baseline", str(sealed), "--no-wandb", *model]
         assert cli.main(["fast", *check]) == 0
-        assert f"elastic {reason}" in capsys.readouterr().out.splitlines()
+        assert "skipped" not in capsys.readouterr().out
         fast = _assert_mapped_check_report(root, "fast", "omol")
-        assert [suite["suite"] for suite in fast["suites"]] == suites[:1]
-        assert fast["skipped_suites"] == {"elastic": reason}
+        statuses = {suite["suite"]: suite["status"] for suite in fast["suites"]}
+        assert statuses == dict.fromkeys(suites, "SMOKE_PASS@FP32")
+        assert "skipped_suites" not in fast
         assert cli.main(["full", *check]) == 0
-        assert f"elastic {reason}" in capsys.readouterr().out.splitlines()
         (report_dir,) = root.glob("reports/fp32/full/*/")
         report = load_json(report_dir / "report.json")
-        assert [(s["suite"], s["status"], s["note"]) for s in report["suites"]] == [
-            ("elastic", "SKIPPED", reason),
-            ("autograd-frequencies", "PASS@FP32", None),
-        ]
-        assert reason in (report_dir / "index.html").read_text()
+        statuses = {suite["suite"]: suite["status"] for suite in report["suites"]}
+        assert statuses == dict.fromkeys(suites, "PASS@FP32")
         shutil.rmtree(root / "fast")
         assert cli.main(["fast", *check, "--suite", "elastic"]) == 0
-        (result,) = root.glob("fast/*/*/result.json")
-        assert load_json(result)["status"] == "SMOKE_PASS@FP32"
+        (result,) = (load_json(path) for path in root.glob("fast/*/*/result.json"))
+        assert (result["suite"], result["status"]) == ("elastic", "SMOKE_PASS@FP32")
 
 
 def _assert_mapped_check_report(root: Path, mode: str, dataset: str = "omat") -> dict:

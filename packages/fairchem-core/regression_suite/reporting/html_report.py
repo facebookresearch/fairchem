@@ -265,8 +265,7 @@ _READING_GUIDE = (
         "PASS means the candidate is as close to FP64 as an FP64 rerun. "
         "PASS@FP32 means as close as an FP32 run, and PASS@TF32 as close as a "
         "TF32 run. FAIL means further than a TF32 run. UNSUPPORTED means the "
-        "candidate's settings cannot run that suite. SKIPPED means the check "
-        "left the suite out by default, for the reason its note gives.",
+        "candidate's settings cannot run that suite.",
     ),
     (
         "Clusters and ratios",

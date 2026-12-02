@@ -482,9 +482,9 @@ def _fast(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
     )
     _print_baseline(resolved, baseline)
     default = SUITES if args.suite else STANDARD_SUITES
-    available = [suite for suite in default if suite in baseline["suites"]]
-    map_tasks_to = baseline.get("map_tasks_to")
-    suites = selected_suites(args.suite, profile, available, map_tasks_to)
+    suites = selected_suites(
+        args.suite, profile, [suite for suite in default if suite in baseline["suites"]]
+    )
     run_on = resolve_run_on(args.run_on)
     return _check(
         "fast",
@@ -496,7 +496,6 @@ def _fast(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
         device=_baseline_device(baseline, run_on),
         group=baseline_run_directory(resolved.path).name,
         baseline=baseline_provenance(baseline, resolved.path, suites),
-        skipped=off_domain_skips(args.suite, available, map_tasks_to),
         baseline_dir=resolved.path,
         profile=profile,
         suites=suites,

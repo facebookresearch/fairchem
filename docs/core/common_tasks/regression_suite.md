@@ -224,10 +224,10 @@ A quick or fast `report.json` has the keys `mode` (`quick` or `fast`),
 `checkpoint`, `created_at` (UTC), `baseline` (the baseline's provenance for a
 fast check, null for a quick one), `suites` (each suite's result, with
 non-finite statistics as null), and `exit_code`, plus `map_tasks_to` when the
-cases ran on one mapped head and `skipped_suites` (each skipped suite and why)
-when suites were skipped. Its `index.html` shows the
-same header, a suite table, and each suite's observable statistics. Each
-suite's result is also kept in `SUITE/result.json` beside the report.
+cases ran on one mapped head and, for a quick check, `skipped_suites` (each
+suite skipped by default and why) when suites were skipped. Its `index.html`
+shows the same header, a suite table, and each suite's observable statistics.
+Each suite's result is also kept in `SUITE/result.json` beside the report.
 
 ### Full reports
 
@@ -388,17 +388,20 @@ plans keep their original tasks, as do choices tied to a case's task, such as
 predicting stress for omat cases. The suite compares each profile with FP64
 eager on the same checkpoint, never with DFT, so a crystal evaluated on an
 omol head is a numerical input, not physics. Such off-domain cases can be
-ill-conditioned, for example with near-zero phonon modes. `elastic` and
-`phonon-crystal` relax crystals and take second derivatives, so when none of
-their cases has the mapped task (all of them are omat), `baseline` and `quick`
-skip them by default and list them as
+ill-conditioned, for example with near-zero phonon modes.
+
+`elastic` and `phonon-crystal` relax crystals and take second derivatives,
+and all of their cases are omat. When the mapped task is another one,
+`baseline` and `quick` skip these two suites by default and list each as
 `skipped: off-domain for omol (use --suite to run it)`, which never fails a
-command; name one with `--suite` to run it anyway. `fast` and `full` check only
-the suites the baseline contains and skip these two there too unless named, so
-to grade `elastic`, add it with `baseline --suite elastic` under the same name,
-then pass `--suite elastic` to the check. If held-out verification fails on a
-suite, the baseline does not seal. The finalize log, under the baseline's
-`launches/` directory and printed by local runs, lists each failing check.
+command. Name a skipped suite with `--suite` to run it anyway. `fast` and
+`full` grade exactly the suites the baseline contains, with no default skip,
+so a suite the baseline opted into needs no `--suite` there; `--suite` on a
+check still narrows it to some of the baseline's suites. To add `elastic` to a
+baseline, rerun `baseline` under the same name with `--suite elastic`. If
+held-out verification fails on a suite, the baseline does not seal. The
+finalize log, under the baseline's `launches/` directory and printed by local
+runs, lists each failing check.
 
 ### Publish a baseline to Hugging Face (maintainers)
 
@@ -810,7 +813,7 @@ its structures from a file.
         packages/fairchem-core/tests/regression_suite/test_end_to_end.py
     ```
 
-    `test_end_to_end.py` takes about 12 minutes on 32 cores. It seals a
+    `test_end_to_end.py` takes about 16 minutes on 32 cores. It seals a
     baseline of every standard suite on the CPU and requires `OK` from every
     standard suite in a quick check and `SMOKE_PASS@FP32` in a fast check
     against it, so keep every case cheap on the CPU.
@@ -905,7 +908,7 @@ CI runs these tests on their own CPU runners, the `regression` shard of the
 calculator and mock the model, SLURM, and W&B.
 `packages/fairchem-core/tests/regression_suite/test_end_to_end.py` (marked
 `serial`) also runs the real command line end to end on the CPU with a seeded
-random-weight UMA of about 4,000 parameters (`tiny_model.py`), in about 12
+random-weight UMA of about 4,000 parameters (`tiny_model.py`), in about 16
 minutes on 32 cores:
 
 - `quick fp32 --reference fp64` must report `OK` for every standard suite;
@@ -920,7 +923,7 @@ minutes on 32 cores:
   `--map-tasks-to omol` must skip `elastic` and `phonon-crystal`, `baseline`
   with `--suite autograd-frequencies`, then with `--suite elastic` under the
   same name, must grow one baseline, and `fast fp32` and `full fp32` must pass
-  against it and skip the off-domain `elastic` unless it is named.
+  on both suites, the off-domain `elastic` included, without `--suite`.
 
 Launches export a snapshot of the working tree instead of a commit, so the
 tests also cover uncommitted changes. NVE MD stays out of these tests; even

@@ -209,24 +209,55 @@ def test_quick_checks_mapped_to_omol_skip_suites_off_their_domain_unless_named(
 
 
 @pytest.mark.parametrize("command", ["fast", "full"])
-def test_checks_of_a_baseline_with_only_off_domain_suites_start_nothing(
+def test_checks_grade_every_suite_of_a_mapped_baseline_off_domain_ones_included(
     root, tmp_path, monkeypatch, capsys, command
 ):
-    # Built with `baseline --map-tasks-to omol --suite elastic`.
-    baseline = {"suites": {"elastic": {}}, "map_tasks_to": "omol", "device": "cpu"}
-    resolved = SimpleNamespace(path=tmp_path / "baseline", source="local")
+    # Built with `baseline --map-tasks-to omol --suite inference --suite elastic`.
+    suites = ["inference", "elastic"]
+    profile = profile_config("fp32_eager")
+    entries = {
+        suite: {
+            "git_commit": "commit",
+            **{
+                field: suite_expectation(suite, profile)[field]
+                for field in ("plan_hash", "suite_contract_hash")
+            },
+        }
+        for suite in suites
+    }
+    baseline = {
+        "baseline_id": "mapped",
+        "checkpoint": "uma-s-1p2p1",
+        "campaign": "partial",
+        "scope": "full",
+        "device": "cpu",
+        "seed": 42,
+        "map_tasks_to": "omol",
+        "suites": entries,
+    }
+    resolved = SimpleNamespace(path=tmp_path / "mapped.baseline", source="local")
     monkeypatch.setattr(cli, "_resolved_baseline", lambda *_: (resolved, baseline))
     monkeypatch.setattr(cli, "_print_baseline", lambda *_: None)
     monkeypatch.setattr(campaign, "check_baseline", lambda _path: baseline)
-    monkeypatch.setattr(cli, "run_fast", lambda **_: pytest.fail("fast started"))
+    fast = []
 
-    assert cli.main([command, "fp32", "--run-on", "local", "--no-wandb"]) == 1
+    def run_fast(*, suites, **_options):
+        fast.append(list(suites))
+        return [_quick_result(suite, "omol") | {"mode": "fast"} for suite in suites]
 
-    assert capsys.readouterr().err == (
-        "Error: every suite left to run is off-domain for omol (elastic); "
-        "name the ones to run with --suite\n"
-    )
-    assert not root.exists()
+    monkeypatch.setattr(cli, "run_fast", run_fast)
+    options = ["--dry-run"] if command == "full" else []
+
+    assert cli.main([command, "fp32", *options, "--run-on", "local", "--no-wandb"]) == 0
+
+    assert "skipped" not in capsys.readouterr().out
+    if command == "fast":
+        assert fast == [suites]
+        (report,) = root.glob("reports/fp32/fast/*/report.json")
+        assert "skipped_suites" not in load_json(report)
+    else:
+        (launch,) = root.glob("candidates/*/launches/*/launch.json")
+        assert load_json(launch)["selected_suites"] == suites
 
 
 def test_only_launches_that_started_jobs_add_suites_to_a_baseline(tmp_path):

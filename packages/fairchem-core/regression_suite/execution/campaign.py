@@ -208,16 +208,12 @@ def candidate_run_report(candidate_dir: str | Path) -> dict[str, Any]:
     Build the report of a launched candidate from its launch manifest.
     """
     manifest = load_candidate_launch_manifest(candidate_dir)
-    skipped = manifest.get("skipped_suites", {})
-    reported = {*manifest["selected_suites"], *skipped}
+    selected = list(manifest["selected_suites"])
     return build_candidate_report(
         manifest["baseline_dir"],
         candidate_dir,
         candidate_profile=manifest["profile_config"],
-        suites=None
-        if reported == set(manifest["supported_suites"])
-        else sorted(reported),
-        skipped=skipped,
+        suites=selected if selected != manifest["supported_suites"] else None,
     )
 
 
@@ -758,9 +754,7 @@ def launch_candidate(
     baseline = check_baseline(baseline_root)
     config = profile_config(profile)
     baseline_suites = tuple(suite for suite in SUITES if suite in baseline["suites"])
-    supported = selected_suites(None, profile, baseline_suites)
-    map_tasks_to = baseline.get("map_tasks_to")
-    selected = selected_suites(suites, profile, baseline_suites, map_tasks_to)
+    selected = selected_suites(suites, profile, baseline_suites)
     checkpoint, checkpoint_id = resolve_baseline_checkpoint(
         baseline, checkpoint, checkpoint_id
     )
@@ -788,12 +782,11 @@ def launch_candidate(
             "checkpoint": checkpoint,
             "checkpoint_id": checkpoint_id,
             "seed": baseline["seed"],
-            "map_tasks_to": map_tasks_to,
+            "map_tasks_to": baseline.get("map_tasks_to"),
             "profile": label,
             "profile_config": profile,
             "selected_suites": list(selected),
-            "supported_suites": list(supported),
-            "skipped_suites": off_domain_skips(suites, supported, map_tasks_to),
+            "supported_suites": list(selected_suites(None, profile, baseline_suites)),
         },
         submit=submit,
         repo_dir=repo_dir,

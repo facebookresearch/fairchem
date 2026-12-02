@@ -157,9 +157,7 @@ def _overview_lines(report: Mapping[str, Any]) -> list[str]:
     suite_rows = [
         [
             *suite_cells(suite),
-            "profile limitation"
-            if suite["status"] == "UNSUPPORTED"
-            else limiting_text(suite["limiting"]),
+            "profile limitation" if suite["note"] else limiting_text(suite["limiting"]),
         ]
         for suite in report["suites"]
     ]

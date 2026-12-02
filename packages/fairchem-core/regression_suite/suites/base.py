@@ -96,9 +96,9 @@ class Suite(ABC):
     # that cannot tell the two precisions apart only passes or fails there.
     merge_unresolved_tiers: ClassVar[bool] = False
     # False for suites that relax structures and take second derivatives,
-    # which are ill-conditioned on another task's head: a run that maps every
-    # case to a task none of the suite's cases has skips the suite unless
-    # --suite names it.
+    # which are ill-conditioned on another task's head: a baseline or quick
+    # check that maps every case to a task none of the suite's cases has
+    # skips the suite unless --suite names it.
     runs_off_domain: ClassVar[bool] = True
     # What the suite checks and how it is graded, in plain language, as
     # (heading, paragraph) pairs that open the suite's section of a report.
