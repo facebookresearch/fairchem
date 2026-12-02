@@ -7,6 +7,7 @@ role: reference
 scope: full
 checkpoint: ???
 checkpoint_id: null
+map_tasks_to: null
 device: cuda
 seed: 42
 run_id: null

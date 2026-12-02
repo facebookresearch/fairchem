@@ -54,7 +54,9 @@ from regression_suite.execution.campaign import (
 )
 from regression_suite.execution.executors import create_slurm_executor
 from regression_suite.execution.runner import (
+    check_task_map,
     compose_run_config,
+    resolve_checkpoint,
     run_suite,
 )
 from regression_suite.execution.settings import (
@@ -235,6 +237,8 @@ def _publication(report_dir: Path) -> str:
 def _print_launch(kind: str, directory: Path, manifest: Mapping[str, Any]) -> None:
     print(f"{kind.capitalize()}: {directory}")
     print(f"Status: {manifest.get('status')}")
+    if manifest.get("map_tasks_to"):
+        print(f"Tasks mapped to {manifest['map_tasks_to']}")
     jobs = sorted(manifest_job_ids(manifest))
     if jobs:
         print(f"Jobs: {', '.join(jobs)}")
@@ -252,6 +256,11 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     sealed = sealed_baseline_path(artifact_dir)
     current = baselines / "current"
     campaign = "full" if args.full else "standard"
+    if args.map_tasks_to and (args.finalize or args.publish):
+        raise CommandError(
+            "--finalize and --publish take the task mapping from the recorded "
+            "runs; drop --map-tasks-to"
+        )
     if args.finalize:
         # Re-finalizing must not drop suites that an earlier --full launch ran.
         if any(
@@ -293,6 +302,7 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         resources=slurm_resources(settings, gpu=True),
         finalize_resources=slurm_resources(settings, gpu=False),
         wandb=_wandb_settings(settings, group=name, enabled=_publishes(args, settings)),
+        map_tasks_to=args.map_tasks_to,
     )
     _print_launch("baseline", artifact_dir, manifest)
     if args.dry_run:
@@ -427,6 +437,10 @@ def _quick(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> in
     suites = selected_suites(
         args.suite, profile, SUITES if args.suite else STANDARD_SUITES
     )
+    suites = selected_suites(args.suite, reference, suites)
+    checkpoint = args.checkpoint or str(settings.checkpoint)
+    resolved = resolve_checkpoint(checkpoint, args.checkpoint_id)[0]
+    check_task_map(resolved, args.map_tasks_to, suites)
     run_on = resolve_run_on(args.run_on)
     return _check(
         "quick",
@@ -439,9 +453,10 @@ def _quick(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> in
         group="quick",
         profile=profile,
         reference_profile=reference,
-        suites=selected_suites(args.suite, reference, suites),
-        checkpoint=args.checkpoint or str(settings.checkpoint),
+        suites=suites,
+        checkpoint=checkpoint,
         checkpoint_id=args.checkpoint_id,
+        map_tasks_to=args.map_tasks_to,
     )
 
 
@@ -717,6 +732,10 @@ _BASELINE_HELP = (
     "wandb:[ENTITY/PROJECT/]NAME[:ALIAS], a local name or path, or current "
     "(default: the baseline setting, the checkpoint's published baseline)"
 )
+_MAP_TASKS_HELP = (
+    "run every case on this head of the checkpoint, such as omol for an "
+    "omol-only fine-tune"
+)
 
 
 def _add_format(parser: argparse.ArgumentParser) -> None:
@@ -744,6 +763,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     baseline.add_argument("--checkpoint", help="checkpoint name or path")
     baseline.add_argument("--checkpoint-id", help="identity for a checkpoint path")
+    baseline.add_argument(
+        "--map-tasks-to",
+        metavar="DATASET",
+        help=f"{_MAP_TASKS_HELP}; fast and full checks of the baseline inherit it",
+    )
     baseline.add_argument("--name", help="baseline name (default: checkpoint-commit)")
     baseline.add_argument("--full", action="store_true", help="include NVE MD")
     baseline.add_argument("--run-on", choices=("slurm", "local"), default="slurm")
@@ -799,6 +823,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     checks["quick"].add_argument(
         "--checkpoint-id", help="identity for a checkpoint path"
+    )
+    checks["quick"].add_argument(
+        "--map-tasks-to", metavar="DATASET", help=_MAP_TASKS_HELP
     )
     checks["quick"].add_argument(
         "--device", choices=_DEVICES, default="auto", help=_DEVICE_HELP

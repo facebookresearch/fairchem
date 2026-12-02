@@ -39,6 +39,7 @@ from regression_suite.evaluation.identity import (
 from regression_suite.execution.executors import EXECUTORS, Rerunnable
 from regression_suite.execution.runner import (
     ROLES,
+    check_task_map,
     merge_suite_shards,
     resolve_baseline_checkpoint,
     resolve_checkpoint,
@@ -131,12 +132,14 @@ def _run_task(
     merge: bool = False,
     baseline: str | None = None,
     baseline_id: str | None = None,
+    map_tasks_to: str | None = None,
 ) -> str:
     """
     Run one task, or merge one run's case shards, and return its run ID.
 
     Candidate tasks first confirm that their baseline is readable from this
     node, so an inaccessible baseline stops the run before any GPU work.
+    With ``map_tasks_to``, every case runs on that dataset's head.
     """
     if baseline is not None:
         check_baseline(baseline, baseline_id)
@@ -148,6 +151,7 @@ def _run_task(
         "run_id": _slurm_run_id(task.role),
         "device": device,
         "seed": seed,
+        "map_tasks_to": map_tasks_to,
     }
     if task.shard_index is not None:
         values |= {
@@ -323,6 +327,7 @@ def baseline_status(
                 "seed": payload["seed"],
                 "device": payload["device"],
                 "scope": payload["scope"],
+                "map_tasks_to": payload.get("map_tasks_to"),
             }
         except (KeyError, OSError, ValueError) as error:
             baseline = {"state": "invalid", "error": str(error)}
@@ -422,6 +427,7 @@ def _launch(
         checkpoint_id=fields["checkpoint_id"],
         seed=int(fields["seed"]),
         device=fields["device"],
+        map_tasks_to=fields["map_tasks_to"],
         staging_dir=str(launch_dir / "staging"),
         **(
             {"baseline": fields["baseline_dir"], "baseline_id": fields["baseline_id"]}
@@ -506,6 +512,7 @@ def launch_baseline(
     submit: bool = True,
     current_link: str | None = None,
     wandb: WandBReportSettings | None = None,
+    map_tasks_to: str | None = None,
 ) -> dict[str, Any]:
     """
     Submit or dry-run every missing task of a resumable baseline campaign.
@@ -516,12 +523,13 @@ def launch_baseline(
     finalizer writes the verification reports and, given ``wandb``, publishes
     them. With ``executor="local"`` every phase runs on this machine before
     returning. Every task runs on ``device``, and together the tasks run
-    every case.
+    every case. With ``map_tasks_to``, one of the checkpoint's datasets,
+    every case runs on that dataset's head, and the baseline's checks
+    inherit the mapping.
     """
     commit = clean_commit(repo_dir, "baseline")
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
     root = Path(artifact_dir).expanduser().resolve()
-    root.mkdir(parents=True, exist_ok=True)
     status = baseline_status(root, campaign)
     baseline = status["baseline"]
     if baseline["state"] in {"complete", "partial"}:
@@ -532,6 +540,7 @@ def launch_baseline(
             "seed": _BASELINE_SEED,
             "device": device,
             "scope": "full",
+            "map_tasks_to": map_tasks_to,
         }
         mismatches = [key for key, value in requested.items() if baseline[key] != value]
         if mismatches:
@@ -544,7 +553,10 @@ def launch_baseline(
                 "status": "already_complete",
                 "artifact_dir": str(root),
                 "baseline_id": baseline["baseline_id"],
+                "map_tasks_to": map_tasks_to,
             }
+    check_task_map(checkpoint, map_tasks_to, CAMPAIGN_SUITES[campaign])
+    root.mkdir(parents=True, exist_ok=True)
     fragments = {
         f"{role}/{key}": state
         for role, states in status["fragments"].items()
@@ -568,6 +580,7 @@ def launch_baseline(
             or identity.get("checkpoint") != checkpoint_id
             or identity.get("seed") != _BASELINE_SEED
             or identity.get("device") != device
+            or identity.get("map_tasks_to") != map_tasks_to
         ):
             mismatched.append(key)
         suite_commits.setdefault(key.split("/")[1], set()).add(identity["git_commit"])
@@ -635,6 +648,7 @@ def launch_baseline(
             "checkpoint": checkpoint,
             "checkpoint_id": checkpoint_id,
             "seed": _BASELINE_SEED,
+            "map_tasks_to": map_tasks_to,
         },
         submit=submit and has_work,
         repo_dir=repo_dir,
@@ -689,8 +703,9 @@ def launch_candidate(
 
     A finalizer writes the report to ``report_dir`` after every task, failed
     ones included, and, given ``wandb``, publishes it. With ``executor="local"`` every task runs on this machine
-    before returning. Tasks run on the baseline's device and cases. The
-    manifest records ``baseline_source``, the pinned reference of the baseline.
+    before returning. Tasks run on the baseline's device, cases, and task
+    mapping. The manifest records ``baseline_source``, the pinned reference of
+    the baseline.
     """
     commit = clean_commit(repo_dir, "candidate")
     baseline_root = Path(baseline_dir).expanduser().resolve()
@@ -725,6 +740,7 @@ def launch_candidate(
             "checkpoint": checkpoint,
             "checkpoint_id": checkpoint_id,
             "seed": baseline["seed"],
+            "map_tasks_to": baseline.get("map_tasks_to"),
             "profile": label,
             "profile_config": profile,
             "selected_suites": list(selected),

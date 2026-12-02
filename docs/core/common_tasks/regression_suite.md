@@ -85,7 +85,8 @@ if any suite is not `OK` or a run crashes.
 [Where jobs run](#where-jobs-run)). The output ends with an overview table, one
 row per suite and observable with the suite's status, and the total wall time.
 `--format summary` prints only that table and `--format json` only the JSON
-report (see [Outputs](#outputs)).
+report (see [Outputs](#outputs)). A fine-tune that lacks the suite's tasks
+needs `--map-tasks-to` (see [Fine-tuned checkpoints](#fine-tuned-checkpoints)).
 
 ### Fast check against the baseline
 
@@ -222,7 +223,8 @@ A quick or fast `report.json` has the keys `mode` (`quick` or `fast`),
 `profile`, `reference` (the reference profile, or the baseline ID),
 `checkpoint`, `created_at` (UTC), `baseline` (the baseline's provenance for a
 fast check, null for a quick one), `suites` (each suite's result, with
-non-finite statistics as null), and `exit_code`. Its `index.html` shows the
+non-finite statistics as null), and `exit_code`, plus `map_tasks_to` when the
+cases ran on one mapped head. Its `index.html` shows the
 same header, a suite table, and each suite's observable statistics. Each
 suite's result is also kept in `SUITE/result.json` beside the report.
 
@@ -346,6 +348,45 @@ baseline of a few cases often fails its held-out verification on the GPU.
 `fast`, `full`, and `report --verification` refuse smoke-scope baselines built
 by earlier versions of the suite, and `baseline` refuses to resume, finalize,
 or publish one.
+
+### Fine-tuned checkpoints
+
+A fine-tune of uma-s-1p2p1 has no published baseline, so build one for it and
+grade against that. Fine-tunes usually keep one task (an omol-only or
+omat-only head), while the suite's cases name the tasks of uma-s-1p2p1, so
+`--map-tasks-to DATASET` runs every case on one of the checkpoint's heads.
+`baseline` and `quick` stop before anything starts if a case's task, or the
+requested dataset, has no head in the checkpoint, and the error lists the
+checkpoint's datasets. Pass the flag once, to `baseline`: `fast` and `full`
+take the mapping from the baseline, and `quick` accepts the flag too. A
+private checkpoint file needs `--checkpoint-id`; a registered fine-tune, such
+as `uma-s-1p2p1-ft-d4rev`, needs only `--checkpoint`.
+
+```bash
+python -m regression_suite baseline --checkpoint /path/to/ft.pt \
+    --checkpoint-id my-ft --map-tasks-to omol
+python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
+    --checkpoint-id my-ft --baseline current
+```
+
+UMA Nitro serves uma-s-1p2p1 and its registered fine-tunes
+uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan (see
+[Default mode (nitro)](./ase_calculator.md#default-mode-nitro)). It admits
+private fine-tune files only after
+[#2385](https://github.com/facebookresearch/fairchem/pull/2385) merges. Until
+then a private file falls back from Nitro and its `nitro` runs fail, so grade
+it with the other profiles.
+
+`baseline.json` and every run record the mapping as `map_tasks_to`, and the
+baseline header and reports show it as `tasks mapped to omol`. Case IDs and
+plans keep their original tasks, as do choices tied to a case's task, such as
+predicting stress for omat cases. The suite compares each profile with FP64
+eager on the same checkpoint, never with DFT, so a crystal evaluated on an
+omol head is a numerical input, not physics. Such off-domain cases can be
+ill-conditioned, for example with near-zero phonon modes, and if held-out
+verification fails on them the baseline does not seal. The finalize log, under
+the baseline's `launches/` directory and printed by local runs, lists each
+failing check; a baseline cannot leave a suite out.
 
 ### Publish a baseline to Hugging Face (maintainers)
 
@@ -858,7 +899,10 @@ minutes on 32 cores:
 - `quick fp32 --reference fp64` must report `OK` for every standard suite;
 - `baseline` must seal a baseline of every standard suite on the CPU with its
   verification reports, `full fp32` and `fast fp32` must pass against it, and
-  `full fp32` with a checkpoint written from another seed must fail.
+  `full fp32` with a checkpoint written from another seed must fail;
+- `baseline --map-tasks-to omat` must seal a baseline of an omat-only
+  checkpoint, and `quick`, `fast fp32`, and `full fp32` must pass on that
+  head, `fast` and `full` taking the mapping from the baseline.
 
 Launches export a snapshot of the working tree instead of a commit, so the
 tests also cover uncommitted changes. NVE MD stays out of these tests; even

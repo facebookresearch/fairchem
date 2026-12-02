@@ -219,6 +219,12 @@ def test_old_smoke_campaigns_are_refused_without_changing_a_file(
         (["quick", "tf32", "--suite", "bogus"], "Error: unknown suites", None),
         (["quick", "bf16"], "Error: unknown profile 'bf16'", None),
         (
+            ["baseline", "--finalize", "--map-tasks-to", "omol"],
+            "Error: --finalize and --publish take the task mapping from the "
+            "recorded runs; drop --map-tasks-to",
+            None,
+        ),
+        (
             ["fast", "fp32", "--baseline", "hf:facebook/UMA"],
             "Baseline unavailable; nothing was started.",
             "malformed baseline reference",

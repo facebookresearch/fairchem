@@ -616,7 +616,9 @@ def build_candidate_report(
                 suite=suite,
                 profile=profile,
                 baseline=baseline,
-                expectation=suite_expectation(suite, config),
+                expectation=suite_expectation(
+                    suite, config, baseline.get("map_tasks_to")
+                ),
                 role=role,
             )
             candidate_runs.append((suite, summary["identity"]))

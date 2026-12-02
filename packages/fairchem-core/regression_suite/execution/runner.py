@@ -29,7 +29,10 @@ from regression_suite.artifacts.storage import (
     write_json_atomic,
     write_reference,
 )
-from regression_suite.evaluation.identity import expected_identity
+from regression_suite.evaluation.identity import (
+    expected_identity,
+    suite_settings,
+)
 from regression_suite.evaluation.performance import (
     build_performance_sidecar,
 )
@@ -39,11 +42,7 @@ from regression_suite.spec.hashing import (
     canonical_json,
     stable_hash,
 )
-from regression_suite.spec.profiles import (
-    CONFIGS,
-    build_inference_settings,
-    json_settings,
-)
+from regression_suite.spec.profiles import CONFIGS, json_settings
 from regression_suite.spec.schema import (
     CaseSpec,
     CommandError,
@@ -97,10 +96,60 @@ def _performance_sample(
     }
 
 
+def checkpoint_datasets(checkpoint: str) -> tuple[str, ...]:
+    """
+    Return the datasets (tasks) a checkpoint predicts, read from its tasks
+    config without building the model.
+    """
+    path = pretrained_mlip.resolve_checkpoint(checkpoint).path
+    loaded = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+    return tuple(
+        sorted(
+            {dataset for task in loaded.tasks_config for dataset in task["datasets"]}
+        )
+    )
+
+
+def check_task_map(
+    checkpoint: str, map_tasks_to: str | None, suites: Sequence[str]
+) -> None:
+    """
+    Check, before anything starts, that the checkpoint has a head for every
+    case of ``suites``: the ``map_tasks_to`` dataset when given, or else every
+    task the cases name.
+    """
+    try:
+        datasets = checkpoint_datasets(checkpoint)
+    except Exception as error:
+        # Without a mapping this check only gives an earlier, clearer error,
+        # so a checkpoint it cannot read is left to fail in its runs.
+        if map_tasks_to is None:
+            return
+        raise CommandError(
+            f"--map-tasks-to: cannot read the datasets of {checkpoint}: {error}"
+        ) from error
+    if map_tasks_to is not None:
+        if map_tasks_to not in datasets:
+            raise CommandError(
+                f"--map-tasks-to {map_tasks_to}: the checkpoint has no such "
+                f"dataset; choose one of {', '.join(datasets)}"
+            )
+        return
+    tasks = {case.task_name for name in suites for case in load_suite(name).cases()}
+    missing = sorted(tasks - set(datasets))
+    if missing:
+        raise CommandError(
+            f"the checkpoint has no head for {', '.join(missing)}, which the "
+            f"suites' cases use; pass --map-tasks-to with one of "
+            f"{', '.join(datasets)}"
+        )
+
+
 def _records_for_cases(
     suite: Suite,
     predictor,
     case_specs: Sequence[CaseSpec],
+    map_tasks_to: str | None = None,
 ) -> tuple[list[MeasurementRecord], list[dict[str, Any]]]:
     calculators = {}
     source_cache = {}
@@ -111,10 +160,11 @@ def _records_for_cases(
         if source_key not in source_cache:
             source_cache[source_key] = suite.source_atoms(case_spec)
         case = apply_case_transform(source_cache[source_key], case_spec)
-        calculator = calculators.get(case_spec.task_name)
+        task_name = map_tasks_to or case_spec.task_name
+        calculator = calculators.get(task_name)
         if calculator is None:
-            calculator = FAIRChemCalculator(predictor, task_name=case_spec.task_name)
-            calculators[case_spec.task_name] = calculator
+            calculator = FAIRChemCalculator(predictor, task_name=task_name)
+            calculators[task_name] = calculator
         predictor.set_seed(case_spec.runtime_seed)
         measurements = suite.evaluate(calculator, case)
         unknown = set(measurements) - suite.observables.keys()
@@ -268,7 +318,8 @@ def _prepare_run(
     Load a run's suite, settings, and plan, and describe the run's identity.
     """
     suite = load_suite(str(cfg.suite))
-    settings = build_inference_settings(cfg.profile, suite.inference_settings_overrides)
+    map_tasks_to = cfg.get("map_tasks_to")
+    settings = suite_settings(suite, cfg.profile, map_tasks_to)
     plan = suite.plan()
     role = str(cfg.role)
     profile = str(cfg.profile.label)
@@ -290,6 +341,10 @@ def _prepare_run(
         "scope": str(cfg.get("scope", "full")),
         **expected_identity(suite, plan, settings, cfg.profile),
     }
+    # Recorded only when set, so unmapped runs keep the identity fields of
+    # runs recorded before mappings existed.
+    if map_tasks_to:
+        identity["map_tasks_to"] = str(map_tasks_to)
     return (
         suite,
         settings,
@@ -352,7 +407,9 @@ def run_suite(config: DictConfig | Mapping[str, Any]) -> dict[str, Any]:
             device=identity["device"],
             seed=identity["seed"],
         )
-        group_records, group_samples = _records_for_cases(suite, predictor, group)
+        group_records, group_samples = _records_for_cases(
+            suite, predictor, group, identity.get("map_tasks_to")
+        )
         _validate_effective_settings(predictor, identity["inference_settings"])
         records.extend(group_records)
         samples.extend(group_samples)

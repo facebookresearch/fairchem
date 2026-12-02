@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from submitit.core.job_environment import SignalHandler
 from submitit.core.utils import DelayedSubmission, JobPaths, UncompletedJobError
+from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 from fairchem.core.launchers.api import SlurmConfig
 from regression_suite.artifacts.storage import SUITE_DIR
@@ -130,6 +131,21 @@ def test_baseline_phases_chain_and_seal_only_after_every_phase_succeeds(
     assert [call["gpus_per_node"] for call in slurm.calls] == [1, 0, 1, 0, 1, 0, 0]
     source = manifest["source_dir"]
     assert {executor.submitted.args[0] for executor in slurm.executors} == {source}
+
+
+def test_mapped_baseline_runs_every_task_and_nve_shard_on_the_mapped_head(
+    tmp_path, slurm
+):
+    write_tiny_checkpoint(tmp_path / "checkpoint.pt", datasets=("omol",))
+
+    manifest = _launch(tmp_path, map_tasks_to="omol")
+
+    assert manifest["map_tasks_to"] == "omol"
+    *phases, _finalizer = slurm.executors
+    assert {phase.submitted.keywords["map_tasks_to"] for phase in phases} == {"omol"}
+    shards, merges = phases[0].tasks, phases[1].tasks
+    assert any(task.suite == "nve-md" and task.shard_index == 0 for task in shards)
+    assert [task.suite for task in merges] == ["nve-md"]
 
 
 def test_resume_submits_only_missing_runs(tmp_path, slurm, monkeypatch):

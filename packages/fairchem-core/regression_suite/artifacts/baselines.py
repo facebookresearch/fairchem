@@ -26,7 +26,12 @@ from regression_suite.spec.schema import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-_OPTIONAL_PROVENANCE = ("fairchem_version", "torch_version", "device_name")
+_OPTIONAL_PROVENANCE = (
+    "fairchem_version",
+    "torch_version",
+    "device_name",
+    "map_tasks_to",
+)
 
 
 def point_current_baseline(baseline: str | Path, link: str | Path) -> None:
@@ -129,8 +134,8 @@ def baseline_provenance(
     Describe where a baseline came from, for every place that shows it.
 
     ``commits`` maps each source commit to the suites built from it, over
-    ``suites`` or every suite. Versions and the device name appear only for
-    baselines sealed with them.
+    ``suites`` or every suite. Versions, the device name, and the task
+    mapping appear only for baselines sealed with them.
     """
     commits: dict[str, list[str]] = {}
     for suite in sorted(baseline["suites"] if suites is None else suites):

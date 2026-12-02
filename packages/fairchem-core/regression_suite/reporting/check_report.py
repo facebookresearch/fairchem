@@ -71,10 +71,11 @@ def build_check_report(
     Returns:
         The check report: its mode, profile, reference, checkpoint, creation
         time, baseline provenance, suite results with non-finite statistics as
-        null, and the command's exit code.
+        null, and the command's exit code, plus ``map_tasks_to`` when the
+        cases ran on one mapped head.
     """
     first = results[0]
-    return {
+    report = {
         "mode": first["mode"],
         "profile": first["profile"],
         "reference": first["reference"],
@@ -84,6 +85,20 @@ def build_check_report(
         "suites": finite_or_none(list(results)),
         "exit_code": int(not all(result["passed"] for result in results)),
     }
+    map_tasks_to = first["summary"]["identity"].get("map_tasks_to")
+    if map_tasks_to:
+        report["map_tasks_to"] = map_tasks_to
+    return report
+
+
+def _mapping_lines(report: Mapping[str, Any]) -> list[str]:
+    """
+    Return a quick check's task-mapping line; a fast check's baseline
+    provenance shows the mapping instead.
+    """
+    if report["baseline"] is None and report.get("map_tasks_to"):
+        return [f"Tasks mapped to {report['map_tasks_to']}"]
+    return []
 
 
 def _statistics(result: Mapping[str, Any]) -> tuple[list[str], list[list[Any]]]:
@@ -185,6 +200,7 @@ def render_check_summary(report: Mapping[str, Any]) -> str:
     return "\n".join(
         [
             format_table(["Suite", "Status", *headers], rows),
+            *_mapping_lines(report),
             f"Total wall time: {total:.1f} s",
         ]
     )
@@ -204,6 +220,7 @@ def render_check_html(report: Mapping[str, Any]) -> str:
         f"Profile: {report['profile']}",
         f"{reference_label}: {report['reference']}",
         f"Checkpoint: {report['checkpoint']}",
+        *_mapping_lines(report),
         f"Created: {report['created_at']}",
     ]
     if report["baseline"] is not None:

@@ -7,12 +7,14 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import huggingface_hub
 import pytest
@@ -30,11 +32,15 @@ from regression_suite.artifacts.storage import (
 from regression_suite.execution.source import SOURCE_MARKER
 from regression_suite.suites import STANDARD_SUITES
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 # Calibrate a tiny random-weight UMA end to end on CPU. One sealed baseline per
-# module grades every candidate. On CPU, FP64 reruns are bitwise identical and a
-# TF32 profile computes in plain FP32, so FP64 candidates must reach the FP64
-# tier and FP32 and TF32 candidates exactly the FP32 tier. The TF32 tier is
-# covered by real-model campaigns on the GPU.
+# module grades every candidate of the multi-task model; a single-task
+# fine-tune seals its own. On CPU, FP64 reruns are bitwise identical and a TF32
+# profile computes in plain FP32, so FP64 candidates must reach the FP64 tier
+# and FP32 and TF32 candidates exactly the FP32 tier. The TF32 tier is covered
+# by real-model campaigns on the GPU.
 pytestmark = pytest.mark.serial
 
 # Workers record this commit only if they read it from the snapshot marker.
@@ -75,14 +81,12 @@ def _working_tree_snapshot(_repo_dir, commit, destination) -> Path:
     return root
 
 
-@pytest.fixture(scope="module")
-def tiny(tmp_path_factory):
+@contextlib.contextmanager
+def _cli_sandbox(scratch: Path) -> Iterator[Path]:
     """
-    Point the CLI at a scratch artifact root and a tiny random-weight UMA,
-    launch from a clean snapshot of the working tree, and seal one CPU
-    baseline for the module.
+    Point the CLI at a scratch artifact root, which is yielded, and launch
+    from a clean snapshot of the working tree.
     """
-    scratch = tmp_path_factory.mktemp("tiny")
     root = scratch / "root"
     threads = torch.get_num_threads()
     with pytest.MonkeyPatch.context() as patch:
@@ -111,20 +115,32 @@ def tiny(tmp_path_factory):
             patch.setenv(variable, str(scratch / variable.lower()))
         torch.set_num_threads(4)
         try:
-            checkpoint = write_tiny_checkpoint(scratch / "tiny.pt")
-            command = ["baseline", "--device", "cpu", "--no-wandb"]
-            assert cli.main([*command, "--name", "tiny", *_model(checkpoint)]) == 0
-            yield SimpleNamespace(
-                root=root,
-                checkpoint=checkpoint,
-                sealed=root / "baselines" / "tiny.baseline",
-            )
+            yield root
         finally:
             torch.set_num_threads(threads)
 
 
-def _model(checkpoint: Path) -> list[str]:
-    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", "tiny-uma"]
+_BASELINE = ["baseline", "--device", "cpu", "--no-wandb"]
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    """
+    Seal one CPU baseline of a tiny random-weight UMA for the module.
+    """
+    scratch = tmp_path_factory.mktemp("tiny")
+    with _cli_sandbox(scratch) as root:
+        checkpoint = write_tiny_checkpoint(scratch / "tiny.pt")
+        assert cli.main([*_BASELINE, "--name", "tiny", *_model(checkpoint)]) == 0
+        yield SimpleNamespace(
+            root=root,
+            checkpoint=checkpoint,
+            sealed=root / "baselines" / "tiny.baseline",
+        )
+
+
+def _model(checkpoint: Path, checkpoint_id: str = "tiny-uma") -> list[str]:
+    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", checkpoint_id]
     return [*model, "--run-on", "local"]
 
 
@@ -213,6 +229,8 @@ def test_baseline_separates_fp32_limits_from_fp64(tiny):
     baseline = load_json(open_artifact(tiny.sealed) / "baseline.json")
 
     assert (baseline["scope"], baseline["device"]) == ("full", "cpu")
+    # Without --map-tasks-to a baseline has only the fields it had before.
+    assert "map_tasks_to" not in baseline
     assert sorted(baseline["suites"]) == sorted(STANDARD_SUITES)
     runs = [
         run
@@ -287,6 +305,7 @@ def test_fast_fp32_smoke_passes_at_fp32(tiny, capsys):
     report = _check_report(tiny, "fast", "fp32")
     assert (report["mode"], report["exit_code"]) == ("fast", 0)
     assert report["baseline"]["name"] == "tiny"
+    assert "map_tasks_to" not in report["baseline"]
     assert json.loads(capsys.readouterr().out) == report
     assert {suite["suite"]: suite["status"] for suite in report["suites"]} == (
         dict.fromkeys(STANDARD_SUITES, "SMOKE_PASS@FP32")
@@ -338,3 +357,54 @@ def test_report_json_output_parses_despite_output_while_building(
     assert cli.main([*command, str(candidate)]) == code
     assert json.loads(output.read_text()) == load_json(report_dir / "report.json")
     assert capsys.readouterr().out == ""
+
+
+def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, capsys):
+    # On an omat-only checkpoint the autograd suite's omol Hessian must move to
+    # the omat head, in its runs and in the settings full checks expect.
+    checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
+    model = _model(checkpoint, "tiny-omat")
+    with _cli_sandbox(tmp_path) as root:
+        command = [*_BASELINE, "--name", "omat", "--map-tasks-to", "omat"]
+        assert cli.main([*command, *model]) == 0
+        assert "Tasks mapped to omat" in capsys.readouterr().out
+        sealed = root / "baselines" / "omat.baseline"
+        baseline = load_json(open_artifact(sealed) / "baseline.json")
+        assert baseline["map_tasks_to"] == "omat"
+        reports = root / "baselines" / "omat" / "reports"
+        assert len([*reports.glob("verification-*/index.html")]) == 3
+
+        command = ["quick", "fp32", "--reference", "fp64", "--device", "cpu"]
+        command += ["--suite", "autograd-frequencies", "--map-tasks-to", "omat"]
+        assert cli.main([*command, *model]) == 0
+        assert "Tasks mapped to omat" in capsys.readouterr().out
+        _assert_mapped_check_report(root, "quick")
+
+        # Fast and full checks take the mapping from the baseline.
+        command = ["fast", "fp32", "--baseline", str(sealed), "--no-wandb"]
+        assert cli.main([*command, *model]) == 0
+        assert "  tasks mapped to omat" in capsys.readouterr().out
+        results = [load_json(path) for path in root.glob("fast/*/*/result.json")]
+        assert {result["status"] for result in results} == {"SMOKE_PASS@FP32"}
+        fast = _assert_mapped_check_report(root, "fast")
+        assert fast["baseline"]["map_tasks_to"] == "omat"
+        command = ["full", "fp32", "--baseline", str(sealed), "--no-wandb"]
+        assert cli.main([*command, *model]) == 0
+        (report_dir,) = root.glob("reports/fp32/full/*/")
+        report = load_json(report_dir / "report.json")
+        assert report["baseline"]["map_tasks_to"] == "omat"
+        assert {suite["status"] for suite in report["suites"]} == {"PASS@FP32"}
+        assert "tasks mapped to omat" in (report_dir / "index.html").read_text()
+
+
+def _assert_mapped_check_report(root: Path, mode: str) -> dict:
+    """
+    Check that a check's reports show its omat mapping once, and return the
+    JSON report.
+    """
+    (run,) = root.glob(f"reports/fp32/{mode}/*/")
+    report = load_json(run / "report.json")
+    assert report["map_tasks_to"] == "omat"
+    page = (run / "index.html").read_text().lower()
+    assert page.count("tasks mapped to omat") == 1
+    return report

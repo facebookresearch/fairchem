@@ -149,13 +149,19 @@ def _campaign_fields(identity: Mapping[str, Any]) -> dict[str, Any]:
     """
     Return the fields every run of one baseline shares, which the baseline
     records at its top level.
+
+    A task mapping is included only when set, so baselines without one keep
+    the fields and IDs they had before.
     """
-    return {
+    fields = {
         "checkpoint": identity["checkpoint"],
         "seed": identity["seed"],
         "device": identity["device"],
         "scope": run_scope(identity),
     }
+    if identity.get("map_tasks_to"):
+        fields["map_tasks_to"] = identity["map_tasks_to"]
+    return fields
 
 
 def _validate_run(
@@ -321,7 +327,7 @@ def finalize_baseline(
         if reference_campaign != campaign_identity:
             raise RegressionSchemaError(
                 "all baseline references must share one checkpoint, seed, "
-                "device, and scope"
+                "device, scope, and task mapping"
             )
 
         # Summaries and baseline entries by collection, then profile.
