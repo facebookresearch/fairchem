@@ -115,8 +115,8 @@ def _prepare_inference_gradients(backbone, data: AtomicData) -> None:
 
 _REDUCED_PRECISION_WARNING = (
     "Running in a reduced-precision mode: some values, such as higher-order "
-    "derivatives and phonon calculations, will be less accurate. For standard "
-    "FP32 precision, use inference_settings='high-precision'."
+    "derivatives and phonon calculations, will be less accurate. For FP32, "
+    "use the default inference_settings='nitro-fp32' or 'high-precision'."
 )
 
 _NITRO_BANNER = r"""
@@ -132,14 +132,13 @@ _NITRO_BANNER = r"""
 
 def _uses_reduced_precision(settings: InferenceSettings, device: str) -> bool:
     """
-    Whether inference runs below standard FP32 precision: TF32 or UMA Nitro on a
-    CUDA device (TF32 does not apply on the CPU).
+    Whether inference runs below standard FP32 precision: TF32 on a CUDA device
+    (TF32 does not apply on the CPU). Nitro runs TF32 unless tf32=False
+    (nitro-fp32).
     """
     if torch.device(device).type != "cuda":
         return False
-    return settings.nitro or (
-        settings.tf32 and settings.base_precision_dtype == torch.float32
-    )
+    return settings.tf32 and settings.base_precision_dtype == torch.float32
 
 
 def _describe_settings_change(
@@ -178,18 +177,26 @@ def _checkpoint_model_name(model_config: dict) -> str:
     return "This checkpoint"
 
 
-class _ModelWrapper(torch.nn.Module):
+def _merged_system(data: AtomicData) -> tuple:
     """
-    Expose a model as ``.module``, like the ``AveragedModel`` that
-    ``load_inference_model`` returns.
+    The system a merged MOLE model serves: one system's reduced composition,
+    charge, spin, and dataset.
+
+    Raises:
+        MergeMoleConsistencyError: If ``data`` holds more than one system.
     """
-
-    def __init__(self, module: torch.nn.Module) -> None:
-        super().__init__()
-        self.module = module
-
-    def forward(self, data: AtomicData) -> dict:
-        return self.module(data)
+    if data.natoms.numel() != 1:
+        raise MergeMoleConsistencyError(
+            f"UMA Nitro serves one system per call, got {data.natoms.numel()}"
+        )
+    counts = torch.bincount(data.atomic_numbers.long().cpu())
+    divisor = math.gcd(*counts.tolist())
+    return (
+        tuple((counts // divisor).tolist()),
+        int(data.charge.reshape(-1)[0]),
+        int(data.spin.reshape(-1)[0]),
+        data.dataset[0],
+    )
 
 
 class MLIPPredictUnitProtocol(Protocol):
@@ -230,6 +237,9 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         self._overrides = copy.deepcopy(overrides)
         self._requested_device = device
         self._setup_threads(self.inference_settings)
+        # The UMA Nitro predictor that serves this unit's calls in nitro mode.
+        self._nitro = None
+        self._nitro_system = None
 
         if self.inference_settings.wigner_cuda:
             logging.warning(
@@ -243,20 +253,17 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         if _uses_reduced_precision(self.inference_settings, device):
             logging.warning(_REDUCED_PRECISION_WARNING)
 
-        self.model.eval()
         self.lazy_model_intialized = False
         self.assert_on_nans = assert_on_nans
         self._warned_upcast = False
         self._nitro_announced = False
 
-        if self.model.module.backbone.regress_config.direct_forces:
-            logging.warning(
-                "This is a direct-force model. Direct force predictions may lead to "
-                "discontinuities in the potential energy surface and energy conservation errors."
-            )
-
     def _load_model(self) -> None:
-        """Load a fresh, unprepared model from the inference checkpoint."""
+        """
+        Load what serves this unit's calls from the inference checkpoint: a UMA
+        Nitro predictor (self._nitro), or else a fresh, unprepared HydraModel
+        (self.model). Exactly one of the two is set.
+        """
         # Load checkpoint first to get model type; UMA compat fixups run downstream
         # in load_inference_model.
         checkpoint = torch.load(
@@ -267,6 +274,7 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             before = copy.deepcopy(self.inference_settings)
             try:
                 self._load_nitro_model(checkpoint)
+                return
             except UMANitroNotSupportedError as error:
                 logging.warning(f"UMA Nitro cannot serve this request: {error}.")
                 self.inference_settings.nitro = False
@@ -275,50 +283,15 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         else:
             self._load_hydra_model(checkpoint)
 
-        # Get backbone's default untrained tasks (if supported and enabled)
-        default_backbone_tasks = []
-        if self.inference_settings.auto_add_default_untrained_tasks:
-            backbone = self.model.module.backbone
-            if hasattr(backbone, "get_default_untrained_tasks"):
-                default_backbone_tasks = backbone.get_default_untrained_tasks(
-                    self.model.module.tasks,
-                    self.inference_settings,
-                )
-
-        # Create explicitly requested untrained tasks
-        untrained_tasks = self._create_untrained_tasks(
-            self.inference_settings, self.model.module.tasks
-        )
-
-        explicit_task_names = {t.name for t in untrained_tasks}
-        checkpoint_task_names = set(self.model.module.tasks.keys())
-
-        for task in default_backbone_tasks:
-            if (
-                task.name not in explicit_task_names
-                and task.name not in checkpoint_task_names
-            ):
-                untrained_tasks.append(task)
-
-        if untrained_tasks:
-            logging.info(
-                f"Adding {len(untrained_tasks)} untrained task(s): "
-                f"{[t.name for t in untrained_tasks]}"
-            )
-            self.model.module.add_tasks(untrained_tasks)
-        self.model.eval()
-
     def _load_nitro_model(self, checkpoint: MLIPInferenceCheckpoint) -> None:
         """
-        Build the standalone UMA Nitro model from the checkpoint weights.
+        Build the UMA Nitro predictor for this GPU, precision, and checkpoint.
 
         Raises:
             UMANitroNotSupportedError: If Nitro cannot serve this request.
         """
         # Checked here, before importing Nitro, so these requests get a clear
-        # reason even where its kernels cannot be imported (e.g. no Triton). A
-        # fine-tune added to Nitro's MD5 allowlist must keep model_id
-        # UMA-S-1.2.1, or this check rejects it before the allowlist is read.
+        # reason even where its kernels cannot be imported.
         model_name = _checkpoint_model_name(checkpoint.model_config)
         if model_name != NITRO_MODEL_ID:
             raise UMANitroNotSupportedError(
@@ -328,16 +301,31 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         if torch.device(self._requested_device).type != "cuda":
             raise UMANitroNotSupportedError("nitro mode requires a CUDA device")
         try:
-            from fairchem.core.models.uma.uma_nitro import UMANitroModel
+            from fairchem.core.models.uma.uma_nitro import (
+                nitro_module,
+                startup_failure,
+            )
         except ImportError as error:
             raise UMANitroNotSupportedError(
                 f"nitro mode's kernels could not be imported ({error})"
             ) from error
 
-        UMANitroModel.validate(
+        nitro = nitro_module(
             self.inference_settings, self._inference_model_path, self._requested_device
         )
-        self.model = _ModelWrapper(UMANitroModel.from_checkpoint(checkpoint))
+        try:
+            # The variant imports its kernels' dependencies, writes its resources
+            # and loads native libraries here: a failure on this machine falls
+            # back like an unsupported request, with a suggested fix where the
+            # failure is a common one.
+            self._nitro = nitro.build_fast(
+                self._inference_model_path, self._requested_device
+            )
+        except Exception as error:
+            self._nitro = None
+            logging.debug("UMA Nitro could not start", exc_info=True)
+            raise startup_failure(error, "could not start on this machine") from error
+        self._nitro_system = None
 
     def _fall_back_with(self, reason: str, **changes) -> None:
         """
@@ -353,11 +341,15 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         before = copy.deepcopy(self.inference_settings)
         for name, value in changes.items():
             setattr(self.inference_settings, name, value)
-        release = getattr(self.model.module, "release_inference_resources", None)
-        if release is not None:
-            release()
+        if self._nitro is not None:
+            # Its arena and CUDA graphs go with it.
+            self._nitro = self._nitro_system = None
+        else:
+            release = getattr(self.model.module, "release_inference_resources", None)
+            if release is not None:
+                release()
+            del self.model
         self.lazy_model_intialized = False
-        del self.model
         gc.collect()
         if torch.device(self._requested_device).type == "cuda":
             torch.cuda.empty_cache()
@@ -376,10 +368,12 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
 
     def _fall_back(self, error: Exception) -> None:
         """
-        Take the next step down: nitro to multigpu, or multigpu to the general model.
+        Take the next step down: nitro to the same settings without nitro, at the
+        same precision, or the merged fast path to the general model.
         """
         if self.inference_settings.nitro:
-            # The same settings without nitro: multigpu, for the default preset.
+            # The same settings without nitro, at the same precision:
+            # high-precision for nitro-fp32, multigpu for nitro-tf32.
             self._fall_back_with(
                 f"UMA Nitro cannot serve this request: {error}.", nitro=False
             )
@@ -390,15 +384,15 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         """
         Lazily initialize, falling back until a model accepts ``data``.
 
-        A heterogeneous batch, for example, falls back from nitro to multigpu,
-        whose MOLE merge rejects it too, and then to the general model.
+        A heterogeneous batch, for example, falls back from multigpu, whose
+        MOLE merge rejects it, to the general model. Nitro does not get here:
+        its calls go through _predict_nitro.
         """
-        for _ in range(2):  # nitro -> multigpu -> general
-            try:
-                self._lazy_init(data)
-                return
-            except (MergeMoleConsistencyError, UMANitroNotSupportedError) as error:
-                self._fall_back(error)
+        try:
+            self._lazy_init(data)
+            return
+        except MergeMoleConsistencyError as error:
+            self._fall_back(error)
         self._lazy_init(data)
 
     def _load_hydra_model(self, checkpoint: MLIPInferenceCheckpoint) -> None:
@@ -435,12 +429,55 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         finally:
             torch.set_default_dtype(prev_dtype)
 
+        # Get backbone's default untrained tasks (if supported and enabled)
+        default_backbone_tasks = []
+        if self.inference_settings.auto_add_default_untrained_tasks:
+            backbone = self.model.module.backbone
+            if hasattr(backbone, "get_default_untrained_tasks"):
+                default_backbone_tasks = backbone.get_default_untrained_tasks(
+                    self.model.module.tasks,
+                    self.inference_settings,
+                )
+
+        # Create explicitly requested untrained tasks
+        untrained_tasks = self._create_untrained_tasks(
+            self.inference_settings, self.model.module.tasks
+        )
+
+        explicit_task_names = {t.name for t in untrained_tasks}
+        checkpoint_task_names = set(self.model.module.tasks.keys())
+
+        for task in default_backbone_tasks:
+            if (
+                task.name not in explicit_task_names
+                and task.name not in checkpoint_task_names
+            ):
+                untrained_tasks.append(task)
+
+        if untrained_tasks:
+            logging.info(
+                f"Adding {len(untrained_tasks)} untrained task(s): "
+                f"{[t.name for t in untrained_tasks]}"
+            )
+            self.model.module.add_tasks(untrained_tasks)
+        self.model.eval()
+
+        if self.model.module.backbone.regress_config.direct_forces:
+            logging.warning(
+                "This is a direct-force model. Direct force predictions may lead to "
+                "discontinuities in the potential energy surface and energy conservation errors."
+            )
+
     @property
     def dataset_to_tasks(self) -> dict[str, list]:
+        if self._nitro is not None:
+            return self._nitro.dataset_to_tasks
         return self.model.module.dataset_to_tasks
 
     @property
     def tasks(self) -> dict:
+        if self._nitro is not None:
+            return self._nitro.tasks
         return self.model.module.tasks
 
     def set_seed(self, seed: int) -> None:
@@ -660,17 +697,66 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
 
         Delegates to the model's backbone for model-specific validation.
         """
-        self.model.module.validate_atoms_data(atoms, task_name)
+        if self._nitro is not None:
+            self._nitro.validate_atoms_data(atoms, task_name)
+        else:
+            self.model.module.validate_atoms_data(atoms, task_name)
 
     def predict_step(self, state: State, data: AtomicData) -> dict[str, torch.tensor]:
         return self.predict(data)
 
-    @collate_predictions
     def predict(
         self, data: AtomicData, undo_element_references: bool = True
     ) -> dict[str, torch.tensor]:
+        if self._nitro is not None:
+            try:
+                return self._predict_nitro(data, undo_element_references)
+            except MergeMoleConsistencyError as error:
+                self._fall_back(error)
+            except Exception as error:
+                # UMA Nitro compiles its kernels on its first call: a failure
+                # there (a compiler or library this machine lacks) falls back.
+                # Once it has served a call, a failure is a real error.
+                if self._nitro_announced:
+                    raise
+                from fairchem.core.models.uma.uma_nitro import startup_failure
+
+                logging.debug("UMA Nitro failed on its first call", exc_info=True)
+                self._fall_back(startup_failure(error, "failed on its first call"))
+        return self._predict_collated(data, undo_element_references)
+
+    def _predict_nitro(self, data: AtomicData, undo_references: bool) -> dict:
+        """
+        Run a call on UMA Nitro, which serves the first call's system only.
+
+        Raises:
+            MergeMoleConsistencyError: For another system than the first call's.
+        """
+        system = _merged_system(data)
+        if self._nitro_system is None:
+            self._nitro_system = system
+        elif system != self._nitro_system:
+            raise MergeMoleConsistencyError(
+                "UMA Nitro serves the composition, charge, spin, and task of "
+                "its first call"
+            )
+        predictions = self._nitro.predict(data, undo_references)
+        if not self._nitro_announced:
+            logging.warning(
+                f"Running with inference settings: "
+                f"{describe_inference_settings(self.inference_settings)} "
+                f"(UMA Nitro, {type(self._nitro).__module__})"
+            )
+            print(_NITRO_BANNER, file=sys.stderr, flush=True)
+            self._nitro_announced = True
+        return predictions
+
+    @collate_predictions
+    def _predict_collated(
+        self, data: AtomicData, undo_element_references: bool = True
+    ) -> dict[str, torch.tensor]:
         if not self.lazy_model_intialized:
-            self._initialize(data)  # may fall back: nitro -> multigpu -> general
+            self._initialize(data)  # may fall back: merged -> general
             revision = get_commit_hash_for_repo(os.path.dirname(__file__))
             logging.warning(
                 f"Running ({revision or 'unknown commit'}) with inference settings: "
@@ -714,13 +800,7 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             self._initialize(data.clone().cpu())
             self.model.module.on_predict_check(data_device)
 
-        try:
-            return self._run_inference(data_device, undo_element_references)
-        except UMANitroNotSupportedError as error:
-            # e.g. a geometry whose radius graph outgrows Nitro's capacity.
-            self._fall_back(error)
-            self._initialize(data.clone().cpu())
-            return self._run_inference(data_device, undo_element_references)
+        return self._run_inference(data_device, undo_element_references)
 
     def _lazy_init(self, data: AtomicData) -> None:
         """
@@ -762,9 +842,6 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             output = self.model(data)
             predictions = self._process_outputs(data, output, undo_refs)
 
-        if self.inference_settings.nitro and not self._nitro_announced:
-            print(_NITRO_BANNER, file=sys.stderr, flush=True)
-            self._nitro_announced = True
         return predictions
 
     def _process_outputs(self, data: AtomicData, output: dict, undo_refs: bool) -> dict:

@@ -75,7 +75,7 @@ Choose your task based on the application domain. Each task corresponds to a spe
 (uma-s-1p2p1-fine-tunes)=
 ## UMA-S-1.2.1 fine-tunes: D4rev and r²SCAN
 
-`uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` are two fine-tuned variants of UMA-S-1.2.1 at higher levels of theory, both served by UMA Nitro. Each has a single task with a different level of theory than the corresponding task of `uma-s-1p2p1`.
+`uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` are two fine-tuned variants of UMA-S-1.2.1 at higher levels of theory, both served by UMA Nitro on NVIDIA GB300, H200, H100 (SXM or NVL), and A100 GPUs (A100 with `nitro-tf32` only). Each has a single task with a different level of theory than the corresponding task of `uma-s-1p2p1`.
 
 | Model name | Task | Level of theory | Training data | Use it for |
 |------|------|------|------|------|

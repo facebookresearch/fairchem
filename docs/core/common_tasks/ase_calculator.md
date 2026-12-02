@@ -109,9 +109,9 @@ os.environ['HF_TOKEN'] = 'MY_TOKEN'
 
 ````
 
-## Default mode (nitro)
+## Default mode (nitro-fp32)
 
-The default mode is `nitro`, and we recommend it for MD and other standard single-system workflows such as relaxations. For `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` on an Ampere, Hopper or Blackwell GPU (compute capability 8.x-12.x), it runs UMA Nitro, a standalone model with fused Triton and CuTe kernels for single-system energy, force, and stress evaluation. Nitro is much faster than turbo (now `multigpu`) for single-GPU MD and relaxations. Anything Nitro cannot serve (another checkpoint, the CPU, an older GPU, multi-worker inference with `workers > 1`, a batch, a change in composition, task, charge, or spin, Hessians) falls back to different inference settings. Every fallback prints a warning naming the settings now in use.
+The default mode is `nitro-fp32`, and we recommend it for MD and other standard single-system workflows such as relaxations. For `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` on an NVIDIA GB300, H200, or H100 (SXM or NVL) GPU, it runs UMA Nitro at FP32-level accuracy: fused kernels written for each GPU, for single-system energy, force, and stress evaluation. H100 runs the H200 kernels, which have not yet been verified on an H100. Anything Nitro cannot serve (another checkpoint or GPU, the CPU, multi-worker inference with `workers > 1`, a batch, a change in composition, task, charge, or spin, Hessians) falls back to the same settings without Nitro, at the same precision (`high-precision`). Every fallback prints a warning naming the settings now in use.
 
 ```{code-cell} python3
 :tags: [skip-execution]
@@ -120,9 +120,9 @@ predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda")
 print(predictor.inference_settings.nitro)  # True when Nitro runs
 ```
 
-On Hopper and Blackwell GPUs, Nitro computes with TF32 matrix multiplies (multigpu does so on every GPU), so the predictor warns once that higher-order derivatives such as phonons are less accurate. Use `inference_settings="high-precision"` for standard FP32 precision.
+`inference_settings="nitro-tf32"` runs Nitro with TF32 matrix multiplies, which is faster, on GB300, H200, H100 (SXM or NVL), and A100, and falls back to `multigpu` (also TF32) elsewhere; `"nitro"` is another name for it. TF32 modes warn once that higher-order derivatives such as phonons are less accurate. Each Nitro preset falls back at its own precision: `nitro-fp32` to `high-precision` (FP32) and `nitro-tf32` to `multigpu` (TF32).
 
-Nitro sizes its graph buffers to the number of edges measured on the first evaluation times an edge margin, 1.3 by default (`UMA_NITRO_EDGE_MARGIN`). The margin leaves room for the graph to grow as atoms move; if it overflows, Nitro measures the graph again and retries, which is slow. A smaller margin is faster per step but overflows more often.
+Nitro compiles its kernels when a process first uses it, which takes about half a minute, so it pays off over runs of a few thousand steps or more.
 
 :::{admonition} Acknowledgement
 :class: tip
@@ -130,7 +130,7 @@ Special thanks to Emanuele Arcelli and Max Zhdanov (for their [FlashUMA work](ht
 :::
 
 :::{note}
-The `turbo` mode is no longer available. Please use `nitro` (the default) instead; for multi-worker inference, use `multigpu`, which has turbo's former settings.
+The `turbo` mode is no longer available. Please use `nitro-fp32` (the default) or `nitro-tf32` instead; for multi-worker inference, use `multigpu`, which has turbo's former settings.
 :::
 
 ## High-precision mode
@@ -155,7 +155,7 @@ predictor = pretrained_mlip.get_predict_unit(
 
 ## Multigpu mode
 
-Like Nitro, multigpu mode (formerly `turbo`) is a reduced-precision mode: merged MOLE weights and `torch.compile`, with TF32 matrix multiplies for speed. Use it with `workers > 1`: Nitro runs on a single GPU, so multi-worker inference uses these settings. It falls back to the slower path if composition, task, charge, or spin changes.
+Like `nitro-tf32`, multigpu mode (formerly `turbo`) is a reduced-precision mode: merged MOLE weights and `torch.compile`, with TF32 matrix multiplies for speed. Use it with `workers > 1`: Nitro runs on a single GPU, so multi-worker inference runs a Nitro preset's fallback, `high-precision` (FP32) for the default and `multigpu` for `nitro-tf32`. Pass `inference_settings="multigpu"` for TF32 speed across workers. It falls back to the slower path if composition, task, charge, or spin changes.
 
 ```{code-cell} python3
 predictor = pretrained_mlip.get_predict_unit(

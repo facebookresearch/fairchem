@@ -1,8 +1,9 @@
-# FAIRChem's nitro preset: the standalone UMA Nitro model. A fallback to multigpu
+# FAIRChem's nitro-tf32 preset: UMA Nitro with TF32 matrix multiplies, on the
+# GPUs it has a variant for (GB300, H200, H100, A100). A fallback to multigpu
 # changes the settings during a run, which fails the run, so a passing run used
 # Nitro throughout.
-label: nitro
-preset: nitro
+label: nitro-tf32
+preset: nitro-tf32
 # Nitro serves one system per call, so each structure gets its own predictor.
 predictor_scope: structure
 # Nitro's custom backward has no double backward, so it has no autograd Hessian

@@ -316,12 +316,28 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
 - Training FLOPs profiling invokes the model from `on_train_start`; scoped
   execution settings must cover profiling as well as train/eval step methods.
 
-## Optimal Efficiency with UMA Nitro
+## UMA Nitro
 
-- Nitro's edge buffers hold the edge count measured on the first evaluation times
-  `EDGE_MARGIN` (`UMA_NITRO_EDGE_MARGIN`, default 1.30, in
-  `models/uma/uma_nitro/_inference.py`). A capacity overflow discards the cached
-  graph, remeasures and retries, which is slow. For optimal speed, this parameter needs to be tuned. Attempt tuning of this parameter for any inference speed benchmark of any UMA model that supports nitro.
+- Nitro serves nitro mode for uma-s-1p2p1 and its two fine-tunes
+  (`uma_nitro.NITRO_CHECKPOINTS`) on the GPUs and precisions it has a
+  variant for (`uma_nitro.NITRO_VARIANTS`: GB300 and H200 TF32/FP32, A100
+  TF32); every other request runs the preset without nitro at the same
+  precision (high-precision for nitro-fp32, multigpu for nitro-tf32). H100 SXM
+  and NVL run the
+  H200 files (`uma_nitro.BORROWED_SMS` requires their 132 SMs); that mapping
+  has not been run on an H100 yet.
+- Presets: `nitro-fp32` (the default) is `high-precision` plus `nitro=True`,
+  and `nitro-tf32` (alias `nitro`) is `multigpu` plus `nitro=True`. Every
+  Nitro fallback only turns `nitro` off, so a fallback keeps the preset's
+  precision; keep it that way when adding presets or fallbacks.
+- The `uma_nitro/_inference_<gpu>_<precision>.py` files are the source of
+  record. Never edit or reformat them by hand: extract the package with
+  `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py
+  --extract`, edit it, and flatten it again. Flattening refuses internal
+  project or repository names.
+- Measure Nitro's GPU memory per process (`nvidia-smi` or
+  `torch.cuda.mem_get_info`): the GB300 TF32 variant maps its arena through the
+  CUDA driver, which `torch.cuda.max_memory_allocated` does not see.
 
 ## Cluster Validation Gotchas
 

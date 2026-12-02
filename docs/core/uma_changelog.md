@@ -25,6 +25,16 @@ Loading now requires a `model_id` to be defined. UMA 1.1 (which ships without on
 
 ---
 
+## UMA Nitro: kernels for each GPU — December 2026
+
+- **UMA Nitro** now runs kernels written and verified for each supported GPU, NVIDIA GB300, H200 and A100, for `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan`. On an H200, a step of periodic Cu takes 1.4 ms at 108 atoms and 6.8 ms at 864, 3.1x and 2.7x faster than before.
+- **H100** (SXM and NVL, 132 SMs) runs the H200 kernels. They have not yet been verified on an H100; H100 PCIe runs Nitro's fallback.
+- **The default is now `nitro-fp32`:** UMA Nitro at FP32-level accuracy on GB300, H200 and H100, falling back to `high-precision` (FP32) elsewhere, so the default no longer computes in TF32. The TF32 preset is now named `nitro-tf32` (`"nitro"` still selects it); it runs on those GPUs and A100 and falls back to `multigpu` (TF32). Each preset keeps its precision when it falls back.
+- **Other GPUs no longer run Nitro** and run its fallback, `high-precision` (FP32) by default or `multigpu` (TF32) with `nitro-tf32`: H100 PCIe, GH200, B200, GB200, B300, A30, A800, and GPUs of compute capability 8.6, 8.9 and 12.x (such as A10, L4, L40S and RTX cards). On an H200, `multigpu` is 3.2x slower than the previous Nitro at 108 atoms. A100 runs Nitro with `nitro-tf32` only; the default runs `high-precision` there. More GPUs will be added as Nitro is verified on them.
+- When Nitro cannot start (a missing package, an old NVIDIA driver, no C compiler), the predictor warns with the error and a suggested fix, and runs the fallback at the same precision.
+
+---
+
 ## UMA-S-1.2.1-FT-D4rev and UMA-S-1.2.1-FT-r2SCAN — October 2026
 
 :::{admonition} New models
