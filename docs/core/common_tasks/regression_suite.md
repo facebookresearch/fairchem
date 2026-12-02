@@ -35,7 +35,9 @@ hf auth login
 ```
 
 Artifacts go to `regression-artifacts/` in your checkout (ignored by git), so
-the checkout must be on a filesystem that SLURM compute nodes can read.
+the checkout must be on a filesystem that SLURM compute nodes can read. The
+suite finds the checkout from the package it imports, so install it editable as
+above; an installed copy refuses commands that need a checkout.
 
 Fast and full checks grade against the checkpoint's published baseline on
 Hugging Face. See [Select a baseline](#select-a-baseline) to use another one.
@@ -149,8 +151,8 @@ but report `autograd_frequencies` as unsupported. The `umas_fast_gpu` backend's
 Triton backward kernels are not differentiable, so its autograd Hessian runs
 but is wrong, and AOTAutograd's donated-buffer backward cannot build
 the double-backward graph for the compiled general backend. Profiles are YAML
-files in `src/fairchem/core/regression_suite/configs/profile/`; see
-[Add a profile](#add-a-profile).
+files in `packages/fairchem-core/src/fairchem/core/regression_suite/configs/profile/`;
+see [Add a profile](#add-a-profile).
 
 ### Where jobs run
 
@@ -547,7 +549,8 @@ These steps build a complete suite that compares energies, forces, and stress
 of two small crystals. `suites/elastic/suite.py` is a fuller example that reads
 its structures from a file.
 
-1. Create `src/fairchem/core/regression_suite/suites/toy_energy/suite.py`.
+1. Create
+   `packages/fairchem-core/src/fairchem/core/regression_suite/suites/toy_energy/suite.py`.
    The directory needs no `__init__.py`.
 
    ```python
@@ -766,9 +769,9 @@ its structures from a file.
 ### Add a profile
 
 A profile is a YAML file in
-`src/fairchem/core/regression_suite/configs/profile/`. Profiles do not change
-plan or contract hashes, so existing baselines grade a new profile without a
-rebuild.
+`packages/fairchem-core/src/fairchem/core/regression_suite/configs/profile/`.
+Profiles do not change plan or contract hashes, so existing baselines grade a
+new profile without a rebuild.
 
 1. Create `configs/profile/my_profile.yaml`. Set `label` to the file name with
    hyphens (`my-profile`); `test_settings.py` checks it.

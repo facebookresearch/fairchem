@@ -24,6 +24,7 @@ from fairchem.core.regression_suite.artifacts.baselines import (
     point_current_baseline,
 )
 from fairchem.core.regression_suite.artifacts.storage import (
+    SOURCE_DIR,
     fragment_path,
     load_json,
     load_reference_manifest,
@@ -414,7 +415,7 @@ def _launch(
         repo_dir, fields["git_commit"], launch_dir / "source"
     )
     manifest["source_dir"] = str(source_dir)
-    prepend_pythonpath(str(source_dir / "src"))
+    prepend_pythonpath(str(source_dir / SOURCE_DIR))
     job = functools.partial(
         call_in_source,
         str(source_dir),

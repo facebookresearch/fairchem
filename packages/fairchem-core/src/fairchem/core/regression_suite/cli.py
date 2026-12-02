@@ -30,6 +30,7 @@ from fairchem.core.regression_suite.artifacts.sources import (
     resolve_baseline,
 )
 from fairchem.core.regression_suite.artifacts.storage import (
+    SOURCE_DIR,
     artifact_root,
     baseline_run_directory,
     checkout_root,
@@ -383,7 +384,7 @@ def _check(
             gpus_per_node=1,
             device=device,
         )
-        prepend_pythonpath(str(repo_dir / "src"))
+        prepend_pythonpath(str(repo_dir / SOURCE_DIR))
         job = executor.submit(
             functools.partial(
                 call_in_source,

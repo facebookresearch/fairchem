@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fairchem.core.regression_suite.artifacts.storage import (
+    SOURCE_DIR,
     load_json,
     repository_root,
     staged_directory,
@@ -41,10 +42,12 @@ _PROXY_VARIABLES = (
 
 
 SOURCE_MARKER = "fairchem-regression-source.json"
-_SNAPSHOT_PATHS = ("src", "packages/fairchem-core/pyproject.toml")
+# hatch builds the wheel from the src directory next to pyproject.toml.
+_PYPROJECT = SOURCE_DIR.parent / "pyproject.toml"
+_SNAPSHOT_PATHS = (str(SOURCE_DIR), str(_PYPROJECT))
 _PROVENANCE_PATHSPECS = (
-    ":(top)src/fairchem/core",
-    ":(top)packages/fairchem-core/pyproject.toml",
+    f":(top){SOURCE_DIR}/fairchem/core",
+    f":(top){_PYPROJECT}",
 )
 
 
@@ -96,7 +99,8 @@ def create_source_snapshot(
         destination: New snapshot directory; it must not exist.
 
     Returns:
-        The snapshot directory, which contains ``src`` and a provenance marker.
+        The snapshot directory, which contains ``SOURCE_DIR`` and a provenance
+        marker.
     """
     output = Path(destination)
     with staged_directory(output) as temporary:
@@ -132,6 +136,8 @@ def source_provenance(root: str | Path | None = None) -> tuple[str | None, bool 
         The commit and dirty state, or ``(None, None)`` when unknown.
     """
     source_root = repository_root() if root is None else Path(root)
+    if source_root is None:
+        return None, None
     marker = source_root / SOURCE_MARKER
     if marker.is_file():
         return str(load_json(marker)["git_commit"]), False
@@ -158,7 +164,7 @@ def call_in_source(repo_dir: str, function: Callable[..., Any], /, *args, **kwar
 
 def _prepare_environment(repo_dir: str) -> None:
     os.chdir(repo_dir)
-    source_directory = str(Path(repo_dir) / "src")
+    source_directory = str(Path(repo_dir) / SOURCE_DIR)
     sys.path[:] = [source_directory] + [
         entry for entry in sys.path if entry != source_directory
     ]

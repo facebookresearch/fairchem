@@ -16,7 +16,7 @@ import shutil
 import uuid
 import zipfile
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -32,6 +32,10 @@ from fairchem.core.regression_suite.spec.schema import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
+
+# Where a checkout, and each launch's source snapshot, keep the importable
+# package. This is the suite's only statement of the repository layout.
+SOURCE_DIR = PurePosixPath("packages/fairchem-core/src")
 
 
 def write_json(path: Path, payload: Mapping[str, Any]) -> None:
@@ -298,8 +302,20 @@ def pack_baseline(artifact_dir: str | Path, destination: str | Path) -> Path:
     return output
 
 
-def repository_root() -> Path:
-    return Path(__file__).resolve().parents[5]
+def repository_root() -> Path | None:
+    """
+    Return the checkout or source snapshot the suite is imported from.
+
+    Returns:
+        The directory whose ``SOURCE_DIR`` this package is imported from, or
+        ``None`` when it is imported from anywhere else, such as site-packages.
+    """
+    # The dotted name says how far this file is below its sys.path entry.
+    source = Path(__file__).resolve().parents[__name__.count(".")]
+    depth = len(SOURCE_DIR.parts)
+    if source.parts[-depth:] != SOURCE_DIR.parts:
+        return None
+    return source.parents[depth - 1]
 
 
 def checkout_root() -> Path:
@@ -308,6 +324,13 @@ def checkout_root() -> Path:
     working directory.
     """
     repository = repository_root()
+    if repository is None:
+        raise CommandError(
+            f"the regression suite is imported from {Path(__file__).resolve()}, "
+            f"not from {SOURCE_DIR} of a fairchem checkout; install fairchem-core "
+            "from a checkout with pip install -e, or update SOURCE_DIR if the "
+            "package has moved"
+        )
     if not (repository / ".git").exists():
         raise CommandError(
             "the regression suite keeps its artifacts in regression-artifacts/ "

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import huggingface_hub
 import pytest
 import torch
+from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 from fairchem.core.regression_suite import cli
 from fairchem.core.regression_suite.artifacts import storage
@@ -27,7 +28,6 @@ from fairchem.core.regression_suite.artifacts.storage import (
 )
 from fairchem.core.regression_suite.execution.source import SOURCE_MARKER
 from fairchem.core.regression_suite.suites import STANDARD_SUITES
-from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 # Calibrate a tiny random-weight UMA end to end on CPU. One sealed smoke-scope
 # baseline per module grades every candidate. On CPU, FP64 reruns are bitwise
@@ -68,7 +68,7 @@ def _working_tree_snapshot(_repo_dir, commit, destination) -> Path:
     """
     root = Path(destination)
     copied = Path(storage.__file__).resolve()
-    _link_farm(copied.parents[3], root / "src" / "fairchem", copied)
+    _link_farm(copied.parents[3], root / storage.SOURCE_DIR / "fairchem", copied)
     write_json_atomic(root / SOURCE_MARKER, {"git_commit": commit})
     return root
 

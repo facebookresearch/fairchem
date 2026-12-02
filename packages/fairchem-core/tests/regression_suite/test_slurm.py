@@ -16,6 +16,7 @@ from submitit.core.job_environment import SignalHandler
 from submitit.core.utils import DelayedSubmission, JobPaths, UncompletedJobError
 
 from fairchem.core.launchers.api import SlurmConfig
+from fairchem.core.regression_suite.artifacts.storage import SOURCE_DIR
 from fairchem.core.regression_suite.execution.campaign import (
     baseline_status,
     launch_baseline,
@@ -64,7 +65,7 @@ def slurm(monkeypatch):
         return executors[-1]
 
     def snapshot(_repo_dir, _commit, destination):
-        (Path(destination) / "src").mkdir(parents=True)
+        (Path(destination) / SOURCE_DIR).mkdir(parents=True)
         return Path(destination)
 
     monkeypatch.setattr(f"{_CAMPAIGN}.create_source_snapshot", snapshot)
