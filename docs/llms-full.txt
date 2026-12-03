@@ -2837,7 +2837,42 @@ or publish one.
 ### Fine-tuned checkpoints
 
 A fine-tune of uma-s-1p2p1 has no published baseline, so build one for it and
-grade against that. Fine-tunes usually keep one task (an omol-only or
+grade against that.
+
+#### Check a fine-tune with one command
+
+`finetune` is the recommended way to check a fine-tune. It builds the
+fine-tune's baseline on one head and runs `full` for a profile, `nitro` by
+default, against it:
+
+```bash
+# Print the head, the planned suites, and the two commands; start nothing:
+python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --dry-run
+# Build the baseline, then grade nitro against it:
+python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
+# Add elastic, which the omol head skips, to that baseline and grade it:
+python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --suite elastic
+# Choose the head of a checkpoint file with several datasets:
+python -m regression_suite finetune /path/to/ft.pt --head omat
+```
+
+The head is the checkpoint's only dataset or the one `--head` names; a
+checkpoint with several datasets and no `--head` stops with their list. The
+command prints the head and its two steps, a `baseline` launch with
+`--map-tasks-to` set to the head and a `full` check against that baseline, then
+runs them in order. The `full` step prints the report's overviews, with one
+verdict per suite, and the report paths. `--suite`, `--name`, `--device`,
+`--wandb`, and `--dry-run` work as for `baseline`, and `--suite` also limits
+the `full` check. `--profile` selects the graded profile, and `--run-on`
+defaults to `auto`, as for checks. A checkpoint file's identity is its file
+name and the first eight hex digits of its MD5, such as `ft-01e296c3`, so a
+retrained file gets its own baseline. A rerun resumes the baseline and, once it
+is sealed, reuses it. For `nitro`, the command warns before anything starts
+when UMA Nitro would not admit the checkpoint.
+
+#### What the two steps do
+
+Fine-tunes usually keep one task (an omol-only or
 omat-only head), while the suite's cases name the tasks of uma-s-1p2p1, so
 `--map-tasks-to DATASET` runs every case on one of the checkpoint's heads.
 `baseline` and `quick` stop before anything starts if a case's task, or the

@@ -12,12 +12,20 @@ import contextlib
 import datetime
 import functools
 import json
+import shlex
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
+import torch
+
 from fairchem.core.calculate import pretrained_mlip
+from fairchem.core.common.checksums import cached_file_md5
+from fairchem.core.units.mlip_unit.api.inference import (
+    NITRO_CHECKPOINT,
+    UMANitroNotSupportedError,
+)
 from regression_suite.artifacts.baselines import (
     BaselineUnavailableError,
     baseline_provenance,
@@ -56,6 +64,7 @@ from regression_suite.execution.campaign import (
 from regression_suite.execution.executors import create_slurm_executor
 from regression_suite.execution.runner import (
     check_task_map,
+    checkpoint_datasets,
     compose_run_config,
     resolve_checkpoint,
     run_suite,
@@ -570,6 +579,106 @@ def _full(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
     return candidate_report_exit_code(report)
 
 
+def _head(checkpoint: str, head: str | None) -> str:
+    """
+    Return the dataset whose head checks a fine-tune: ``head``, or else the
+    checkpoint's only dataset.
+    """
+    try:
+        datasets = checkpoint_datasets(checkpoint)
+    except Exception as error:
+        raise CommandError(
+            f"cannot read the datasets of {checkpoint}: {error}"
+        ) from error
+    if head is None and len(datasets) == 1:
+        return datasets[0]
+    if head is None:
+        raise CommandError(
+            f"the checkpoint has datasets {', '.join(datasets)}; choose the "
+            "fine-tuned one with --head"
+        )
+    if head not in datasets:
+        raise CommandError(
+            f"--head {head}: the checkpoint has no such dataset; choose one of "
+            f"{', '.join(datasets)}"
+        )
+    return head
+
+
+def _nitro_warning(checkpoint: str) -> str | None:
+    """
+    Return a warning when UMA Nitro would not admit ``checkpoint``, whose
+    ``nitro`` runs would then fall back and fail.
+    """
+    try:
+        from fairchem.core.models.uma.uma_nitro._checkpoints import admit
+    except ImportError:
+        if (
+            checkpoint.startswith(NITRO_CHECKPOINT)
+            and checkpoint in pretrained_mlip.available_models
+        ):
+            return None
+        return (
+            f"UMA Nitro in this checkout admits only the released {NITRO_CHECKPOINT} "
+            "checkpoints, so nitro runs of any other checkpoint fail"
+        )
+    path = pretrained_mlip.resolve_checkpoint(checkpoint).path
+    loaded = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+    try:
+        admit(loaded, path)
+    except (UMANitroNotSupportedError, ValueError) as error:
+        return (
+            "UMA Nitro would not admit this checkpoint, so its nitro runs fail: "
+            f"{error}"
+        )
+    return None
+
+
+def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
+    """
+    Baseline a fine-tune on one head, then grade ``--profile`` against it.
+
+    The two steps are the printed ``baseline`` and ``full`` commands, so a
+    rerun resumes the baseline and reuses it once sealed.
+    """
+    profile = resolve_profile(args.profile)
+    # Refuse suites the profile cannot grade before building their baseline.
+    selected_suites(args.suite, profile)
+    head = _head(args.checkpoint, args.head)
+    model = ["--checkpoint", args.checkpoint]
+    checkpoint_id = args.checkpoint
+    if args.checkpoint not in pretrained_mlip.available_models:
+        # Fine-tunes share file names such as inference_ckpt.pt, so the identity
+        # names the contents and a retrained file gets its own baseline.
+        digest = cached_file_md5(args.checkpoint)
+        checkpoint_id = f"{Path(args.checkpoint).stem}-{digest[:8]}"
+        model += ["--checkpoint-id", checkpoint_id]
+    name = args.name or f"{checkpoint_id}-{_short_commit(checkout_root())}"
+    run_on = resolve_run_on(args.run_on)
+    options = [option for suite in args.suite or () for option in ("--suite", suite)]
+    options += ["--run-on", run_on, *(["--wait"] if run_on == "slurm" else [])]
+    if args.wandb is not None:
+        options.append("--wandb" if args.wandb else "--no-wandb")
+    device = [] if args.device == "auto" else ["--device", args.device]
+    baseline = ["baseline", *model, "--map-tasks-to", head, "--name", name]
+    baseline += [*device, *options]
+    full = ["full", args.profile, "--baseline", name, *model, *options]
+    full += ["--format", "summary"]
+    print(f"Head: {head}", flush=True)
+    if profile == "nitro" and (warning := _nitro_warning(args.checkpoint)):
+        print(f"Warning: {warning}", file=sys.stderr)
+    for step, command in enumerate((baseline, full), start=1):
+        print(f"Step {step}: {COMMAND} {shlex.join(command)}", flush=True)
+    parser = _parser()
+    code = _baseline(
+        parser.parse_args([*baseline, *(["--dry-run"] if args.dry_run else [])]),
+        settings,
+    )
+    if code or args.dry_run:
+        return code
+    return _full(parser.parse_args(full), settings)
+
+
 def _candidate_dir(configured: str | None) -> Path:
     candidates = artifact_root() / "candidates"
     if configured:
@@ -868,6 +977,40 @@ def _parser() -> argparse.ArgumentParser:
     full.add_argument("--wait", action="store_true", help="wait and print the report")
     full.add_argument("--dry-run", action="store_true")
 
+    finetune = commands.add_parser(
+        "finetune",
+        help="baseline a fine-tune on one head, then run full for a profile",
+    )
+    finetune.add_argument("checkpoint", help="checkpoint name or path")
+    finetune.add_argument(
+        "--head",
+        metavar="DATASET",
+        help=f"{_MAP_TASKS_HELP} (default: the checkpoint's only dataset)",
+    )
+    finetune.add_argument(
+        "--profile", default="nitro", help="profile to grade (default: nitro)"
+    )
+    finetune.add_argument(
+        "--suite",
+        action="append",
+        help="build and grade only this suite, or add it to the baseline; "
+        "repeatable",
+    )
+    finetune.add_argument("--name", help="baseline name (default: checkpoint-commit)")
+    finetune.add_argument(
+        "--run-on", choices=("auto", "slurm", "local"), default="auto"
+    )
+    finetune.add_argument(
+        "--device", choices=_DEVICES, default="auto", help=_DEVICE_HELP
+    )
+    finetune.add_argument(
+        "--wandb",
+        action=argparse.BooleanOptionalAction,
+        help="publish the baseline and the reports to W&B (default: the "
+        "wandb.auto_publish setting)",
+    )
+    finetune.add_argument("--dry-run", action="store_true")
+
     report = commands.add_parser("report", help="render a candidate report")
     report.add_argument(
         "run", nargs="?", help="candidate name or path (default: latest)"
@@ -905,6 +1048,7 @@ _COMMANDS = {
     "quick": _quick,
     "fast": _fast,
     "full": _full,
+    "finetune": _finetune,
     "report": _report,
     "status": _status,
     "run": _run,
