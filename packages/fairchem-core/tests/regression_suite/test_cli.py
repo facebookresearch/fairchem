@@ -15,6 +15,8 @@ from tests.regression_suite.artifact_factories import sealed_baseline, smoke_cam
 
 from regression_suite import cli
 from regression_suite.artifacts.baselines import point_current_baseline
+from regression_suite.spec import profiles
+from regression_suite.spec.schema import CommandError
 
 HF_FILE = "regression_baselines/uma-s-1p2p1-f00dcafe.baseline"
 HF_COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -263,3 +265,16 @@ def test_expected_errors_print_a_short_message_and_start_nothing(
         assert rest == []
     else:
         assert cause in "\n".join(rest)
+
+
+def test_unknown_profiles_list_only_profiles(tmp_path, monkeypatch):
+    for name in ("__init__.py", "fp32_eager.yaml", "nitro.yaml"):
+        (tmp_path / name).touch()
+    (tmp_path / "__pycache__").mkdir()
+    monkeypatch.setattr(profiles.importlib.resources, "files", lambda _: tmp_path)
+    choices = ["fp32", "fp32-eager", "fp64", "nitro", "tf32", "umas-fast"]
+
+    with pytest.raises(CommandError) as error:
+        profiles.resolve_profile("bf16")
+
+    assert str(error.value) == f"unknown profile 'bf16'; choose one of {choices}"

@@ -41,10 +41,12 @@ def resolve_profile(name: str) -> str:
     profile = PROFILE_ALIASES.get(name, name.replace("-", "_"))
     configs = importlib.resources.files(f"{CONFIGS}.profile")
     if not (configs / f"{profile}.yaml").is_file():
-        names = {path.name.removesuffix(".yaml") for path in configs.iterdir()}
-        choices = sorted(
-            {*PROFILE_ALIASES, *(n.replace("_", "-") for n in names if "." not in n)}
-        )
+        names = {
+            path.name.removesuffix(".yaml").replace("_", "-")
+            for path in configs.iterdir()
+            if path.name.endswith(".yaml")
+        }
+        choices = sorted({*PROFILE_ALIASES, *names})
         raise CommandError(f"unknown profile {name!r}; choose one of {choices}")
     return profile
 

@@ -2643,11 +2643,12 @@ see [Add a profile](#add-a-profile).
 
 ### Where jobs run
 
-`quick`, `fast`, and `full` accept `--run-on auto|slurm|local`; `baseline`
-accepts `slurm` (the default) or `local`.
+`quick`, `fast`, `full`, and `finetune` accept `--run-on auto|slurm|local`;
+`baseline` accepts `slurm` (the default) or `local`.
 
 - `slurm` submits SLURM job arrays and returns; `quick` and `fast` submit one
-  job and wait for it.
+  job and wait for it. `finetune` passes `--wait` to both of its steps, so it
+  blocks until the baseline is finalized and the `full` check has finished.
 - `local` runs on this machine and blocks until done: one task per visible GPU,
   or for CPU runs one task per four CPU cores with `OMP_NUM_THREADS=4` unless
   it is set.
@@ -2657,7 +2658,7 @@ accepts `slurm` (the default) or `local`.
 Both produce identical artifacts. A local baseline takes many hours on one GPU,
 so run it only deliberately.
 
-`quick` and `baseline` also accept `--device auto|cpu|cuda`. `auto`, the
+`quick`, `baseline`, and `finetune` also accept `--device auto|cpu|cuda`. `auto`, the
 default, is `cuda` for SLURM runs and, for local runs, `cuda` when a GPU is
 visible and `cpu` otherwise. A baseline records its device in `baseline.json`
 (baselines without one ran on CUDA), and `fast` and `full` always run on their
@@ -2809,8 +2810,12 @@ one file, makes it the current local baseline, publishes the three verification
 reports, and, when W&B publication is on, uploads the sealed file to W&B as a
 new version of the `<checkpoint>-baseline` artifact, aliased `latest` and with
 the baseline name.
-`--wait` blocks until finalization, `--full` adds the NVE suite
-(about 45 times the GPU time and a few hours of wall time with enough GPUs),
+`--wait` blocks until finalization and exits non-zero, printing the failing
+checks and the finalize log, unless the finalize sealed every suite of the
+launch; after a failed finalize, `status` lists the baseline as
+`finalize failed` even when an earlier launch sealed it. `--full` adds the NVE
+suite (about 45 times the GPU time and a few hours of wall time with enough
+GPUs),
 `--wandb` publishes to W&B, `--finalize` recomputes limits from existing
 runs (CPU only; every suite the baseline holds or an earlier launch ran stays in), and `--publish` uploads an existing sealed baseline. Rerunning
 the command resumes: completed work is never resubmitted. `--suite NAME`,
@@ -2850,8 +2855,6 @@ default, against it:
 python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --dry-run
 # Build the baseline, then grade nitro against it:
 python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
-# Add elastic, which the omol head skips, to that baseline and grade it:
-python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --suite elastic
 # Choose the head of a checkpoint file with several datasets:
 python -m regression_suite finetune /path/to/ft.pt --head omat
 ```
@@ -2864,11 +2867,30 @@ runs them in order. The `full` step prints the report's overviews, with one
 verdict per suite, and the report paths. `--suite`, `--name`, `--device`,
 `--wandb`, and `--dry-run` work as for `baseline`, and `--suite` also limits
 the `full` check. `--profile` selects the graded profile, and `--run-on`
-defaults to `auto`, as for checks. A checkpoint file's identity is its file
-name and the first eight hex digits of its MD5, such as `ft-01e296c3`, so a
-retrained file gets its own baseline. A rerun resumes the baseline and, once it
-is sealed, reuses it. For `nitro`, the command warns before anything starts
-when UMA Nitro would not admit the checkpoint.
+defaults to `auto`, as for checks. A checkpoint file's identity is the file
+name as typed, so a Hugging Face snapshot link keeps its own name, and the first
+eight hex digits of its MD5, such as `ft-01e296c3`, so a retrained file gets
+its own baseline. The default baseline name is the identity, the head, and the
+commit, such as `ft-01e296c3-omat-f5facda5`, so each head gets its own
+baseline. A rerun from the same commit, or with the same `--name`, resumes the
+baseline and, once it is sealed, reuses it; a rerun from another commit builds
+a new baseline.
+
+The command exits non-zero when either step fails. If the baseline does not
+seal, it prints the finalize error, with each failing check, and the finalize
+log, and it does not run `full`; a failing suite in `full` also fails the
+command. For `nitro`, the command warns before anything starts when UMA Nitro
+would not admit the checkpoint, or when the baseline runs on the CPU, since
+Nitro needs CUDA. The baseline still builds, and the nitro check then fails;
+list the checkpoint and rerun, or grade with `--profile fp32`.
+
+`--suite` also opts in a suite that the head skips by default, such as
+`elastic` or `phonon-crystal` on an omol head. On a head where all of a
+suite's cases are off-domain, expect that suite not to seal: on
+uma-s-1p2p1-ft-d4rev mapped to omol, `elastic` failed held-out verification at
+full scope (the FP64 p95 of `shear_modulus_vrh` was 2.6 times its limit), so
+the finalize failed and the baseline kept only its other suites. That
+measurement is why these suites are skipped by default.
 
 #### What the two steps do
 

@@ -14,6 +14,7 @@ import functools
 import json
 import shlex
 import sys
+import textwrap
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
@@ -267,6 +268,48 @@ def _print_launch(kind: str, directory: Path, manifest: Mapping[str, Any]) -> No
         print(f"Blocked suites (pinned to other commits): {dict(blocked)}")
 
 
+def _seals(directory: Path, suites: Sequence[str]) -> bool:
+    """
+    Return whether the baseline sealed beside ``directory`` holds ``suites``.
+    """
+    sealed = sealed_baseline_path(directory)
+    if not sealed.is_file():
+        return False
+    baseline = load_baseline(open_artifact(sealed) / "baseline.json")
+    return set(suites) <= set(baseline["suites"])
+
+
+def _finalize_log(directory: Path, manifest: Mapping[str, Any]) -> Path:
+    """
+    Return the log of a baseline launch's finalize job.
+    """
+    folder = directory / "launches" / str(manifest.get("launch_id")) / "finalize"
+    job_id = str((manifest.get("phases", {}).get("finalize") or {}).get("job_id"))
+    if job_id.isdigit():
+        return folder / f"{job_id}_0_log.err"
+    # A failed local finalizer raises before its job is recorded.
+    return folder / f"{manifest.get('run_name')}-finalize_0.log"
+
+
+def _finalize_error(log: Path) -> str | None:
+    """
+    Return the exception that ends a finalize ``log``, with the log's path, or
+    None when the log records none.
+    """
+    if not log.is_file():
+        return None
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    starts = [index for index, line in enumerate(lines) if line.startswith("Traceback")]
+    if not starts:
+        return None
+    error = [
+        line
+        for line in lines[starts[-1] + 1 :]
+        if line and not line[0].isspace() and not line.startswith("srun:")
+    ]
+    return "\n".join([*error, f"Finalize log: {log}"])
+
+
 def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     repo_dir = checkout_root()
     checkpoint = args.checkpoint or str(settings.checkpoint)
@@ -307,24 +350,36 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         )
         print(f"Published {sealed} as {version}")
         return 0
-    manifest = launch_baseline(
-        artifact_dir=artifact_dir,
-        campaign=campaign,
-        checkpoint=checkpoint,
-        checkpoint_id=args.checkpoint_id,
-        repo_dir=repo_dir,
-        run_name=f"regression-baseline-{name}",
-        submit=not args.dry_run,
-        executor=args.run_on,
-        device=resolve_device(args.device, args.run_on),
-        current_link=str(current),
-        parallelism=int(settings.slurm.parallelism),
-        resources=slurm_resources(settings, gpu=True),
-        finalize_resources=slurm_resources(settings, gpu=False),
-        wandb=_wandb_settings(settings, group=name, enabled=_publishes(args, settings)),
-        map_tasks_to=args.map_tasks_to,
-        suites=args.suite,
-    )
+    try:
+        manifest = launch_baseline(
+            artifact_dir=artifact_dir,
+            campaign=campaign,
+            checkpoint=checkpoint,
+            checkpoint_id=args.checkpoint_id,
+            repo_dir=repo_dir,
+            run_name=f"regression-baseline-{name}",
+            submit=not args.dry_run,
+            executor=args.run_on,
+            device=resolve_device(args.device, args.run_on),
+            current_link=str(current),
+            parallelism=int(settings.slurm.parallelism),
+            resources=slurm_resources(settings, gpu=True),
+            finalize_resources=slurm_resources(settings, gpu=False),
+            wandb=_wandb_settings(
+                settings, group=name, enabled=_publishes(args, settings)
+            ),
+            map_tasks_to=args.map_tasks_to,
+            suites=args.suite,
+        )
+    except CommandError as error:
+        # A failed local finalizer raises once its launch is recorded.
+        launch = _launched_runs(baselines).get(artifact_dir)
+        log = launch and _finalize_log(artifact_dir, launch)
+        failure = log and str(log.resolve()) in str(error) and _finalize_error(log)
+        if not failure:
+            raise
+        print(f"Not finalized; the finalize job failed:\n{failure}")
+        return 1
     _print_launch("baseline", artifact_dir, manifest)
     if args.dry_run:
         return 0
@@ -340,12 +395,17 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
             print(f"Next: {COMMAND} status")
             return 0
         _wait_for_jobs(manifest_job_ids(manifest))
-    if sealed.is_file():
+    # A baseline sealed by an earlier launch outlives this launch's failure.
+    if _seals(artifact_dir, manifest["suites"]):
         print(f"Finalized; {sealed} is now the current baseline.")
         for report_dir in sorted((artifact_dir / "reports").glob("verification-*")):
             print(f"  {report_dir.name}: {_publication(report_dir)}")
         return 0
-    print(f"Not finalized; see the finalize log under {artifact_dir / 'launches'}")
+    failure = _finalize_error(_finalize_log(artifact_dir, manifest))
+    if failure:
+        print(f"Not finalized; the finalize job failed:\n{failure}")
+    else:
+        print(f"Not finalized; see the finalize log under {artifact_dir / 'launches'}")
     return 1
 
 
@@ -620,7 +680,9 @@ def _nitro_warning(checkpoint: str) -> str | None:
             return None
         return (
             f"UMA Nitro in this checkout admits only the released {NITRO_CHECKPOINT} "
-            "checkpoints, so nitro runs of any other checkpoint fail"
+            "checkpoints, so nitro runs of any other checkpoint fail. The "
+            "baseline still builds, and the nitro check then fails; grade with "
+            "--profile fp32 instead."
         )
     path = pretrained_mlip.resolve_checkpoint(checkpoint).path
     loaded = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
@@ -629,7 +691,9 @@ def _nitro_warning(checkpoint: str) -> str | None:
     except (UMANitroNotSupportedError, ValueError) as error:
         return (
             "UMA Nitro would not admit this checkpoint, so its nitro runs fail: "
-            f"{error}"
+            f"{error}\nThe baseline still builds, and the nitro check then fails. "
+            "If the message above shows how to list the checkpoint, list it and "
+            "rerun; otherwise grade with --profile fp32."
         )
     return None
 
@@ -651,10 +715,12 @@ def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
         # Fine-tunes share file names such as inference_ckpt.pt, so the identity
         # names the contents and a retrained file gets its own baseline.
         digest = cached_file_md5(args.checkpoint)
-        checkpoint_id = f"{Path(args.checkpoint).stem}-{digest[:8]}"
+        checkpoint_id = f"{args.checkpoint_name}-{digest[:8]}"
         model += ["--checkpoint-id", checkpoint_id]
-    name = args.name or f"{checkpoint_id}-{_short_commit(checkout_root())}"
+    # A baseline keeps one head, so each head of a checkpoint gets its own.
+    name = args.name or f"{checkpoint_id}-{head}-{_short_commit(checkout_root())}"
     run_on = resolve_run_on(args.run_on)
+    cpu = resolve_device(args.device, run_on) == "cpu"
     options = [option for suite in args.suite or () for option in ("--suite", suite)]
     options += ["--run-on", run_on, *(["--wait"] if run_on == "slurm" else [])]
     if args.wandb is not None:
@@ -665,6 +731,13 @@ def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
     full = ["full", args.profile, "--baseline", name, *model, *options]
     full += ["--format", "summary"]
     print(f"Head: {head}", flush=True)
+    if profile == "nitro" and cpu:
+        print(
+            "Warning: UMA Nitro needs CUDA, and this baseline and its nitro check "
+            "run on the CPU, so the check fails. The baseline still builds; build "
+            "it on a GPU with --device cuda, or grade with --profile fp32.",
+            file=sys.stderr,
+        )
     if profile == "nitro" and (warning := _nitro_warning(args.checkpoint)):
         print(f"Warning: {warning}", file=sys.stderr)
     for step, command in enumerate((baseline, full), start=1):
@@ -804,19 +877,21 @@ def _status(_args: argparse.Namespace, settings: DictConfig) -> int:
             print(f"  W&B baseline: {published.get('version') or published}")
     baselines = list(_launched_runs(root / "baselines").items())
     for path, launch in baselines[-3:]:
+        suites = recorded_suites(path) or CAMPAIGN_SUITES[launch["campaign"]]
         # Launches recorded before scopes existed were full.
-        status = baseline_status(
-            path,
-            recorded_suites(path) or CAMPAIGN_SUITES[launch["campaign"]],
-            launch.get("scope", "full"),
-        )
+        status = baseline_status(path, suites, launch.get("scope", "full"))
         counts = {
             role: f"{sum(item['state'] == 'complete' for item in states.values())}"
             f"/{len(states)}"
             for role, states in status["fragments"].items()
         }
+        failure = _finalize_error(_finalize_log(path, launch))
+        if failure and _seals(path, suites):
+            failure = None
         finalized = (
-            "sealed"
+            "finalize failed"
+            if failure
+            else "sealed"
             if sealed_baseline_path(path).is_file()
             else "finalized"
             if (path / "baseline.json").is_file()
@@ -827,6 +902,8 @@ def _status(_args: argparse.Namespace, settings: DictConfig) -> int:
             f"{counts['reference']}, calibration {counts['calibration']}, "
             f"verification {counts['verification']}"
         )
+        if failure:
+            print(textwrap.indent(failure, "    "))
     candidates = list(_launched_runs(root / "candidates").items())
     for path, manifest in candidates[-5:]:
         suites = manifest["selected_suites"]
@@ -996,7 +1073,9 @@ def _parser() -> argparse.ArgumentParser:
         help="build and grade only this suite, or add it to the baseline; "
         "repeatable",
     )
-    finetune.add_argument("--name", help="baseline name (default: checkpoint-commit)")
+    finetune.add_argument(
+        "--name", help="baseline name (default: checkpoint-head-commit)"
+    )
     finetune.add_argument(
         "--run-on", choices=("auto", "slurm", "local"), default="auto"
     )
@@ -1063,6 +1142,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Jobs run in the source checkout, so a relative path must not reach them.
     checkpoint = getattr(args, "checkpoint", None)
     if checkpoint and checkpoint not in pretrained_mlip.available_models:
+        # Identities name the file typed, not a symlink's target such as an HF blob.
+        args.checkpoint_name = Path(checkpoint).stem
         args.checkpoint = str(Path(checkpoint).expanduser().resolve())
     try:
         return _COMMANDS[args.command](args, load_settings())
