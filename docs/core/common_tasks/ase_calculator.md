@@ -127,7 +127,15 @@ mkdir -p ~/.fairchem
 md5sum /runs/my_ft/inference_ckpt.pt >> ~/.fairchem/nitro_compatible_checkpoints.txt
 ```
 
-Nitro compares every checkpoint's config with the architecture of `uma-s-1p2p1`. An unlisted fine-tune falls back to `multigpu`, and the warning prints the command above. A listed checkpoint whose config Nitro cannot compute fails to load with a `ValueError` that names the keys that differ. The check cannot see the weights themselves, so after listing a fine-tune, compare a few energies and forces against `inference_settings="high-precision"`. In the fine-tuning template, set `base_model_name: uma-s-1p2p1` and keep `max_neighbors: 300`. Nitro does not run fine-tunes of other base models or with another `max_neighbors`.
+Nitro compares every checkpoint's config with the architecture of `uma-s-1p2p1`. An unlisted fine-tune falls back to `multigpu`, and the warning prints the command above. A listed checkpoint whose config Nitro cannot compute fails to load with a `ValueError` that names the keys that differ. The check cannot see the weights themselves. So after listing a fine-tune, validate Nitro on it with the regression suite. Run this command from the root of a fairchem clone in which `fairchem-core` is installed in editable mode, as in [Install and log in](./regression_suite.md#install-and-log-in).
+
+```bash
+python -m regression_suite finetune /runs/my_ft/inference_ckpt.pt
+```
+
+The command builds an FP64 baseline on your checkpoint's head and then grades Nitro against it. A pass means Nitro matches FP64 within the calibrated TF32 tier on your own checkpoint. It measures numerical fidelity, not accuracy versus DFT. See [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command) for its options.
+
+In the fine-tuning template, set `base_model_name: uma-s-1p2p1` and keep `max_neighbors: 300`. Nitro does not run fine-tunes of other base models or with another `max_neighbors`.
 
 On Hopper and Blackwell GPUs, Nitro computes with TF32 matrix multiplies (multigpu does so on every GPU), so the predictor warns once that higher-order derivatives such as phonons are less accurate. Use `inference_settings="high-precision"` for standard FP32 precision.
 
