@@ -389,9 +389,12 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         MOLE merge rejects it, to the general model. Nitro does not get here:
         its calls go through _predict_nitro.
 
-        The model is on the CPU until _lazy_init moves it, and ``data`` may
-        already be on the device (UMA Nitro and _predict_collated move it in
-        place), so the merge reads a CPU copy.
+        The model stays on the CPU until _lazy_init moves it, so the MOLE merge
+        needs CPU inputs. ``data`` may already be on the device, because UMA
+        Nitro and _predict_collated move it in place. The merge therefore reads
+        a throwaway CPU copy, made once per initialization. ``clone()`` keeps
+        the caller's ``data`` where it is, since ``AtomicData.cpu()`` also moves
+        tensors in place, and that ``data`` still feeds the forward pass.
         """
         data = data.clone().cpu()
         try:
