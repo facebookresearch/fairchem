@@ -11,6 +11,9 @@ the GPUs it has variants for.
 
 from __future__ import annotations
 
+import logging
+import sys
+
 import numpy as np
 import pytest
 import torch
@@ -294,3 +297,81 @@ def test_a_failure_on_its_first_call_falls_back(
     output = predictor.predict(data)
     _assert_fell_back_at_the_same_precision(predictor, tf32)
     assert torch.isfinite(output["energy"]).all()
+
+
+# The variants whose first call declines a configuration they were not built for.
+DECLINING_VARIANTS = {"_inference_gb300_fp32"}
+
+
+def _declining_predictor(pretrained_model_name, tf32: bool):
+    """
+    A predictor served by a variant that declines on its first call, and the
+    variant's predictor module. Compile is off, so a fallback runs eagerly.
+    """
+    if _variant(tf32) not in DECLINING_VARIANTS:
+        pytest.skip("only the gb300/fp32 variant declines on its first call")
+    predictor = MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, compile=False),
+    )
+    assert _served_by_nitro(predictor, tf32)
+    return predictor, sys.modules[type(predictor._nitro).__module__]
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_a_failure_after_the_input_moved_to_the_gpu_falls_back(
+    pretrained_model_name, monkeypatch, tf32
+):
+    """
+    A failure in the step, after the variant moved the caller's AtomicData to
+    the GPU in place, falls back and answers like the general backend.
+    """
+    predictor, module = _declining_predictor(pretrained_model_name, tf32)
+    devices = []
+
+    def broken(unit, p, data, **kwargs):
+        devices.append(data.pos.device.type)
+        raise RuntimeError("kernel compilation failed")
+
+    monkeypatch.setattr(module.runtime, "step", broken)
+    water = (molecule("H2O"), "omol", 0, 1)
+    output = predictor.predict(batch(water))
+    assert devices == ["cuda"]
+    _assert_fell_back_at_the_same_precision(predictor, tf32)
+    _check(output, _general(pretrained_model_name, tf32).predict(batch(water)), tf32)
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+@pytest.mark.parametrize(
+    ("check", "reason"),
+    [
+        (
+            "configuration",
+            "the model is not the configuration UMA Nitro was built for, "
+            "which requires forced",
+        ),
+        ("packing", "does not have exactly energy, forces and stress tasks"),
+    ],
+)
+def test_an_unsupported_configuration_declines(
+    pretrained_model_name, monkeypatch, caplog, capsys, check, reason, tf32
+):
+    """
+    A configuration the variant was not built for declines on the first call:
+    the same settings run without nitro, with the reason and no Nitro banner.
+    """
+    predictor, module = _declining_predictor(pretrained_model_name, tf32)
+    if check == "configuration":
+        monkeypatch.setattr(module, "_unstitched", lambda unit: ["forced"])
+    else:
+        monkeypatch.setattr(module.outputs, "packing", lambda params: None)
+    water = (molecule("H2O"), "omol", 0, 1)
+    with caplog.at_level(logging.WARNING):
+        output = predictor.predict(batch(water))
+    _assert_fell_back_at_the_same_precision(predictor, tf32)
+    assert "UMA Nitro cannot serve this request: " in caplog.text
+    assert reason in caplog.text
+    assert "running fairchem's predict()" not in caplog.text
+    assert "ENGAGED" not in capsys.readouterr().err
+    _check(output, _general(pretrained_model_name, tf32).predict(batch(water)), tf32)

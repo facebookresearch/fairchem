@@ -45,11 +45,13 @@ NITRO_MODEL_ID = "UMA-S-1.2.1"
 
 class UMANitroNotSupportedError(RuntimeError):
     """
-    Raised when a request is outside what UMA Nitro supports.
+    Raised when a request is outside what UMA Nitro supports: at construction,
+    or by a variant on its first call.
 
-    The predict unit warns and runs the same settings with nitro turned off
-    (high-precision for nitro-fp32 and the default, multigpu for nitro-tf32); any
-    other exception from Nitro propagates.
+    The predict unit warns with the reason and runs the same settings with nitro
+    turned off (high-precision for nitro-fp32 and the default, multigpu for
+    nitro-tf32). Any other exception on Nitro's first call falls back the same
+    way; after Nitro has served a call, it propagates.
     """
 
 

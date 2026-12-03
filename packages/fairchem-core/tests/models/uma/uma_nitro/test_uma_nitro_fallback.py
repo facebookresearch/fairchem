@@ -4,8 +4,9 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-A UMA Nitro that cannot start falls back, at the same precision, with the error
-and a suggested fix. Runs on any CUDA GPU: the variant is a stand-in.
+A UMA Nitro that cannot start, declines on its first call, or fails on its
+first call falls back, at the same precision, with the reason. Runs on any CUDA
+GPU: the variant is a stand-in.
 """
 
 from __future__ import annotations
@@ -15,13 +16,16 @@ import logging
 
 import pytest
 import torch
+from ase.build import molecule
 from tests.models.uma.uma_nitro.nitro_test_utils import (
+    batch,
     checkpoint_path,
     nitro_settings,
 )
 
 from fairchem.core.models.uma import uma_nitro
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
+from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
 
 pytestmark = [
     pytest.mark.gpu(),
@@ -75,3 +79,81 @@ def test_a_variant_that_cannot_start_falls_back(
     assert "UMA Nitro cannot serve this request" in caplog.text
     assert str(make_error()) in caplog.text
     assert fix in caplog.text
+
+
+def _nitro_predictor(pretrained_model_name, monkeypatch, predict, tf32):
+    """
+    An MLIPPredictUnit whose UMA Nitro variant is a stand-in calling ``predict``.
+    """
+
+    class StandIn:
+        def __init__(self):
+            self.tasks = {}
+            self.dataset_to_tasks = {}
+
+        def predict(self, data, undo_element_references=True):
+            return predict(data)
+
+    class Variant:
+        @staticmethod
+        def build_fast(path, device):
+            return StandIn()
+
+    monkeypatch.setattr(uma_nitro, "nitro_module", lambda *args: Variant)
+    return MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, compile=False),
+    )
+
+
+@pytest.mark.parametrize("tf32", [True, False], ids=["tf32", "fp32"])
+def test_a_variant_that_declines_on_its_first_call_falls_back(
+    pretrained_model_name, monkeypatch, caplog, tf32
+):
+    def declines(data):
+        raise UMANitroNotSupportedError("not the supported configuration (forced)")
+
+    predictor = _nitro_predictor(pretrained_model_name, monkeypatch, declines, tf32)
+    with caplog.at_level(logging.WARNING):
+        output = predictor.predict(batch((molecule("H2O"), "omol", 0, 1)))
+    assert predictor._nitro is None
+    assert predictor.inference_settings.nitro is False
+    assert predictor.inference_settings.tf32 is tf32
+    assert (
+        "UMA Nitro cannot serve this request: "
+        "not the supported configuration (forced)." in caplog.text
+    )
+    assert "failed on its first call" not in caplog.text
+    assert torch.isfinite(output["energy"]).all()
+
+
+@pytest.mark.parametrize("tf32", [True, False], ids=["tf32", "fp32"])
+def test_a_variant_that_fails_after_moving_the_input_falls_back(
+    pretrained_model_name, monkeypatch, tf32
+):
+    # A variant moves the caller's AtomicData to the GPU in place before its
+    # kernels run, as fairchem's predict does; the fallback still answers.
+    def moves_then_fails(data):
+        data.to("cuda")
+        raise RuntimeError("kernel compilation failed")
+
+    predictor = _nitro_predictor(
+        pretrained_model_name, monkeypatch, moves_then_fails, tf32
+    )
+    water = (molecule("H2O"), "omol", 0, 1)
+    output = predictor.predict(batch(water))
+    assert predictor._nitro is None
+    assert predictor.inference_settings.nitro is False
+    reference = MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, compile=False, nitro=False),
+    ).predict(batch(water))
+    # Fresh predictors with these settings differ by up to 4e-5 eV/A in forces
+    # at TF32 and 1e-7 at FP32.
+    assert output["energy"].item() == pytest.approx(
+        reference["energy"].item(), rel=1e-6
+    )
+    atol = 1e-3 if tf32 else 1e-5
+    assert torch.allclose(output["forces"], reference["forces"], atol=atol)

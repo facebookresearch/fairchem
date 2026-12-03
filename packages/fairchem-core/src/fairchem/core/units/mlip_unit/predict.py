@@ -342,7 +342,8 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         for name, value in changes.items():
             setattr(self.inference_settings, name, value)
         if self._nitro is not None:
-            # Its arena and CUDA graphs go with it.
+            # Its CUDA graphs go with it. The GB300 arenas are process-wide
+            # and stay allocated until the next Nitro build releases them.
             self._nitro = self._nitro_system = None
         else:
             release = getattr(self.model.module, "release_inference_resources", None)
@@ -387,7 +388,12 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         A heterogeneous batch, for example, falls back from multigpu, whose
         MOLE merge rejects it, to the general model. Nitro does not get here:
         its calls go through _predict_nitro.
+
+        The model is on the CPU until _lazy_init moves it, and ``data`` may
+        already be on the device (UMA Nitro and _predict_collated move it in
+        place), so the merge reads a CPU copy.
         """
+        data = data.clone().cpu()
         try:
             self._lazy_init(data)
             return
@@ -711,7 +717,7 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         if self._nitro is not None:
             try:
                 return self._predict_nitro(data, undo_element_references)
-            except MergeMoleConsistencyError as error:
+            except (MergeMoleConsistencyError, UMANitroNotSupportedError) as error:
                 self._fall_back(error)
             except Exception as error:
                 # UMA Nitro compiles its kernels on its first call: a failure
@@ -794,10 +800,7 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             self.model.module.on_predict_check(data_device)
         except MergeMoleConsistencyError as error:
             self._fall_back(error)
-            # The multigpu model re-merges for this input, or falls back further. The
-            # reloaded model is on the CPU until _lazy_init moves it, and data.to()
-            # above moved ``data`` in place, so merge from a CPU copy.
-            self._initialize(data.clone().cpu())
+            self._initialize(data)
             self.model.module.on_predict_check(data_device)
 
         return self._run_inference(data_device, undo_element_references)
