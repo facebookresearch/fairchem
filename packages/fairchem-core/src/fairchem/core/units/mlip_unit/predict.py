@@ -258,6 +258,15 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         self._warned_upcast = False
         self._nitro_announced = False
 
+        if (
+            self._nitro is None
+            and self.model.module.backbone.regress_config.direct_forces
+        ):
+            logging.warning(
+                "This is a direct-force model. Direct force predictions may lead to "
+                "discontinuities in the potential energy surface and energy conservation errors."
+            )
+
     def _load_model(self) -> None:
         """
         Load what serves this unit's calls from the inference checkpoint: a UMA
@@ -282,6 +291,39 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
                 self._log_settings_change(before)
         else:
             self._load_hydra_model(checkpoint)
+
+        # Get backbone's default untrained tasks (if supported and enabled)
+        default_backbone_tasks = []
+        if self.inference_settings.auto_add_default_untrained_tasks:
+            backbone = self.model.module.backbone
+            if hasattr(backbone, "get_default_untrained_tasks"):
+                default_backbone_tasks = backbone.get_default_untrained_tasks(
+                    self.model.module.tasks,
+                    self.inference_settings,
+                )
+
+        # Create explicitly requested untrained tasks
+        untrained_tasks = self._create_untrained_tasks(
+            self.inference_settings, self.model.module.tasks
+        )
+
+        explicit_task_names = {t.name for t in untrained_tasks}
+        checkpoint_task_names = set(self.model.module.tasks.keys())
+
+        for task in default_backbone_tasks:
+            if (
+                task.name not in explicit_task_names
+                and task.name not in checkpoint_task_names
+            ):
+                untrained_tasks.append(task)
+
+        if untrained_tasks:
+            logging.info(
+                f"Adding {len(untrained_tasks)} untrained task(s): "
+                f"{[t.name for t in untrained_tasks]}"
+            )
+            self.model.module.add_tasks(untrained_tasks)
+        self.model.eval()
 
     def _load_nitro_model(self, checkpoint: MLIPInferenceCheckpoint) -> None:
         """
@@ -437,45 +479,6 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             self.model.module.setup_tasks(checkpoint.tasks_config)
         finally:
             torch.set_default_dtype(prev_dtype)
-
-        # Get backbone's default untrained tasks (if supported and enabled)
-        default_backbone_tasks = []
-        if self.inference_settings.auto_add_default_untrained_tasks:
-            backbone = self.model.module.backbone
-            if hasattr(backbone, "get_default_untrained_tasks"):
-                default_backbone_tasks = backbone.get_default_untrained_tasks(
-                    self.model.module.tasks,
-                    self.inference_settings,
-                )
-
-        # Create explicitly requested untrained tasks
-        untrained_tasks = self._create_untrained_tasks(
-            self.inference_settings, self.model.module.tasks
-        )
-
-        explicit_task_names = {t.name for t in untrained_tasks}
-        checkpoint_task_names = set(self.model.module.tasks.keys())
-
-        for task in default_backbone_tasks:
-            if (
-                task.name not in explicit_task_names
-                and task.name not in checkpoint_task_names
-            ):
-                untrained_tasks.append(task)
-
-        if untrained_tasks:
-            logging.info(
-                f"Adding {len(untrained_tasks)} untrained task(s): "
-                f"{[t.name for t in untrained_tasks]}"
-            )
-            self.model.module.add_tasks(untrained_tasks)
-        self.model.eval()
-
-        if self.model.module.backbone.regress_config.direct_forces:
-            logging.warning(
-                "This is a direct-force model. Direct force predictions may lead to "
-                "discontinuities in the potential energy surface and energy conservation errors."
-            )
 
     @property
     def dataset_to_tasks(self) -> dict[str, list]:

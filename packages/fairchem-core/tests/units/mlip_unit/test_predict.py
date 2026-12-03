@@ -30,6 +30,7 @@ import torch
 from ase import Atoms
 from ase.build import add_adsorbate, bulk, fcc100, make_supercell, molecule
 from ase.data import chemical_symbols
+from tests.conftest import get_predict_unit_for_test, seed_everywhere
 
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.common import distutils
@@ -47,7 +48,6 @@ from fairchem.core.units.mlip_unit.predict import (
 from fairchem.core.units.mlip_unit.single_atom_patch import (
     single_atom_prediction_from_lookup,
 )
-from tests.conftest import get_predict_unit_for_test, seed_everywhere
 
 
 def _resolve_checkpoint_path(name_or_path: str) -> str:
@@ -183,6 +183,39 @@ def test_direct_force_predict_output_path_is_unchanged(direct_mole_checkpoint):
     for value in predictions.values():
         assert value.grad_fn is None
         assert not value.requires_grad
+
+
+def test_a_fallback_reload_warns_once_and_stays_in_eval_mode(
+    direct_mole_checkpoint, caplog
+):
+    """
+    A merged predictor given a second composition reloads the general model in
+    eval mode, and logs the direct-force warning once per predictor.
+    """
+    with caplog.at_level(logging.WARNING):
+        predictor = MLIPPredictUnit(
+            direct_mole_checkpoint[0],
+            device="cpu",
+            inference_settings=InferenceSettings(merge_mole=True, compile=False),
+        )
+        predictor.predict(_make_omol_water_batch())
+        ammonia = molecule("NH3")
+        ammonia.info.update({"charge": 0, "spin": 1})
+        predictor.predict(
+            atomicdata_list_to_batch(
+                [
+                    AtomicData.from_ase(
+                        ammonia,
+                        task_name="omol",
+                        r_data_keys=["spin", "charge"],
+                        molecule_cell_size=120,
+                    )
+                ]
+            )
+        )
+    assert predictor.inference_settings.merge_mole is False
+    assert not predictor.model.training
+    assert caplog.text.count("This is a direct-force model.") == 1
 
 
 def test_conservative_training_outputs_retain_energy_graph(conserving_mole_checkpoint):
