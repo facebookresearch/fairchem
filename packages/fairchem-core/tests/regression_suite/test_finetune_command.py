@@ -344,33 +344,16 @@ def test_nitro_on_a_local_host_without_a_gpu_warns_up_front(
     assert capsys.readouterr().err.splitlines()[0] == _CPU_WARNING
 
 
-def test_nitro_without_checkpoint_lists_warns_that_it_admits_only_releases(
-    root, tmp_path, monkeypatch, capsys
-):
-    monkeypatch.setitem(sys.modules, _NITRO_CHECKPOINTS, None)
-    checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
-
-    assert cli.main(["finetune", str(checkpoint), *_LOCAL, "--dry-run"]) == 0
-
-    assert capsys.readouterr().err.splitlines() == [
-        _CPU_WARNING,
-        "Warning: UMA Nitro in this checkout admits only the released uma-s-1p2p1 "
-        "checkpoints, so nitro runs of any other checkpoint fail. The baseline "
-        "still builds, and the nitro check then fails; grade with --profile fp32 "
-        "instead.",
-    ]
-    assert cli._nitro_warning("uma-s-1p2p1-ft-d4rev") is None
-
-
 @pytest.mark.parametrize("listed", [True, False])
-def test_nitro_with_checkpoint_lists_warns_with_their_md5sum_hint(
+def test_nitro_on_an_unlisted_checkpoint_warns_with_the_md5sum_hint(
     root, tmp_path, monkeypatch, capsys, listed
 ):
     checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
+    listing = tmp_path / "config" / "nitro_compatible_checkpoints.txt"
     hint = (
         f"{checkpoint} (md5 0123) is not in Nitro's checkpoint lists. If it is a "
-        f"fine-tune of uma-s-1p2p1, list it to run it with Nitro: `md5sum "
-        f"{checkpoint} >> nitro_compatible_checkpoints.txt`"
+        f"fine-tune of uma-s-1p2p1, list it to run it with Nitro: `mkdir -p "
+        f"{listing.parent} && md5sum {checkpoint} >> {listing}`"
     )
     admitted = []
 
@@ -390,8 +373,8 @@ def test_nitro_with_checkpoint_lists_warns_with_their_md5sum_hint(
         f"Warning: UMA Nitro would not admit this checkpoint, so its nitro runs "
         f"fail: {hint}",
         "The baseline still builds, and the nitro check then fails. If the "
-        "message above shows how to list the checkpoint, list it and rerun; "
-        "otherwise grade with --profile fp32.",
+        "message above ends with an md5sum command, run it to list the checkpoint "
+        "and rerun; otherwise grade with --profile fp32.",
     ]
     assert capsys.readouterr().err.splitlines() == [
         _CPU_WARNING,

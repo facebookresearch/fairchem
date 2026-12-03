@@ -23,10 +23,7 @@ import torch
 
 from fairchem.core.calculate import pretrained_mlip
 from fairchem.core.common.checksums import cached_file_md5
-from fairchem.core.units.mlip_unit.api.inference import (
-    NITRO_CHECKPOINT,
-    UMANitroNotSupportedError,
-)
+from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
 from regression_suite.artifacts.baselines import (
     BaselineUnavailableError,
     baseline_provenance,
@@ -670,20 +667,10 @@ def _nitro_warning(checkpoint: str) -> str | None:
     Return a warning when UMA Nitro would not admit ``checkpoint``, whose
     ``nitro`` runs would then fall back and fail.
     """
-    try:
-        from fairchem.core.models.uma.uma_nitro._checkpoints import admit
-    except ImportError:
-        if (
-            checkpoint.startswith(NITRO_CHECKPOINT)
-            and checkpoint in pretrained_mlip.available_models
-        ):
-            return None
-        return (
-            f"UMA Nitro in this checkout admits only the released {NITRO_CHECKPOINT} "
-            "checkpoints, so nitro runs of any other checkpoint fail. The "
-            "baseline still builds, and the nitro check then fails; grade with "
-            "--profile fp32 instead."
-        )
+    # Importing the uma_nitro package loads its kernel modules, so only finetune
+    # runs with the nitro profile pay for it.
+    from fairchem.core.models.uma.uma_nitro._checkpoints import admit
+
     path = pretrained_mlip.resolve_checkpoint(checkpoint).path
     loaded = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
     try:
@@ -692,8 +679,8 @@ def _nitro_warning(checkpoint: str) -> str | None:
         return (
             "UMA Nitro would not admit this checkpoint, so its nitro runs fail: "
             f"{error}\nThe baseline still builds, and the nitro check then fails. "
-            "If the message above shows how to list the checkpoint, list it and "
-            "rerun; otherwise grade with --profile fp32."
+            "If the message above ends with an md5sum command, run it to list the "
+            "checkpoint and rerun; otherwise grade with --profile fp32."
         )
     return None
 

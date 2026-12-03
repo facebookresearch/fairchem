@@ -395,7 +395,7 @@ def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, ca
         assert "tasks mapped to omat" in (report_dir / "index.html").read_text()
 
 
-def test_baseline_of_named_suites_grows_and_checks_grade_exactly_its_suites(
+def test_baseline_of_named_suites_grows_and_checks_grade_the_suites_it_holds(
     tmp_path, capsys
 ):
     # On an omol-only fine-tune every elastic case, all omat, runs off-domain.

@@ -401,8 +401,10 @@ seal, it prints the finalize error, with each failing check, and the finalize
 log, and it does not run `full`; a failing suite in `full` also fails the
 command. For `nitro`, the command warns before anything starts when UMA Nitro
 would not admit the checkpoint, or when the baseline runs on the CPU, since
-Nitro needs CUDA. The baseline still builds, and the nitro check then fails;
-list the checkpoint and rerun, or grade with `--profile fp32`.
+Nitro needs CUDA. The baseline still builds, and the nitro check then fails.
+For an unlisted checkpoint, run the `md5sum` command that the warning prints,
+then rerun. When the baseline would run on the CPU, rerun on a GPU host with
+`--device cuda`. Otherwise grade with `--profile fp32`.
 
 `--suite` also opts in a suite that the head skips by default, such as
 `elastic` or `phonon-crystal` on an omol head. On a head where all of a
@@ -410,7 +412,8 @@ suite's cases are off-domain, expect that suite not to seal: on
 uma-s-1p2p1-ft-d4rev mapped to omol, `elastic` failed held-out verification at
 full scope (the FP64 p95 of `shear_modulus_vrh` was 2.6 times its limit), so
 the finalize failed and the baseline kept only its other suites. That
-measurement is why these suites are skipped by default.
+measurement is why these suites are skipped by default. Later launches under
+that name keep re-adding the failed suite, so start over with a new `--name`.
 
 #### What the two steps do
 
@@ -433,13 +436,13 @@ python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
     --checkpoint-id my-ft --baseline current
 ```
 
-UMA Nitro serves uma-s-1p2p1 and its registered fine-tunes
-uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan (see
-[Default mode (nitro)](./ase_calculator.md#default-mode-nitro)). It admits
-private fine-tune files only after
-[#2385](https://github.com/facebookresearch/fairchem/pull/2385) merges. Until
-then a private file falls back from Nitro and its `nitro` runs fail, so grade
-it with the other profiles.
+UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
+uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
+list (see [Default mode (nitro)](./ase_calculator.md#default-mode-nitro)). To
+list a private file, append its `md5sum` line to
+`~/.fairchem/nitro_compatible_checkpoints.txt`. `finetune` then grades `nitro`
+on it. An unlisted file falls back from Nitro, so its `nitro` runs fail, and
+`finetune` warns with the `md5sum` command before anything starts.
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`. Case IDs and
