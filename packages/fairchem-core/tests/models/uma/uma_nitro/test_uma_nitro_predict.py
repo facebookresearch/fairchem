@@ -17,10 +17,6 @@ import pytest
 import torch
 from ase import Atoms
 from ase.build import bulk, molecule
-
-from fairchem.core import FAIRChemCalculator
-from fairchem.core.units.mlip_unit import MLIPPredictUnit
-from fairchem.core.units.mlip_unit.predict import _REDUCED_PRECISION_WARNING
 from tests.models.uma.uma_nitro.nitro_test_utils import (
     assert_close,
     batch,
@@ -31,6 +27,10 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     requires_nitro_gpu,
     task_names,
 )
+
+from fairchem.core import FAIRChemCalculator
+from fairchem.core.units.mlip_unit import MLIPPredictUnit
+from fairchem.core.units.mlip_unit.predict import _REDUCED_PRECISION_WARNING
 
 # These check Nitro's own results, so they need a GPU Nitro runs on; on other
 # GPUs (CI's T4s) Nitro falls back, which test_uma_nitro_fallbacks.py covers.

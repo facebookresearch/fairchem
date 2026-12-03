@@ -20,8 +20,6 @@ from pathlib import Path
 
 import pytest
 import torch
-
-from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
 from tests.models.uma.uma_nitro.nitro_test_utils import (
     DIRECT_HEAD_TASKS,
     TASKS,
@@ -32,6 +30,8 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     model_config,
     random_checkpoint,
 )
+
+from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
 
 pytest.importorskip("triton")
 

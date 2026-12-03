@@ -25,14 +25,6 @@ import pytest
 import torch
 from ase import Atoms
 from ase.build import bulk, molecule
-
-from fairchem.core.units.mlip_unit import MLIPPredictUnit
-from fairchem.core.units.mlip_unit.api.inference import (
-    UMANitroNotSupportedError,
-    describe_inference_settings,
-    inference_settings_batch,
-)
-from fairchem.core.units.mlip_unit.predict import _REDUCED_PRECISION_WARNING
 from tests.models.uma.uma_nitro.nitro_test_utils import (
     UNSUPPORTED_SETTINGS,
     assert_close,
@@ -48,6 +40,14 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     random_checkpoint,
     requires_nitro_gpu,
 )
+
+from fairchem.core.units.mlip_unit import MLIPPredictUnit
+from fairchem.core.units.mlip_unit.api.inference import (
+    UMANitroNotSupportedError,
+    describe_inference_settings,
+    inference_settings_batch,
+)
+from fairchem.core.units.mlip_unit.predict import _REDUCED_PRECISION_WARNING
 
 pytest.importorskip("triton")
 
