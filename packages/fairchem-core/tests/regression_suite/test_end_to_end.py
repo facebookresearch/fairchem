@@ -229,7 +229,6 @@ def test_baseline_separates_fp32_limits_from_fp64(tiny):
     baseline = load_json(open_artifact(tiny.sealed) / "baseline.json")
 
     assert (baseline["scope"], baseline["device"]) == ("full", "cpu")
-    # Without --map-tasks-to a baseline has only the fields it had before.
     assert "map_tasks_to" not in baseline
     assert sorted(baseline["suites"]) == sorted(STANDARD_SUITES)
     runs = [
@@ -380,7 +379,6 @@ def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, ca
         assert "Tasks mapped to omat" in capsys.readouterr().out
         _assert_mapped_check_report(root, "quick")
 
-        # Fast and full checks take the mapping from the baseline.
         command = ["fast", "fp32", "--baseline", str(sealed), "--no-wandb"]
         assert cli.main([*command, *model]) == 0
         assert "  tasks mapped to omat" in capsys.readouterr().out
@@ -423,9 +421,7 @@ def test_baseline_of_named_suites_grows_and_checks_grade_exactly_its_suites(
         assert [line for line in printed if "skipped" in line] == skipped
         assert cli.main([*mapped, "--suite", "autograd-frequencies"]) == 0
         assert baseline_suites() == suites[:1]
-        # A later launch adds a suite, which runs because it is named, and
-        # re-finalizing keeps both.
-        assert cli.main([*mapped, "--suite", "elastic"]) == 0
+        assert cli.main([*command, *model, "--suite", "elastic"]) == 0
         assert baseline_suites() == suites
         assert cli.main([*command, "--finalize"]) == 0
         assert baseline_suites() == suites
@@ -433,8 +429,6 @@ def test_baseline_of_named_suites_grows_and_checks_grade_exactly_its_suites(
         assert baseline["campaign"] == "partial"
         capsys.readouterr()
 
-        # Checks grade exactly the baseline's suites, so the opted-in elastic
-        # needs no --suite, which still narrows a check.
         check = ["fp32", "--baseline", str(sealed), "--no-wandb", *model]
         assert cli.main(["fast", *check]) == 0
         assert "skipped" not in capsys.readouterr().out

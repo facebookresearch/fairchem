@@ -28,15 +28,17 @@ from regression_suite.evaluation.calibration import _campaign_fields
 from regression_suite.evaluation.comparison import summarize_run
 from regression_suite.evaluation.identity import suite_expectation
 from regression_suite.execution import campaign
-from regression_suite.execution.campaign import launched_suites
+from regression_suite.execution.campaign import recorded_suites
 from regression_suite.execution.runner import (
     check_task_map,
     run_suite,
     task_config,
 )
 from regression_suite.reporting.formatting import provenance_lines
+from regression_suite.spec.hashing import stable_hash
 from regression_suite.spec.profiles import profile_config
 from regression_suite.spec.schema import (
+    BASELINE_SCHEMA_VERSION,
     CommandError,
     RegressionSchemaError,
 )
@@ -56,7 +58,6 @@ def test_suite_expectation_moves_untrained_properties_to_the_mapped_head():
 
     assert plain["inference_settings"]["predict_untrained_hessian"] == ["omol"]
     assert mapped["inference_settings"]["predict_untrained_hessian"] == ["omat"]
-    # Plans keep their tasks, so only the settings change.
     plain.pop("inference_settings")
     mapped.pop("inference_settings")
     assert mapped == plain
@@ -147,6 +148,55 @@ def test_mapped_baselines_skip_suites_off_their_domain_unless_named(
     phases = load_json(launch)["phases"].values()
     tasks = {task["suite"] for phase in phases for task in phase.get("tasks", [])}
     assert tasks == set(planned)
+
+
+def _record_omol_baseline(run: Path, record: str) -> None:
+    """
+    Record in ``run`` an omol-mapped baseline that opted into ``elastic``, as a
+    submitted launch or as a ``baseline.json`` whose launches were removed.
+    """
+    if record == "launch":
+        manifest = {"status": "submitted", "campaign": "standard", "phases": {}}
+        manifest |= {"map_tasks_to": "omol", "suites": ["elastic"]}
+        write_json_atomic(run / "launches" / "earlier" / "launch.json", manifest)
+        return
+    payload = {
+        "schema_version": BASELINE_SCHEMA_VERSION,
+        "checkpoint": "tiny",
+        "campaign": "partial",
+        "seed": 42,
+        "device": "cpu",
+        "scope": "full",
+        "map_tasks_to": "omol",
+        "suites": {"elastic": {}},
+    }
+    baseline = {**payload, "baseline_id": stable_hash(payload)}
+    write_json_atomic(run / "baseline.json", baseline)
+
+
+@pytest.mark.parametrize("record", ["launch", "baseline"])
+def test_a_later_launch_keeps_the_mapping_and_suites_its_baseline_recorded(
+    root, tmp_path, capsys, record
+):
+    checkpoint = write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",))
+    _record_omol_baseline(root / "baselines" / "omol", record)
+    command = ["baseline", "--dry-run", "--name", "omol", *_model(checkpoint)]
+    command += ["--device", "cpu", "--no-wandb"]
+
+    assert cli.main(command) == 0
+
+    printed = capsys.readouterr().out.splitlines()
+    assert "Tasks mapped to omol" in printed
+    planned = [suite for suite in STANDARD_SUITES if suite != "phonon-crystal"]
+    assert f"Suites: {', '.join(planned)}" in printed
+    assert [line for line in printed if "skipped" in line] == [
+        f"phonon-crystal {_OFF_DOMAIN}"
+    ]
+    assert cli.main([*command, "--map-tasks-to", "omat"]) == 1
+    assert capsys.readouterr().err == (
+        "Error: --map-tasks-to omat: baseline omol is mapped to omol; drop the "
+        "flag to extend it, or pass another --name\n"
+    )
 
 
 def _quick_result(suite: str, map_tasks_to: str) -> dict:
@@ -275,7 +325,7 @@ def test_only_launches_that_started_jobs_add_suites_to_a_baseline(tmp_path):
             tmp_path / "launches" / name / "launch.json", manifest | {"phases": phases}
         )
 
-    assert launched_suites(tmp_path) == ("edge-cases", "inference", "phonon-crystal")
+    assert recorded_suites(tmp_path) == ("edge-cases", "inference", "phonon-crystal")
 
 
 def test_only_cases_on_missing_heads_need_a_mapping(tmp_path):

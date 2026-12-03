@@ -49,9 +49,9 @@ from regression_suite.execution.campaign import (
     candidate_run_report,
     launch_baseline,
     launch_candidate,
-    launched_suites,
     load_candidate_launch_manifest,
     manifest_job_ids,
+    recorded_suites,
 )
 from regression_suite.execution.executors import create_slurm_executor
 from regression_suite.execution.runner import (
@@ -275,10 +275,10 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
             "recorded runs; drop --map-tasks-to and --suite"
         )
     if args.finalize:
-        # Re-finalizing must not drop suites that an earlier launch ran.
+        # Re-finalizing must not drop suites the baseline or a launch holds.
         finalize_baseline(
             artifact_dir,
-            suites=launched_suites(artifact_dir) or STANDARD_SUITES,
+            suites=recorded_suites(artifact_dir) or STANDARD_SUITES,
             overwrite=True,
             sealed=sealed,
         )
@@ -698,7 +698,7 @@ def _status(_args: argparse.Namespace, settings: DictConfig) -> int:
         # Launches recorded before scopes existed were full.
         status = baseline_status(
             path,
-            launched_suites(path) or CAMPAIGN_SUITES[launch["campaign"]],
+            recorded_suites(path) or CAMPAIGN_SUITES[launch["campaign"]],
             launch.get("scope", "full"),
         )
         counts = {
@@ -785,7 +785,8 @@ def _parser() -> argparse.ArgumentParser:
     baseline.add_argument(
         "--map-tasks-to",
         metavar="DATASET",
-        help=f"{_MAP_TASKS_HELP}; fast and full checks of the baseline inherit it",
+        help=f"{_MAP_TASKS_HELP}; later launches of the baseline and its fast and "
+        "full checks inherit it",
     )
     baseline.add_argument("--name", help="baseline name (default: checkpoint-commit)")
     baseline.add_argument("--full", action="store_true", help="include NVE MD")

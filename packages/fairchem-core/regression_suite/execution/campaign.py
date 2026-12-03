@@ -298,23 +298,67 @@ def _fragment_state(path: Path, task: SuiteTask, scope: str) -> dict[str, Any]:
     return {"state": "complete", "identity": identity}
 
 
-def launched_suites(artifact_dir: str | Path) -> tuple[str, ...]:
+def _launched_manifests(artifact_dir: str | Path) -> list[dict[str, Any]]:
     """
-    Return the suites of a baseline's submitted launches, in suite order.
+    Return the manifests of a baseline's submitted launches, oldest first.
 
     Dry runs and submissions that failed before starting a job do not count.
     A local launch whose task or finalizer failed counts, since its jobs ran.
+    """
+    paths = sorted(Path(artifact_dir).expanduser().glob("launches/*/launch.json"))
+    manifests = [load_json(path) for path in paths]
+    return [
+        manifest
+        for manifest in manifests
+        if manifest.get("status") == "submitted" or manifest_job_ids(manifest)
+    ]
+
+
+def _readable_baseline(artifact_dir: str | Path) -> dict[str, Any] | None:
+    """
+    Return a baseline's ``baseline.json``, or None when it is missing or
+    unreadable, which ``baseline_status`` reports.
+    """
+    try:
+        return load_baseline(Path(artifact_dir).expanduser() / "baseline.json")
+    except (KeyError, OSError, ValueError):
+        return None
+
+
+def recorded_suites(artifact_dir: str | Path) -> tuple[str, ...]:
+    """
+    Return the suites of a baseline's submitted launches and of its
+    ``baseline.json``, in suite order.
+
     Launches recorded before baselines could select suites ran their whole
     campaign.
     """
-    launched = set()
-    for path in Path(artifact_dir).expanduser().glob("launches/*/launch.json"):
-        manifest = load_json(path)
-        if manifest.get("status") == "submitted" or manifest_job_ids(manifest):
-            launched.update(
-                manifest.get("suites") or CAMPAIGN_SUITES[manifest["campaign"]]
-            )
-    return tuple(suite for suite in SUITES if suite in launched)
+    recorded = set((_readable_baseline(artifact_dir) or {}).get("suites", ()))
+    for manifest in _launched_manifests(artifact_dir):
+        recorded.update(manifest.get("suites") or CAMPAIGN_SUITES[manifest["campaign"]])
+    return tuple(suite for suite in SUITES if suite in recorded)
+
+
+def _recorded_task_map(root: Path, map_tasks_to: str | None) -> str | None:
+    """
+    Return the task mapping of a launch into ``root``: the one its baseline or
+    earlier submitted launches recorded, or else ``map_tasks_to``.
+
+    Raises:
+        CommandError: If ``map_tasks_to`` differs from the recorded mapping.
+    """
+    baseline = _readable_baseline(root)
+    records = [*_launched_manifests(root), *([baseline] if baseline else [])]
+    if not records:
+        return map_tasks_to
+    recorded = records[-1].get("map_tasks_to")
+    if map_tasks_to is not None and map_tasks_to != recorded:
+        state = f"is mapped to {recorded}" if recorded else "has no task mapping"
+        raise CommandError(
+            f"--map-tasks-to {map_tasks_to}: baseline {root.name} {state}; drop "
+            "the flag to extend it, or pass another --name"
+        )
+    return recorded
 
 
 def baseline_status(
@@ -550,17 +594,19 @@ def launch_baseline(
     every case runs on that dataset's head, and the baseline's checks
     inherit the mapping; campaign suites that the mapping moves off-domain
     are skipped. Named ``suites`` replace the campaign's and always run. A
-    baseline keeps the suites of its earlier submitted launches, so a later
-    launch can add suites to it.
+    baseline keeps its sealed suites and those of its earlier submitted
+    launches, so a later launch can add suites to it; that launch takes the
+    recorded task mapping when ``map_tasks_to`` is None and refuses another.
     """
     commit = clean_commit(repo_dir, "baseline")
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
     root = Path(artifact_dir).expanduser().resolve()
+    map_tasks_to = _recorded_task_map(root, map_tasks_to)
     chosen = SUITES if suites else CAMPAIGN_SUITES[campaign]
     for profile, _tier in PROFILE_TIERS:
         chosen = selected_suites(suites, profile, chosen, map_tasks_to)
-    launched = launched_suites(root)
-    selected = tuple(suite for suite in SUITES if suite in chosen or suite in launched)
+    recorded = recorded_suites(root)
+    selected = tuple(suite for suite in SUITES if suite in chosen or suite in recorded)
     skipped = {
         suite: reason
         for suite, reason in off_domain_skips(
