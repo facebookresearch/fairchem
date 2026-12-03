@@ -436,7 +436,9 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         Nitro and _predict_collated move it in place. The merge therefore reads
         a throwaway CPU copy, made once per initialization. ``clone()`` keeps
         the caller's ``data`` where it is, since ``AtomicData.cpu()`` also moves
-        tensors in place, and that ``data`` still feeds the forward pass.
+        tensors in place, and that ``data`` still feeds the forward pass. The
+        merged model then holds its own charge and spin, not views of the
+        caller's, so a later in-place edit of them counts as a new system.
         """
         data = data.clone().cpu()
         try:

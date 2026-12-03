@@ -218,6 +218,29 @@ def test_a_fallback_reload_warns_once_and_stays_in_eval_mode(
     assert caplog.text.count("This is a direct-force model.") == 1
 
 
+def test_a_merged_predictor_sees_an_in_place_charge_edit(conserving_mole_checkpoint):
+    """
+    A merged predictor reused on input whose charge is edited in place answers
+    for the new charge, as a fresh predictor does.
+    """
+    settings = InferenceSettings(merge_mole=True, compile=False)
+    predictor = MLIPPredictUnit(
+        conserving_mole_checkpoint[0], device="cpu", inference_settings=settings
+    )
+    data = _make_omol_water_batch()
+    predictor.predict(data)
+    data.charge[0] = 1
+    edited = predictor.predict(data)["energy"].item()
+
+    fresh_predictor = MLIPPredictUnit(
+        conserving_mole_checkpoint[0], device="cpu", inference_settings=settings
+    )
+    fresh_data = _make_omol_water_batch()
+    fresh_data.charge[0] = 1
+    fresh = fresh_predictor.predict(fresh_data)["energy"].item()
+    assert edited == pytest.approx(fresh, abs=1e-6)
+
+
 def test_conservative_training_outputs_retain_energy_graph(conserving_mole_checkpoint):
     """Conservative UMA training retains the energy graph needed for backward."""
     model = initialize_finetuning_model(conserving_mole_checkpoint[0])
