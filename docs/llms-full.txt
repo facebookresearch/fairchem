@@ -2496,17 +2496,25 @@ This page has six parts:
 
 ### Install and log in
 
-Run every command from the repository root. Install the package, and log in to
-Hugging Face with an account that has access to the
-[UMA model](https://huggingface.co/facebook/UMA):
+The suite lives in `packages/fairchem-core/regression_suite/`, next to the
+`fairchem-core` sources rather than inside them, and runs only from a git
+checkout of fairchem: `pip install fairchem-core` does not include it. Clone the
+repository, install `fairchem-core` from the clone in editable mode, which also
+puts the suite on the import path, and log in to Hugging Face with an account
+that has access to the [UMA model](https://huggingface.co/facebook/UMA). Run
+every later command from the repository root:
 
 ```bash
+git clone https://github.com/facebookresearch/fairchem.git
+cd fairchem
 pip install -e 'packages/fairchem-core[dev,extras]'
 hf auth login
 ```
 
 Artifacts go to `regression-artifacts/` in your checkout (ignored by git), so
-the checkout must be on a filesystem that SLURM compute nodes can read.
+the checkout must be on a filesystem that SLURM compute nodes can read. The
+suite finds the checkout from where it is imported, so install with `-e` as
+above; an install without `-e` does not contain the suite.
 
 Fast and full checks grade against the checkpoint's published baseline on
 Hugging Face. See [Select a baseline](#select-a-baseline) to use another one.
@@ -2533,10 +2541,10 @@ reference, both relative and absolute. It needs no baseline and grades nothing.
 
 ```bash
 # On this machine, on its GPU if it has one:
-python -m fairchem.core.regression_suite quick nitro --run-on local
+python -m regression_suite quick nitro --run-on local
 
 # Compare with another profile, on one suite:
-python -m fairchem.core.regression_suite quick nitro \
+python -m regression_suite quick nitro \
     --reference fp64 --suite inference --run-on local
 ```
 
@@ -2557,10 +2565,10 @@ printing a verdict per suite. It takes about 6 to 8 minutes on one GPU, may run
 on uncommitted code, and is meant as a quick check, not a qualification.
 
 ```bash
-python -m fairchem.core.regression_suite fast nitro --run-on local
+python -m regression_suite fast nitro --run-on local
 
 # From a login node, as one SLURM GPU job:
-python -m fairchem.core.regression_suite fast nitro --run-on slurm
+python -m regression_suite fast nitro --run-on slurm
 ```
 
 The output ends with the overview table, which gives each suite's status
@@ -2583,9 +2591,9 @@ report and, when W&B publication is on, publishes it there. The report is
 written even if tasks failed, and a suite without records fails in it.
 
 ```bash
-python -m fairchem.core.regression_suite full nitro --run-on slurm
-python -m fairchem.core.regression_suite status        # progress and W&B links
-python -m fairchem.core.regression_suite report        # main table of the latest candidate
+python -m regression_suite full nitro --run-on slurm
+python -m regression_suite status        # progress and W&B links
+python -m regression_suite report        # main table of the latest candidate
 ```
 
 With enough GPUs a candidate takes about 35 to 40 minutes once its jobs start;
@@ -2620,8 +2628,8 @@ but report `autograd_frequencies` as unsupported. The `umas_fast_gpu` backend's
 Triton backward kernels are not differentiable, so its autograd Hessian runs
 but is wrong, and AOTAutograd's donated-buffer backward cannot build
 the double-backward graph for the compiled general backend. Profiles are YAML
-files in `src/fairchem/core/regression_suite/configs/profile/`; see
-[Add a profile](#add-a-profile).
+files in `packages/fairchem-core/regression_suite/configs/profile/`;
+see [Add a profile](#add-a-profile).
 
 ### Where jobs run
 
@@ -2777,9 +2785,9 @@ when a suite is added, for a new checkpoint, or to calibrate on different
 hardware. Run it from a clean checkout of `main`:
 
 ```bash
-python -m fairchem.core.regression_suite baseline --dry-run   # preview the task graph
-python -m fairchem.core.regression_suite baseline             # submit to SLURM
-python -m fairchem.core.regression_suite status
+python -m regression_suite baseline --dry-run   # preview the task graph
+python -m regression_suite baseline             # submit to SLURM
+python -m regression_suite status
 ```
 
 The standard campaign submits 8 FP64 reference tasks, 24 FP64/FP32/TF32
@@ -3018,7 +3026,8 @@ These steps build a complete suite that compares energies, forces, and stress
 of two small crystals. `suites/elastic/suite.py` is a fuller example that reads
 its structures from a file.
 
-1. Create `src/fairchem/core/regression_suite/suites/toy_energy/suite.py`.
+1. Create
+   `packages/fairchem-core/regression_suite/suites/toy_energy/suite.py`.
    The directory needs no `__init__.py`.
 
    ```python
@@ -3037,9 +3046,9 @@ its structures from a file.
    import numpy as np
    from ase.build import bulk
 
-   from fairchem.core.regression_suite.spec.plan import unrotated_case
-   from fairchem.core.regression_suite.spec.structures import frame_identities
-   from fairchem.core.regression_suite.suites.base import (
+   from regression_suite.spec.plan import unrotated_case
+   from regression_suite.spec.structures import frame_identities
+   from regression_suite.suites.base import (
        STATIC_PREDICTION_OBSERVABLES,
        ObservableDescription,
        Suite,
@@ -3049,7 +3058,7 @@ its structures from a file.
    if TYPE_CHECKING:
        from ase import Atoms
 
-       from fairchem.core.regression_suite.spec.schema import (
+       from regression_suite.spec.schema import (
            CaseSpec,
            ObservableSpec,
            SuiteCase,
@@ -3184,13 +3193,13 @@ its structures from a file.
    ```
 
 10. Freeze the plan hash. Leave `plan_hash = ""` and run
-    `python -m fairchem.core.regression_suite.suites.plan_digest`. It prints
+    `python -m regression_suite.suites.plan_digest`. It prints
     `plan toy-energy FAILS: ... it now hashes to <hash>`. Paste that hash into
     `plan_hash` and rerun it until it prints `plan toy-energy ok`. Repeat this
     step after any change to the cases or structures.
 11. Freeze the contract hash. Add the suite to `CONTRACT_HASHES` in
-    `tests/core/regression_suite/test_plans.py` with an empty string, run that
-    test, and paste the hash from its failure message. The
+    `packages/fairchem-core/tests/regression_suite/test_plans.py` with an
+    empty string, run that test, and paste the hash from its failure message. The
     contract changes with any observable's units, comparison, floor,
     histogram, or report-only flag, and with the suite's grading overrides.
 12. If a profile cannot run the suite, add the suite to that profile's
@@ -3200,9 +3209,9 @@ its structures from a file.
 
     ```bash
     python -c "from pathlib import Path; \
-    from tests.core.regression_suite.tiny_model import write_tiny_checkpoint; \
+    from tests.regression_suite.tiny_model import write_tiny_checkpoint; \
     write_tiny_checkpoint(Path('/tmp/tiny.pt'))"
-    python -m fairchem.core.regression_suite quick fp32 --reference fp64 \
+    python -m regression_suite quick fp32 --reference fp64 \
         --suite toy-energy --device cpu --run-on local \
         --checkpoint /tmp/tiny.pt --checkpoint-id tiny-uma
     ```
@@ -3211,11 +3220,11 @@ its structures from a file.
 
     ```bash
     pytest -c packages/fairchem-core/pyproject.toml \
-        tests/core/regression_suite/test_plans.py \
-        tests/core/regression_suite/test_plan_digest.py \
-        tests/core/regression_suite/test_settings.py \
-        tests/core/regression_suite/test_layers.py \
-        tests/core/regression_suite/test_end_to_end.py
+        packages/fairchem-core/tests/regression_suite/test_plans.py \
+        packages/fairchem-core/tests/regression_suite/test_plan_digest.py \
+        packages/fairchem-core/tests/regression_suite/test_settings.py \
+        packages/fairchem-core/tests/regression_suite/test_layers.py \
+        packages/fairchem-core/tests/regression_suite/test_end_to_end.py
     ```
 
     `test_end_to_end.py` takes a few minutes. It requires `OK` from every
@@ -3237,9 +3246,9 @@ its structures from a file.
 ### Add a profile
 
 A profile is a YAML file in
-`src/fairchem/core/regression_suite/configs/profile/`. Profiles do not change
-plan or contract hashes, so existing baselines grade a new profile without a
-rebuild.
+`packages/fairchem-core/regression_suite/configs/profile/`.
+Profiles do not change plan or contract hashes, so existing baselines grade a
+new profile without a rebuild.
 
 1. Create `configs/profile/my_profile.yaml`. Set `label` to the file name with
    hyphens (`my-profile`); `test_settings.py` checks it.
@@ -3274,8 +3283,8 @@ unsupported_suites: [nve-md]
 ```
 
 Check it with
-`python -m fairchem.core.regression_suite quick my-profile --suite inference --run-on local`
-and `tests/core/regression_suite/test_settings.py`.
+`python -m regression_suite quick my-profile --suite inference --run-on local`
+and `packages/fairchem-core/tests/regression_suite/test_settings.py`.
 
 ## Operations
 
@@ -3296,7 +3305,7 @@ and `tests/core/regression_suite/test_settings.py`.
 - **`the baseline does not contain suites: [...]`.** The baseline predates a
   suite named with `--suite`. Drop the option, or seal a new baseline.
 - **`declarative plan ... no longer matches its audited hash`.** Run
-  `python -m fairchem.core.regression_suite.suites.plan_digest` on both machines and
+  `python -m regression_suite.suites.plan_digest` on both machines and
   compare the output; it reports the structure and rotation digests that plan
   hashes depend on and which plans load.
 - **`ProxyError: 403 Forbidden` while loading the model.** Set
@@ -3310,9 +3319,9 @@ and `tests/core/regression_suite/test_settings.py`.
 CI runs these tests on their own CPU runners, the `regression` shard of the
 `test` job, for each supported Python version. Unit tests use a fake harmonic
 calculator and mock the model, SLURM, and W&B.
-`tests/core/regression_suite/test_end_to_end.py` (marked `serial`) also runs
-the real command line end to end on the CPU with a seeded random-weight UMA of
-about 4,000 parameters (`tiny_model.py`), in a few minutes:
+`packages/fairchem-core/tests/regression_suite/test_end_to_end.py` (marked
+`serial`) also runs the real command line end to end on the CPU with a seeded
+random-weight UMA of about 4,000 parameters (`tiny_model.py`), in a few minutes:
 
 - `quick fp32 --reference fp64` must report `OK` for every standard suite;
 - `baseline --scope smoke` must seal a smoke baseline on the CPU with its
@@ -3328,7 +3337,7 @@ the tiny model needs about 30 minutes per profile on the CPU.
 `run` executes one suite, profile, and role in process with Hydra overrides:
 
 ```bash
-python -m fairchem.core.regression_suite run suite=elastic role=calibration \
+python -m regression_suite run suite=elastic role=calibration \
   profile=fp32_eager checkpoint=uma-s-1p2p1 output_dir=/tmp/elastic-debug run_id=debug-1
 ```
 

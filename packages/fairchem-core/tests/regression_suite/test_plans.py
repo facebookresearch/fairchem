@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import pytest
 
-from fairchem.core.regression_suite.execution.runner import _smoke_cases
-from fairchem.core.regression_suite.suites import SUITES, load_suite
-from fairchem.core.regression_suite.suites.base import suite_contract_hash
+from regression_suite.execution.runner import _smoke_cases
+from regression_suite.suites import SUITES, load_suite
+from regression_suite.suites.base import suite_contract_hash
 
 # Baselines record these contract hashes, and Suite.plan() checks each suite's
 # plan hash. Changing an observable contract (units, comparison, floor,

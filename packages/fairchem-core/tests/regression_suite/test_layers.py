@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import fairchem.core.regression_suite as package
+import regression_suite as package
 
 PACKAGE = package.__name__
 # Each subpackage may import only from itself and the subpackages before it.

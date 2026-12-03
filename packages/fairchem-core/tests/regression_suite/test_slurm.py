@@ -16,15 +16,16 @@ from submitit.core.job_environment import SignalHandler
 from submitit.core.utils import DelayedSubmission, JobPaths, UncompletedJobError
 
 from fairchem.core.launchers.api import SlurmConfig
-from fairchem.core.regression_suite.execution.campaign import (
+from regression_suite.artifacts.storage import SUITE_DIR
+from regression_suite.execution.campaign import (
     baseline_status,
     launch_baseline,
     launch_candidate,
 )
-from fairchem.core.regression_suite.spec.schema import CommandError
-from fairchem.core.regression_suite.suites import SUITES
+from regression_suite.spec.schema import CommandError
+from regression_suite.suites import SUITES
 
-_CAMPAIGN = "fairchem.core.regression_suite.execution.campaign"
+_CAMPAIGN = "regression_suite.execution.campaign"
 _REPO = Path(__file__).resolve().parents[4]
 _NVE_SHARDS = 200
 
@@ -64,12 +65,12 @@ def slurm(monkeypatch):
         return executors[-1]
 
     def snapshot(_repo_dir, _commit, destination):
-        (Path(destination) / "src").mkdir(parents=True)
+        (Path(destination) / SUITE_DIR).mkdir(parents=True)
         return Path(destination)
 
     monkeypatch.setattr(f"{_CAMPAIGN}.create_source_snapshot", snapshot)
     monkeypatch.setattr(
-        "fairchem.core.regression_suite.execution.source.git_provenance",
+        "regression_suite.execution.source.git_provenance",
         lambda _repo_dir: ("commit", False),
     )
     monkeypatch.setattr(f"{_CAMPAIGN}.EXECUTORS", {"slurm": factory})
@@ -209,7 +210,7 @@ def test_candidate_report_follows_its_tasks_even_when_some_fail(
             for suite in SUITES
         },
     }
-    root = "fairchem.core.regression_suite"
+    root = "regression_suite"
     monkeypatch.setattr(f"{_CAMPAIGN}.load_baseline", lambda _path: baseline)
     monkeypatch.setattr(
         f"{root}.artifacts.baselines.load_baseline", lambda _p: baseline
