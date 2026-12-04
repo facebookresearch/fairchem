@@ -11,8 +11,46 @@ import pytest
 import torch
 
 from fairchem.core.models.uma.common.so3 import CoefficientMapping
-from fairchem.core.models.uma.nn.embedding import DatasetEmbedding, EdgeDegreeEmbedding
+from fairchem.core.models.uma.nn.embedding import (
+    ChgSpinEmbedding,
+    DatasetEmbedding,
+    EdgeDegreeEmbedding,
+)
 from fairchem.core.models.uma.nn.execution_backends import get_execution_backend
+
+
+@pytest.mark.parametrize("spins", [[0, 1, 2, 0, 3], [0, 0, 0], [1, 2, 3]])
+def test_pos_spin_embedding_matches_legacy(spins):
+    spin = torch.tensor(spins)
+    layer = ChgSpinEmbedding("pos_emb", "spin", 16, grad=True)
+
+    assert set(layer.state_dict()) == {"W"}
+    assert set(dict(layer.named_parameters())) == {"W"}
+    legacy_weight = layer.state_dict()["W"].clone().requires_grad_()
+    layer.load_state_dict({"W": legacy_weight.detach()}, strict=True)
+
+    x_proj = spin[:, None] * legacy_weight[None, :] * 2 * torch.pi
+    expected = torch.cat([torch.sin(x_proj), torch.cos(x_proj)], dim=-1)
+    expected[torch.where(spin == 0)[0]] = 0
+
+    actual = layer(spin)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    actual_grad = torch.autograd.grad(actual.sum(), layer.W)[0]
+    expected_grad = torch.autograd.grad(expected.sum(), legacy_weight)[0]
+    torch.testing.assert_close(actual_grad, expected_grad, rtol=0, atol=0)
+
+
+def test_pos_spin_embedding_compiles_without_graph_break(compile_reset_state):
+    layer = ChgSpinEmbedding("pos_emb", "spin", 16, grad=True)
+    compiled = torch.compile(layer, backend="eager", dynamic=True)
+    # fullgraph=True enables dynamic-output capture, which hides this regression.
+    with (
+        torch._dynamo.config.patch(capture_dynamic_output_shape_ops=False),
+        torch._dynamo.error_on_graph_break(True),
+    ):
+        for spins in ([0, 1, 2, 0], [1, 2, 3, 4], [0, 0, 0, 0]):
+            spin = torch.tensor(spins)
+            torch.testing.assert_close(compiled(spin), layer(spin), rtol=0, atol=0)
 
 
 class TestDatasetEmbedding:
