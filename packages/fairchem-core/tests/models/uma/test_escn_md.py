@@ -19,6 +19,7 @@ from e3nn.o3 import matrix_to_angles, spherical_harmonics, wigner_D
 from fairchem.core.datasets.atomic_data import AtomicData, atomicdata_list_to_batch
 from fairchem.core.models.uma.escn_md import (
     MLP_EFS_Head,
+    balance_channels_batched,
     eSCNMDBackbone,
     resolve_dataset_mapping,
 )
@@ -263,3 +264,39 @@ def test_force_only_hessian_inference(hessian_vmap):
         rtol=0,
         atol=1e-9,
     )
+
+
+def _test_balance_channels_batched_replicated_cell(device, target_offset):
+    cell = torch.arange(8 * 2 * 5, device=device).reshape(8, 2, 5) / 13 + 0.85
+
+    def balance(values, cells):
+        values = values.requires_grad_()
+        natoms = torch.tensor([cells * len(cell)], device=device)
+        batch = torch.zeros(natoms.item(), dtype=torch.long, device=device)
+        target = torch.tensor(
+            [target_offset + 2 * cells], device=device, dtype=values.dtype
+        )
+        out = balance_channels_batched(
+            values, target, natoms, batch, 0, 3, target_offset
+        )
+        (grad,) = torch.autograd.grad(out.square().sum(), values)
+        return out.detach(), grad
+
+    copies = 4096
+    actual = balance(cell.repeat(copies, 1, 1), copies)
+    expected = balance(cell.double(), 1)
+    for value, one_cell in zip(actual, expected, strict=True):
+        torch.testing.assert_close(
+            value, one_cell.float().repeat(copies, 1, 1), rtol=1e-6, atol=1e-6
+        )
+
+
+@pytest.mark.parametrize("target_offset", [0.0, 1.0])
+def test_balance_channels_batched_replicated_cell_cpu(target_offset):
+    _test_balance_channels_batched_replicated_cell("cpu", target_offset)
+
+
+@pytest.mark.gpu()
+@pytest.mark.parametrize("target_offset", [0.0, 1.0])
+def test_balance_channels_batched_replicated_cell_gpu(target_offset):
+    _test_balance_channels_batched_replicated_cell("cuda", target_offset)
