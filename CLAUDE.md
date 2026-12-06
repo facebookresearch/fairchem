@@ -335,6 +335,10 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py
   --extract`, edit it, and flatten it again. Flattening refuses internal
   project or repository names.
+- `.gitattributes` marks those files `-diff`, so `git diff`, `git show` and
+  GitHub report them as binary and leave them out of line counts. Review a
+  change to one with `git diff --text`, and move one between checkouts with
+  `git diff --binary`; a plain `git diff | git apply` patch drops its content.
 - Measure Nitro's GPU memory per process (`nvidia-smi` or
   `torch.cuda.mem_get_info`): the GB300 TF32 variant maps its arena through the
   CUDA driver, which `torch.cuda.max_memory_allocated` does not see.

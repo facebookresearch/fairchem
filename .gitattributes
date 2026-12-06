@@ -1,2 +1,2 @@
 *.ipynb linguist-documentation
-packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_*.py linguist-generated=true
+packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_*.py linguist-generated=true -diff
