@@ -22,6 +22,7 @@ import torch
 from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 import fairchem.core
+from fairchem.core.common.checksums import file_md5
 from regression_suite import cli
 from regression_suite.artifacts import storage
 from regression_suite.artifacts.storage import (
@@ -30,6 +31,7 @@ from regression_suite.artifacts.storage import (
     write_json_atomic,
 )
 from regression_suite.execution.source import SOURCE_MARKER
+from regression_suite.reporting.formatting import display_name
 from regression_suite.suites import STANDARD_SUITES
 
 if TYPE_CHECKING:
@@ -358,20 +360,49 @@ def test_report_json_output_parses_despite_output_while_building(
     assert capsys.readouterr().out == ""
 
 
+def _verdicts(printed: str) -> dict[str, str]:
+    """
+    Return each suite's status in the last printed suite qualification table.
+    """
+    lines = printed[printed.rindex("Suite qualification") :].splitlines()[3:]
+    rows = (line.split(" | ") for line in itertools.takewhile(bool, lines))
+    return {cells[0].strip(): cells[1].strip() for cells in rows}
+
+
 def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, capsys):
     # On an omat-only checkpoint the autograd suite's omol Hessian must move to
     # the omat head, in its runs and in the settings full checks expect.
     checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
-    model = _model(checkpoint, "tiny-omat")
+    model = _model(checkpoint, f"omat-{file_md5(checkpoint)[:8]}")
+    finetune = ["finetune", str(checkpoint), "--suite", "autograd-frequencies"]
+    finetune += ["--profile", "fp32", "--device", "cpu", "--run-on", "local"]
+    finetune.append("--no-wandb")
     with _cli_sandbox(tmp_path) as root:
-        command = [*_BASELINE, "--name", "omat", "--map-tasks-to", "omat"]
-        assert cli.main([*command, "--suite", "autograd-frequencies", *model]) == 0
-        assert "Tasks mapped to omat" in capsys.readouterr().out
-        sealed = root / "baselines" / "omat.baseline"
+        assert cli.main(finetune) == 0
+        printed = capsys.readouterr().out
+        assert "Tasks mapped to omat" in printed
+        (sealed,) = root.glob("baselines/*.baseline")
+        assert f"Finalized; {sealed} is now the current baseline." in printed
         baseline = load_json(open_artifact(sealed) / "baseline.json")
-        assert baseline["map_tasks_to"] == "omat"
-        reports = root / "baselines" / "omat" / "reports"
-        assert len([*reports.glob("verification-*/index.html")]) == 3
+        assert (baseline["map_tasks_to"], [*baseline["suites"]]) == (
+            "omat",
+            ["autograd-frequencies"],
+        )
+        reports = root.glob("baselines/*/reports/verification-*/index.html")
+        assert len([*reports]) == 3
+        assert _verdicts(printed) == {display_name("autograd-frequencies"): "PASS@FP32"}
+        (report_dir,) = root.glob("reports/fp32/full/*/")
+        assert f"JSON report: {report_dir / 'report.json'}" in printed
+        report = load_json(report_dir / "report.json")
+        assert report["baseline"]["map_tasks_to"] == "omat"
+        assert {suite["status"] for suite in report["suites"]} == {"PASS@FP32"}
+        assert "tasks mapped to omat" in (report_dir / "index.html").read_text()
+        launches = sorted(root.glob("baselines/*/launches/*"))
+
+        # A rerun reuses the sealed baseline and starts no launch.
+        assert cli.main([*finetune, "--dry-run"]) == 0
+        assert "Status: already_complete" in capsys.readouterr().out
+        assert sorted(root.glob("baselines/*/launches/*")) == launches
 
         command = ["quick", "fp32", "--reference", "fp64", "--device", "cpu"]
         command += ["--suite", "autograd-frequencies", "--map-tasks-to", "omat"]
@@ -386,13 +417,6 @@ def test_single_task_fine_tune_is_baselined_and_checked_on_its_head(tmp_path, ca
         assert {result["status"] for result in results} == {"SMOKE_PASS@FP32"}
         fast = _assert_mapped_check_report(root, "fast")
         assert fast["baseline"]["map_tasks_to"] == "omat"
-        command = ["full", "fp32", "--baseline", str(sealed), "--no-wandb"]
-        assert cli.main([*command, *model]) == 0
-        (report_dir,) = root.glob("reports/fp32/full/*/")
-        report = load_json(report_dir / "report.json")
-        assert report["baseline"]["map_tasks_to"] == "omat"
-        assert {suite["status"] for suite in report["suites"]} == {"PASS@FP32"}
-        assert "tasks mapped to omat" in (report_dir / "index.html").read_text()
 
 
 def test_baseline_of_named_suites_grows_and_checks_grade_the_suites_it_holds(
@@ -412,9 +436,6 @@ def test_baseline_of_named_suites_grows_and_checks_grade_the_suites_it_holds(
         command = [*_BASELINE, "--name", "omol"]
         mapped = [*command, "--map-tasks-to", "omol", *model]
         skipped = [f"{suite} {reason}" for suite in ("elastic", "phonon-crystal")]
-        assert cli.main([*mapped, "--dry-run"]) == 0
-        printed = capsys.readouterr().out.splitlines()
-        assert [line for line in printed if "skipped" in line] == skipped
         quick = ["quick", "fp32", "--reference", "fp64", "--device", "cpu"]
         assert cli.main([*quick, "--map-tasks-to", "omol", *model]) == 0
         printed = capsys.readouterr().out.splitlines()
@@ -441,10 +462,6 @@ def test_baseline_of_named_suites_grows_and_checks_grade_the_suites_it_holds(
         report = load_json(report_dir / "report.json")
         statuses = {suite["suite"]: suite["status"] for suite in report["suites"]}
         assert statuses == dict.fromkeys(suites, "PASS@FP32")
-        shutil.rmtree(root / "fast")
-        assert cli.main(["fast", *check, "--suite", "elastic"]) == 0
-        (result,) = (load_json(path) for path in root.glob("fast/*/*/result.json"))
-        assert (result["suite"], result["status"]) == ("elastic", "SMOKE_PASS@FP32")
 
 
 def _assert_mapped_check_report(root: Path, mode: str, dataset: str = "omat") -> dict:

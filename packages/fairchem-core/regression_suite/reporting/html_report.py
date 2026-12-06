@@ -1231,7 +1231,7 @@ th { background: #f5f6f7; font-weight: 650; white-space: nowrap; }
 .status { font-weight: 700; }
 .status-pass, .status-pass-fp32, .status-pass-tf32 { color: #188038; }
 .status-fail { color: #c5221f; }
-.status-unsupported, .status-not-run, .status-skipped { color: #6b7280; }
+.status-unsupported, .status-not-run { color: #6b7280; }
 details { border: 1px solid #dfe1e5; border-radius: 7px; margin: 12px 0; }
 summary { cursor: pointer; font-size: 17px; font-weight: 650; padding: 14px 16px; }
 .suite-body { border-top: 1px solid #dfe1e5; padding: 8px 16px 18px; }

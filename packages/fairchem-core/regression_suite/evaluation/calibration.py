@@ -311,7 +311,7 @@ def finalize_baseline(
         reference = load_reference_manifest(reference_path)
         identity = reference["identity"]
         if run_scope(identity) == "smoke":
-            raise smoke_scope_error(artifact_root, new_name=True)
+            raise smoke_scope_error(artifact_root)
         validate_identity(
             identity,
             {

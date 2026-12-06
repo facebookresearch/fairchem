@@ -22,7 +22,6 @@ from regression_suite.artifacts.baselines import (
     check_baseline,
     load_baseline,
     point_current_baseline,
-    smoke_scope_error,
 )
 from regression_suite.artifacts.storage import (
     fragment_path,
@@ -617,8 +616,6 @@ def launch_baseline(
     status = baseline_status(root, selected)
     baseline = status["baseline"]
     if baseline["state"] in {"complete", "partial"}:
-        if baseline["scope"] == "smoke":
-            raise smoke_scope_error(root, new_name=True)
         requested = {
             "checkpoint": checkpoint_id,
             "seed": _BASELINE_SEED,

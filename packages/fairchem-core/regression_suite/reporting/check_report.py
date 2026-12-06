@@ -249,10 +249,6 @@ def render_check_html(report: Mapping[str, Any]) -> str:
                 f"{suite['elapsed_seconds']:.1f} s",
             ]
             for suite in suites
-        ]
-        + [
-            [suite, ("SKIPPED", "status status-skipped"), "-"]
-            for suite in report.get("skipped_suites", {})
         ],
         container="table-scroll compact",
     )

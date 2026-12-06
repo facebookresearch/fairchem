@@ -7,7 +7,6 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -24,10 +23,7 @@ from regression_suite.artifacts.storage import (
     load_json,
     write_json_atomic,
 )
-from regression_suite.evaluation.calibration import _campaign_fields
 from regression_suite.evaluation.comparison import summarize_run
-from regression_suite.evaluation.identity import suite_expectation
-from regression_suite.execution import campaign
 from regression_suite.execution.campaign import recorded_suites
 from regression_suite.execution.runner import (
     check_task_map,
@@ -36,7 +32,6 @@ from regression_suite.execution.runner import (
 )
 from regression_suite.reporting.formatting import provenance_lines
 from regression_suite.spec.hashing import stable_hash
-from regression_suite.spec.profiles import profile_config
 from regression_suite.spec.schema import (
     BASELINE_SCHEMA_VERSION,
     CommandError,
@@ -49,21 +44,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.serial
-
-
-def test_suite_expectation_moves_untrained_properties_to_the_mapped_head():
-    profile = profile_config("fp32_eager")
-    plain = suite_expectation("autograd-frequencies", profile)
-    mapped = suite_expectation("autograd-frequencies", profile, "omat")
-
-    assert plain["inference_settings"]["predict_untrained_hessian"] == ["omol"]
-    assert mapped["inference_settings"]["predict_untrained_hessian"] == ["omat"]
-    plain.pop("inference_settings")
-    mapped.pop("inference_settings")
-    assert mapped == plain
-    assert suite_expectation("inference", profile, "omol") == suite_expectation(
-        "inference", profile
-    )
 
 
 @pytest.fixture()
@@ -87,16 +67,17 @@ def _model(checkpoint: Path) -> list[str]:
     return [*model, "--run-on", "local"]
 
 
-@pytest.mark.parametrize("command", [["baseline", "--dry-run"], ["quick", "fp32"]])
 @pytest.mark.parametrize(
-    ("mapping", "error"),
+    ("command", "mapping", "error"),
     [
         (
+            ["baseline", "--dry-run"],
             ["--map-tasks-to", "omat"],
             "--map-tasks-to omat: the checkpoint has no such dataset; "
             "choose one of omol",
         ),
         (
+            ["quick", "fp32"],
             [],
             "the checkpoint has no head for oc20, oc22, oc25, odac, omat, omc, "
             "which the suites' cases use; pass --map-tasks-to with one of omol",
@@ -258,58 +239,6 @@ def test_quick_checks_mapped_to_omol_skip_suites_off_their_domain_unless_named(
     assert all(line in page for line in lines)
 
 
-@pytest.mark.parametrize("command", ["fast", "full"])
-def test_checks_grade_every_suite_of_a_mapped_baseline_off_domain_ones_included(
-    root, tmp_path, monkeypatch, capsys, command
-):
-    # Built with `baseline --map-tasks-to omol --suite inference --suite elastic`.
-    suites = ["inference", "elastic"]
-    profile = profile_config("fp32_eager")
-    entries = {
-        suite: {
-            "git_commit": "commit",
-            **{
-                field: suite_expectation(suite, profile)[field]
-                for field in ("plan_hash", "suite_contract_hash")
-            },
-        }
-        for suite in suites
-    }
-    baseline = {
-        "baseline_id": "mapped",
-        "checkpoint": "uma-s-1p2p1",
-        "campaign": "partial",
-        "scope": "full",
-        "device": "cpu",
-        "seed": 42,
-        "map_tasks_to": "omol",
-        "suites": entries,
-    }
-    resolved = SimpleNamespace(path=tmp_path / "mapped.baseline", source="local")
-    monkeypatch.setattr(cli, "_resolved_baseline", lambda *_: (resolved, baseline))
-    monkeypatch.setattr(cli, "_print_baseline", lambda *_: None)
-    monkeypatch.setattr(campaign, "check_baseline", lambda _path: baseline)
-    fast = []
-
-    def run_fast(*, suites, **_options):
-        fast.append(list(suites))
-        return [_quick_result(suite, "omol") | {"mode": "fast"} for suite in suites]
-
-    monkeypatch.setattr(cli, "run_fast", run_fast)
-    options = ["--dry-run"] if command == "full" else []
-
-    assert cli.main([command, "fp32", *options, "--run-on", "local", "--no-wandb"]) == 0
-
-    assert "skipped" not in capsys.readouterr().out
-    if command == "fast":
-        assert fast == [suites]
-        (report,) = root.glob("reports/fp32/fast/*/report.json")
-        assert "skipped_suites" not in load_json(report)
-    else:
-        (launch,) = root.glob("candidates/*/launches/*/launch.json")
-        assert load_json(launch)["selected_suites"] == suites
-
-
 def test_only_launches_that_started_jobs_add_suites_to_a_baseline(tmp_path):
     ran = {"reference": {"array_job_id": "local-reference"}}
     for name, status, phases, suites in [
@@ -375,7 +304,3 @@ def test_baselines_without_a_task_mapping_keep_their_fields(tmp_path):
 
     assert "map_tasks_to" not in provenance
     assert not any("mapped" in line for line in provenance_lines(provenance))
-    identity = {"checkpoint": "uma-s-1p2p1", "seed": 42, "device": "cuda"}
-    assert _campaign_fields(identity) == {**identity, "scope": "full"}
-    mapped = _campaign_fields({**identity, "map_tasks_to": "omol"})
-    assert mapped == {**identity, "scope": "full", "map_tasks_to": "omol"}

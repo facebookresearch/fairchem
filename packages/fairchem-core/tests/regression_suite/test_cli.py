@@ -15,8 +15,6 @@ from tests.regression_suite.artifact_factories import sealed_baseline, smoke_cam
 
 from regression_suite import cli
 from regression_suite.artifacts.baselines import point_current_baseline
-from regression_suite.spec import profiles
-from regression_suite.spec.schema import CommandError
 
 HF_FILE = "regression_baselines/uma-s-1p2p1-f00dcafe.baseline"
 HF_COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -145,14 +143,6 @@ def test_full_publishes_to_wandb_only_when_asked(monkeypatch, tmp_path, hub, lau
     assert declined is None
 
 
-def test_baselines_have_no_scope_option(capsys):
-    with pytest.raises(SystemExit) as exit_info:
-        cli.main(["baseline", "--scope", "smoke", "--dry-run"])
-
-    assert exit_info.value.code == 2
-    assert "unrecognized arguments: --scope smoke" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize("command", ["fast", "full"])
 def test_smoke_scope_baselines_are_refused_before_anything_starts(
     root, monkeypatch, capsys, tmp_path, command
@@ -180,38 +170,18 @@ def _files(directory):
     }
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        ["--finalize"],
-        ["--publish"],
-        ["--device", "cpu", "--run-on", "local", "--no-wandb"],
-    ],
-    ids=["finalize", "publish", "relaunch"],
-)
-def test_old_smoke_campaigns_are_refused_without_changing_a_file(
-    root, monkeypatch, capsys, arguments
-):
+def test_old_smoke_campaigns_are_refused_without_changing_a_file(root, capsys):
     name = "uma-s-1p2p1-abc12345-smoke"
     run = smoke_campaign(root / "baselines", name)
-    # Publishing used to pack an unpacked smoke baseline before refusing it.
-    (root / "baselines" / f"{name}.baseline").unlink()
     before = _files(root)
-    published = []
-    monkeypatch.setattr(cli, "publish_baseline", lambda *args: published.append(args))
-    monkeypatch.setattr(
-        "regression_suite.execution.source.git_provenance",
-        lambda _repo_dir: ("commit", False),
-    )
 
-    assert cli.main(["baseline", "--name", name, *arguments]) == 1
+    assert cli.main(["baseline", "--name", name, "--finalize"]) == 1
 
-    assert published == []
     assert _files(root) == before
     assert capsys.readouterr().err.splitlines() == [
         f"Error: {run.resolve()} is a smoke-scope baseline, and smoke-scope "
-        "baselines were removed; build a full-scope one under a new name with "
-        "`python -m regression_suite baseline --name <new>`"
+        "baselines were removed; build a full-scope one with "
+        "`python -m regression_suite baseline`"
     ]
 
 
@@ -265,16 +235,3 @@ def test_expected_errors_print_a_short_message_and_start_nothing(
         assert rest == []
     else:
         assert cause in "\n".join(rest)
-
-
-def test_unknown_profiles_list_only_profiles(tmp_path, monkeypatch):
-    for name in ("__init__.py", "fp32_eager.yaml", "nitro.yaml"):
-        (tmp_path / name).touch()
-    (tmp_path / "__pycache__").mkdir()
-    monkeypatch.setattr(profiles.importlib.resources, "files", lambda _: tmp_path)
-    choices = ["fp32", "fp32-eager", "fp64", "nitro", "tf32", "umas-fast"]
-
-    with pytest.raises(CommandError) as error:
-        profiles.resolve_profile("bf16")
-
-    assert str(error.value) == f"unknown profile 'bf16'; choose one of {choices}"

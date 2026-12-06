@@ -7,16 +7,15 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
-import itertools
 import shlex
 import shutil
 import sys
 import types
+from typing import TYPE_CHECKING
 
 import pytest
 import torch
 from tests.regression_suite.artifact_factories import sealed_baseline
-from tests.regression_suite.test_end_to_end import _cli_sandbox
 from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 from fairchem.core.common.checksums import file_md5
@@ -24,23 +23,19 @@ from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedErro
 from regression_suite import cli
 from regression_suite.artifacts.storage import (
     load_json,
-    open_artifact,
     write_json_atomic,
 )
-from regression_suite.reporting.formatting import display_name
 from regression_suite.spec.schema import CommandError
 from regression_suite.suites import STANDARD_SUITES
 from regression_suite.suites.prediction_fidelity.suite import TASKS
+
+if TYPE_CHECKING:
+    import argparse
 
 pytestmark = pytest.mark.serial
 
 _LOCAL = ["--device", "cpu", "--run-on", "local", "--no-wandb"]
 _NITRO_CHECKPOINTS = "fairchem.core.models.uma.uma_nitro._checkpoints"
-_CPU_WARNING = (
-    "Warning: UMA Nitro needs CUDA, and this baseline and its nitro check run on "
-    "the CPU, so the check fails. The baseline still builds; build it on a GPU "
-    "with --device cuda, or grade with --profile fp32."
-)
 
 
 @pytest.fixture()
@@ -62,7 +57,6 @@ def root(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("datasets", "head", "chosen"),
     [
-        (("omat",), [], "omat"),
         (("omol",), [], "omol"),
         (TASKS, ["--head", "omol"], "omol"),
     ],
@@ -71,15 +65,24 @@ def test_the_head_is_the_only_dataset_or_the_named_one(
     root, tmp_path, capsys, datasets, head, chosen
 ):
     checkpoint = write_tiny_checkpoint(tmp_path / "ft.pt", datasets=datasets)
-    command = ["finetune", str(checkpoint), *head, "--profile", "fp32", *_LOCAL]
+    command = ["finetune", str(checkpoint), "--profile", "fp32", *_LOCAL, "--dry-run"]
+    earlier = set()
+    if head:
+        # A submitted launch records its head as the baseline's task mapping, so
+        # another head of the checkpoint needs a baseline of its own.
+        assert cli.main([*command, "--head", "omat"]) == 0
+        (launch,) = earlier = set(root.glob("baselines/*/launches/*/launch.json"))
+        write_json_atomic(launch, {**load_json(launch), "status": "submitted"})
+        capsys.readouterr()
 
-    assert cli.main([*command, "--dry-run"]) == 0
+    assert cli.main([*command, *head]) == 0
 
     printed = capsys.readouterr().out.splitlines()
     assert printed[0] == f"Head: {chosen}"
     assert f"Tasks mapped to {chosen}" in printed
-    (launch,) = root.glob("baselines/*/launches/*/launch.json")
+    (launch,) = set(root.glob("baselines/*/launches/*/launch.json")) - earlier
     assert load_json(launch)["map_tasks_to"] == chosen
+    assert all(launch.parents[2] != other.parents[2] for other in earlier)
 
 
 @pytest.mark.parametrize(
@@ -110,53 +113,70 @@ def test_a_missing_or_ambiguous_head_starts_nothing(
     assert not root.exists()
 
 
-def test_the_dry_run_prints_the_head_and_the_two_steps(root, tmp_path, capsys):
+def _steps(printed: list[str]) -> list[argparse.Namespace]:
+    """
+    Parse the two printed steps, which follow the head, into their arguments.
+    """
+    steps = []
+    for number, line in enumerate(printed[1:3], start=1):
+        prefix = f"Step {number}: {cli.COMMAND} "
+        assert line.startswith(prefix)
+        steps.append(cli._parser().parse_args(shlex.split(line.removeprefix(prefix))))
+    return steps
+
+
+@pytest.mark.parametrize(
+    ("options", "run_on", "profile", "device", "wandb"),
+    [
+        (["--profile", "fp32", *_LOCAL], "local", "fp32", "cpu", False),
+        ([], "slurm", "nitro", "auto", None),
+    ],
+    ids=["local", "default-slurm"],
+)
+def test_the_dry_run_prints_the_head_and_the_two_steps(
+    root, tmp_path, monkeypatch, capsys, options, run_on, profile, device, wandb
+):
+    which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which", lambda name: "/bin/sbatch" if name == "sbatch" else which(name)
+    )
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
     identity = f"omat-{file_md5(checkpoint)[:8]}"
     name = f"{identity}-omat-abc12345"
-    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", identity]
-    options = ["--run-on", "local", "--no-wandb"]
-    command = ["finetune", str(checkpoint), "--profile", "fp32", *_LOCAL]
 
-    assert cli.main([*command, "--dry-run"]) == 0
+    assert cli.main(["finetune", str(checkpoint), *options, "--dry-run"]) == 0
 
-    steps = [
-        ["baseline", *model, "--map-tasks-to", "omat", "--name", name]
-        + ["--device", "cpu", *options],
-        ["full", "fp32", "--baseline", name, *model, *options, "--format", "summary"],
-    ]
     printed = capsys.readouterr()
     lines = printed.out.splitlines()
-    assert lines[:3] == [
-        "Head: omat",
-        *(
-            f"Step {n}: {cli.COMMAND} {shlex.join(step)}"
-            for n, step in enumerate(steps, 1)
-        ),
-    ]
+    assert lines[0] == "Head: omat"
+    baseline, full = _steps(lines)
+    for step in (baseline, full):
+        assert (step.checkpoint, step.checkpoint_id) == (str(checkpoint), identity)
+        assert (step.run_on, step.wait, step.wandb) == (
+            run_on,
+            run_on == "slurm",
+            wandb,
+        )
+    assert (baseline.command, baseline.name, baseline.map_tasks_to) == (
+        "baseline",
+        name,
+        "omat",
+    )
+    assert baseline.device == device
+    assert ("--device" in lines[1]) == (device != "auto")
+    assert (full.command, full.profile, full.baseline, full.format) == (
+        "full",
+        profile,
+        name,
+        "summary",
+    )
     assert f"Suites: {', '.join(STANDARD_SUITES)}" in lines
-    assert "Warning" not in printed.err
+    assert ("Warning" in printed.err) == (profile == "nitro")
     (launch,) = root.glob(f"baselines/{name}/launches/*/launch.json")
-    assert load_json(launch)["status"] == "planned"
+    manifest = load_json(launch)
+    assert (manifest["status"], manifest["map_tasks_to"]) == ("planned", "omat")
     assert not (root / "candidates").exists()
-
-
-def test_each_head_of_a_checkpoint_gets_its_own_default_baseline(root, tmp_path):
-    checkpoint = write_tiny_checkpoint(tmp_path / "ft.pt", datasets=TASKS)
-    identity = f"ft-{file_md5(checkpoint)[:8]}"
-    for head in ("omat", "omol"):
-        command = ["finetune", str(checkpoint), "--head", head, "--profile", "fp32"]
-
-        assert cli.main([*command, *_LOCAL, "--dry-run"]) == 0
-
-        (launch,) = root.glob(f"baselines/{identity}-{head}-*/launches/*/launch.json")
-        # A submitted launch records the head as the baseline's task mapping.
-        write_json_atomic(launch, {**load_json(launch), "status": "submitted"})
-
-    assert sorted(path.name for path in (root / "baselines").iterdir()) == [
-        f"{identity}-omat-abc12345",
-        f"{identity}-omol-abc12345",
-    ]
 
 
 def test_a_symlinked_checkpoint_is_named_after_the_link(root, tmp_path, capsys):
@@ -174,29 +194,6 @@ def test_a_symlinked_checkpoint_is_named_after_the_link(root, tmp_path, capsys):
     step = capsys.readouterr().out.splitlines()[1]
     model = f"--checkpoint {blob.resolve()} --checkpoint-id {identity}"
     assert f"{model} --map-tasks-to omat --name {identity}-omat-abc12345" in step
-
-
-def test_the_default_slurm_steps_both_wait(root, tmp_path, monkeypatch, capsys):
-    which = shutil.which
-    monkeypatch.setattr(
-        shutil, "which", lambda name: "/bin/sbatch" if name == "sbatch" else which(name)
-    )
-    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
-    checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
-    identity = f"omat-{file_md5(checkpoint)[:8]}"
-    name = f"{identity}-omat-abc12345"
-    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", identity]
-    options = ["--run-on", "slurm", "--wait"]
-
-    assert cli.main(["finetune", str(checkpoint), "--dry-run"]) == 0
-
-    steps = [
-        ["baseline", *model, "--map-tasks-to", "omat", "--name", name, *options],
-        ["full", "nitro", "--baseline", name, *model, *options, "--format", "summary"],
-    ]
-    assert capsys.readouterr().out.splitlines()[1:3] == [
-        f"Step {n}: {cli.COMMAND} {shlex.join(step)}" for n, step in enumerate(steps, 1)
-    ]
 
 
 _FAILURE = (
@@ -332,29 +329,13 @@ def test_a_failing_full_step_fails_finetune(root, tmp_path, monkeypatch):
     assert graded == [name]
 
 
-def test_nitro_on_a_local_host_without_a_gpu_warns_up_front(
-    root, tmp_path, monkeypatch, capsys
+@pytest.mark.parametrize("listed", [True, False])
+def test_nitro_on_an_unlisted_checkpoint_or_without_a_gpu_warns_up_front(
+    root, tmp_path, monkeypatch, capsys, listed
 ):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
-    command = ["finetune", str(checkpoint), "--run-on", "local", "--no-wandb"]
-
-    assert cli.main([*command, "--dry-run"]) == 0
-
-    assert capsys.readouterr().err.splitlines()[0] == _CPU_WARNING
-
-
-@pytest.mark.parametrize("listed", [True, False])
-def test_nitro_on_an_unlisted_checkpoint_warns_with_the_md5sum_hint(
-    root, tmp_path, monkeypatch, capsys, listed
-):
-    checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
-    listing = tmp_path / "config" / "nitro_compatible_checkpoints.txt"
-    hint = (
-        f"{checkpoint} (md5 0123) is not in Nitro's checkpoint lists. If it is a "
-        f"fine-tune of uma-s-1p2p1, list it to run it with Nitro: `mkdir -p "
-        f"{listing.parent} && md5sum {checkpoint} >> {listing}`"
-    )
+    hint = f"{checkpoint} is unlisted; list it: `md5sum {checkpoint} >> list.txt`"
     admitted = []
 
     def admit(loaded, path):
@@ -365,59 +346,16 @@ def test_nitro_on_an_unlisted_checkpoint_warns_with_the_md5sum_hint(
     module = types.ModuleType(_NITRO_CHECKPOINTS)
     module.admit = admit
     monkeypatch.setitem(sys.modules, _NITRO_CHECKPOINTS, module)
+    command = ["finetune", str(checkpoint), "--run-on", "local", "--no-wandb"]
 
-    assert cli.main(["finetune", str(checkpoint), *_LOCAL, "--dry-run"]) == 0
+    assert cli.main([*command, "--dry-run"]) == 0
 
     assert admitted == [(["omat"], str(checkpoint))]
-    warning = [
-        f"Warning: UMA Nitro would not admit this checkpoint, so its nitro runs "
-        f"fail: {hint}",
-        "The baseline still builds, and the nitro check then fails. If the "
-        "message above ends with an md5sum command, run it to list the checkpoint "
-        "and rerun; otherwise grade with --profile fp32.",
-    ]
-    assert capsys.readouterr().err.splitlines() == [
-        _CPU_WARNING,
-        *([] if listed else warning),
-    ]
-
-
-def _verdicts(printed: str) -> dict[str, str]:
-    """
-    Return each suite's status in the last printed suite qualification table.
-    """
-    lines = printed[printed.rindex("Suite qualification") :].splitlines()[3:]
-    rows = (line.split(" | ") for line in itertools.takewhile(bool, lines))
-    return {cells[0].strip(): cells[1].strip() for cells in rows}
-
-
-def test_one_command_seals_a_fine_tune_baseline_and_a_rerun_reuses_it(tmp_path, capsys):
-    checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
-    suites = ["inference", "edge-cases"]
-    command = ["finetune", str(checkpoint), "--profile", "fp32", *_LOCAL]
-    command += [option for suite in suites for option in ("--suite", suite)]
-    passed = {display_name(suite): "PASS@FP32" for suite in suites}
-    with _cli_sandbox(tmp_path) as root:
-        assert cli.main(command) == 0
-
-        printed = capsys.readouterr().out
-        assert printed.startswith("Head: omat\n")
-        (sealed,) = root.glob("baselines/*.baseline")
-        assert f"Finalized; {sealed} is now the current baseline." in printed
-        baseline = load_json(open_artifact(sealed) / "baseline.json")
-        assert (baseline["map_tasks_to"], sorted(baseline["suites"])) == (
-            "omat",
-            sorted(suites),
-        )
-        assert _verdicts(printed) == passed
-        (report,) = root.glob("reports/fp32/full/*/report.json")
-        assert f"JSON report: {report}" in printed
-        launches = sorted(root.glob("baselines/*/launches/*"))
-
-        assert cli.main(command) == 0
-
-        printed = capsys.readouterr().out
-        assert f"Already finalized; {sealed} is now the current baseline." in printed
-        assert sorted(root.glob("baselines/*/launches/*")) == launches
-        assert _verdicts(printed) == passed
-        assert len([*root.glob("reports/fp32/full/*/report.json")]) == 2
+    cpu, *nitro = capsys.readouterr().err.splitlines()
+    assert cpu.startswith("Warning: UMA Nitro needs CUDA")
+    if listed:
+        assert nitro == []
+    else:
+        assert nitro[0].startswith("Warning: UMA Nitro would not admit")
+        assert nitro[0].endswith(hint)
+        assert "run it to list the checkpoint" in nitro[1]

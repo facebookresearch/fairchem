@@ -283,8 +283,6 @@ def write_check_report(
             summary[f"{mode}/{suite['suite']}/tier"] = (
                 suite["qualification"]["tightest_tier"] or "NONE"
             )
-    for suite in report.get("skipped_suites", {}):
-        summary[f"{mode}/{suite}/status"] = "SKIPPED"
     summary[f"{mode}/passed"] = report["exit_code"] == 0
     summary[f"{mode}/exit_code"] = report["exit_code"]
     return _record_publication(

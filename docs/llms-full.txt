@@ -2844,8 +2844,8 @@ A baseline always calibrates on every case. Each limit is a fixed multiple
 error of a single case varied up to 47 times between identical GPU runs, so a
 baseline of a few cases often fails its held-out verification on the GPU.
 `fast`, `full`, and `report --verification` refuse smoke-scope baselines built
-by earlier versions of the suite, and `baseline` refuses to resume, finalize,
-or publish one.
+by earlier versions of the suite, and `baseline --finalize` refuses to seal
+one.
 
 ### Fine-tuned checkpoints
 
@@ -3483,16 +3483,16 @@ minutes on 32 cores:
 - `baseline` must seal a baseline of every standard suite on the CPU with its
   verification reports, `full fp32` and `fast fp32` must pass against it, and
   `full fp32` with a checkpoint written from another seed must fail;
-- `baseline --map-tasks-to omat --suite autograd-frequencies` must seal a
-  baseline of an omat-only checkpoint, and `quick`, `fast fp32`, and
-  `full fp32` must pass on that head, `fast` and `full` taking the mapping
-  from the baseline;
-- on an omol-only checkpoint, `baseline --dry-run` and `quick` with
-  `--map-tasks-to omol` must skip `elastic` and `phonon-crystal`, `baseline`
-  with `--suite autograd-frequencies`, then with `--suite elastic` under the
-  same name and without `--map-tasks-to`, must grow one baseline, and
-  `fast fp32` and `full fp32` must pass on both suites, the off-domain
-  `elastic` included, without `--suite`.
+- `finetune --suite autograd-frequencies --profile fp32` must seal a baseline
+  of an omat-only checkpoint mapped to its head and pass its `full fp32`
+  step, a rerun must reuse that baseline, and `quick` and `fast fp32` must
+  pass on that head, `fast` and `full` taking the mapping from the baseline;
+- on an omol-only checkpoint, `quick` with `--map-tasks-to omol` must skip
+  `elastic` and `phonon-crystal`, `baseline` with
+  `--suite autograd-frequencies`, then with `--suite elastic` under the same
+  name and without `--map-tasks-to`, must grow one baseline, and `fast fp32`
+  and `full fp32` must pass on both suites, the off-domain `elastic`
+  included, without `--suite`.
 
 Launches export a snapshot of the working tree instead of a commit, so the
 tests also cover uncommitted changes. NVE MD stays out of these tests; even
