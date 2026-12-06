@@ -11,6 +11,7 @@ the GPUs it has variants for.
 
 from __future__ import annotations
 
+import gc
 import logging
 import sys
 
@@ -375,3 +376,40 @@ def test_an_unsupported_configuration_declines(
     assert "running fairchem's predict()" not in caplog.text
     assert "ENGAGED" not in capsys.readouterr().err
     _check(output, _general(pretrained_model_name, tf32).predict(batch(water)), tf32)
+
+
+# The variants verified to return their GPU memory when the predictor falls back.
+RELEASING_VARIANTS = {"_inference_gb300_fp32", "_inference_gb300_tf32"}
+
+
+def _gpu_used() -> int:
+    # Per device, not per allocator: the GB300 TF32 arena is mapped through the
+    # CUDA driver, which torch.cuda.memory_allocated does not see.
+    torch.cuda.synchronize()
+    free, total = torch.cuda.mem_get_info()
+    return total - free
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_a_fallback_returns_nitros_gpu_memory(pretrained_model_name, tf32):
+    """
+    After a fallback, the GPU memory UMA Nitro held for its last system is
+    returned, so the fallback runs without it.
+    """
+    if _variant(tf32) not in RELEASING_VARIANTS:
+        pytest.skip("returning memory on a fallback is verified on GB300 only")
+    predictor = MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, compile=False),
+    )
+    assert _served_by_nitro(predictor, tf32)
+    before = _gpu_used()
+    copper = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
+    predictor.predict(batch((copper, "omat")))
+    held = _gpu_used()
+    predictor.predict(batch((molecule("H2O"), "omol", 0, 1)))
+    _assert_fell_back_at_the_same_precision(predictor, tf32)
+    gc.collect()
+    torch.cuda.empty_cache()
+    assert held - _gpu_used() > (held - before) / 2

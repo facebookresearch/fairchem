@@ -393,8 +393,11 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         for name, value in changes.items():
             setattr(self.inference_settings, name, value)
         if self._nitro is not None:
-            # Its CUDA graphs go with it. The GB300 arenas are process-wide
-            # and stay allocated until the next Nitro build releases them.
+            # A variant whose memory is shared across the process, and so would
+            # outlive this predictor, gives it back here.
+            release = getattr(self._nitro, "release_inference_resources", None)
+            if release is not None:
+                release()
             self._nitro = self._nitro_system = None
         else:
             release = getattr(self.model.module, "release_inference_resources", None)
