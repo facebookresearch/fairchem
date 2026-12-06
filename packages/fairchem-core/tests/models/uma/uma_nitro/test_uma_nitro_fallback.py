@@ -4,9 +4,9 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-A UMA Nitro that cannot start, declines on its first call, or fails on its
-first call falls back, at the same precision, with the reason. Runs on any CUDA
-GPU: the variant is a stand-in.
+A UMA Nitro that cannot start, cannot honor model overrides, declines on its
+first call, or fails on its first call falls back, at the same precision, with
+the reason. Runs on any CUDA GPU: the variant is a stand-in.
 """
 
 from __future__ import annotations
@@ -157,3 +157,28 @@ def test_a_variant_that_fails_after_moving_the_input_falls_back(
     )
     atol = 1e-3 if tf32 else 1e-5
     assert torch.allclose(output["forces"], reference["forces"], atol=atol)
+
+
+def test_model_overrides_make_nitro_decline(pretrained_model_name, monkeypatch, caplog):
+    # UMA Nitro is built from the checkpoint alone, so it cannot honor them.
+    built = []
+
+    class Variant:
+        @staticmethod
+        def build_fast(path, device):
+            built.append(path)
+
+    monkeypatch.setattr(uma_nitro, "nitro_module", lambda *args: Variant)
+    overrides = {"backbone": {"max_neighbors": 8}}
+    with caplog.at_level(logging.WARNING):
+        predictor = MLIPPredictUnit(
+            checkpoint_path(pretrained_model_name),
+            "cuda",
+            inference_settings=nitro_settings(compile=False),
+            overrides=overrides,
+        )
+    assert built == []
+    assert predictor._nitro is None
+    assert predictor.inference_settings.nitro is False
+    assert "UMA Nitro cannot serve this request: model overrides" in caplog.text
+    assert predictor.model.module.backbone.max_neighbors == 8

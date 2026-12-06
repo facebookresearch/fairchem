@@ -342,6 +342,9 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             )
         if torch.device(self._requested_device).type != "cuda":
             raise UMANitroNotSupportedError("nitro mode requires a CUDA device")
+        # Nitro is built from the checkpoint alone and cannot honor them.
+        if self._overrides:
+            raise UMANitroNotSupportedError(f"model overrides ({self._overrides})")
         try:
             from fairchem.core.models.uma.uma_nitro import (
                 nitro_module,
