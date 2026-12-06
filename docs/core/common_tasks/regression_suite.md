@@ -399,7 +399,12 @@ a new baseline.
 The command exits non-zero when either step fails. If the baseline does not
 seal, it prints the finalize error, with each failing check, and the finalize
 log, and it does not run `full`; a failing suite in `full` also fails the
-command. For `nitro`, the command warns before anything starts when UMA Nitro
+command. Verification compares independent GPU runs, so a correct baseline can
+miss a limit by a small margin: one of four full-scope builds of
+uma-s-1p2p1-ft-d4rev failed on the FP32 `edge-cases` trajectory checks (1.3
+times the limit) and the other three passed. If that happens, rerun with a new
+`--name`, because a rerun under the same name reuses the failed runs. For
+`nitro`, the command warns before anything starts when UMA Nitro
 would not admit the checkpoint, or when the baseline runs on the CPU, since
 Nitro needs CUDA. The baseline still builds, and the nitro check then fails.
 For an unlisted checkpoint, run the `md5sum` command that the warning prints,
