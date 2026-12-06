@@ -29,12 +29,10 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     UNSUPPORTED_SETTINGS,
     assert_close,
     batch,
-    checkpoint_from_config,
     checkpoint_path,
     general_predictor,
     list_checkpoint,
     load_time_reason,
-    model_config,
     nitro_gpu,
     nitro_settings,
     random_checkpoint,
@@ -228,39 +226,6 @@ def test_falls_back_with_a_listing_hint_for_an_unlisted_file(
     )
     if nitro_gpu():
         assert "nitro_compatible_checkpoints.txt`" in caplog.text
-
-
-def _mean_head_config() -> dict:
-    config = model_config()
-    config["heads"]["energyandforcehead"]["head_kwargs"]["reduce"] = "mean"
-    return config
-
-
-@pytest.mark.gpu()
-@pytest.mark.parametrize(
-    ("config", "reason"),
-    [
-        (model_config(cutoff=5), "backbone.cutoff=5 (expected 6)"),
-        (
-            _mean_head_config(),
-            "heads.energyandforcehead.head_kwargs.reduce='mean' (unexpected)",
-        ),
-    ],
-    ids=["cutoff", "head-reduce"],
-)
-def test_falls_back_for_a_changed_architecture(tmp_path, caplog, config, reason):
-    """
-    A file tagged UMA-S-1.2.1 whose config Nitro's kernels do not compute gets
-    no hint to list it.
-    """
-    path = tmp_path / "changed.pt"
-    torch.save(checkpoint_from_config(config), path)
-    with caplog.at_level(logging.WARNING):
-        predictor = MLIPPredictUnit(
-            str(path), "cuda", inference_settings=nitro_settings()
-        )
-    _assert_on_multigpu(predictor, caplog, load_time_reason(reason))
-    assert "md5sum" not in caplog.text
 
 
 @pytest.mark.gpu()

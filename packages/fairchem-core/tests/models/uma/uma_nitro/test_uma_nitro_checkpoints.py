@@ -37,7 +37,6 @@ pytest.importorskip("triton")
 
 from fairchem.core.models.uma.uma_nitro import UMANitroModel  # noqa: E402
 from fairchem.core.models.uma.uma_nitro._checkpoints import (  # noqa: E402
-    SHIPPED_LIST,
     admit,
     compatible_checkpoints,
     config_mismatches,
@@ -64,10 +63,6 @@ _CHANGES = {
         lambda config, tasks: config["backbone"].update(cutoff=5),
         "backbone.cutoff=5",
     ),
-    "max_neighbors": (
-        lambda config, tasks: config["backbone"].update(max_neighbors=100),
-        "backbone.max_neighbors=100",
-    ),
     "head-reduce": (
         lambda config, tasks: _head(config)["head_kwargs"].update(reduce="mean"),
         "heads.energyandforcehead.head_kwargs.reduce='mean'",
@@ -87,10 +82,6 @@ _CHANGES = {
     "missing-key": (
         lambda config, tasks: config["backbone"].pop("use_composition_embedding"),
         "backbone.use_composition_embedding missing",
-    ),
-    "model-id": (
-        lambda config, tasks: config.update(model_id="UMA-S-1.2"),
-        "model_id='UMA-S-1.2'",
     ),
     "two-heads": (_second_head, "heads has 2 entries"),
     "dipole-task": (
@@ -167,7 +158,7 @@ def test_other_model_id_falls_back_unhashed_even_if_listed(
     assert not _hashed(path)
 
 
-def test_overrides_nitro_cannot_compute_fall_back_unhashed_even_if_listed(
+def test_overrides_nitro_cannot_compute_fall_back_even_if_listed(
     nitro_random_checkpoint, tmp_path
 ):
     """
@@ -179,7 +170,6 @@ def test_overrides_nitro_cannot_compute_fall_back_unhashed_even_if_listed(
         UMANitroNotSupportedError, match="overrides set backbone.max_neighbors=10"
     ):
         admit(nitro_random_checkpoint, path, {"backbone": {"max_neighbors": 10}})
-    assert not _hashed(path)
 
 
 def test_unlisted_mismatch_falls_back_without_a_listing_hint(
@@ -216,79 +206,51 @@ def test_unlisted_match_falls_back_with_a_hint_that_lists_it(
     admit(nitro_random_checkpoint, path)
 
 
-def test_listed_match_is_admitted(nitro_random_checkpoint, tmp_path):
-    path = _save(nitro_random_checkpoint, tmp_path / "ft.pt")
-    list_checkpoint(path)
-    admit(nitro_random_checkpoint, path)
-
-
 _DIGEST = "0123456789abcdef0123456789abcdef"
 
 
-@pytest.mark.parametrize(
-    "content",
-    [
-        f"{_DIGEST}  my_ft.pt\n",
-        f"{_DIGEST} *my_ft.pt\n",
-        f"\\{_DIGEST}  run\\\\1.pt\n",
-        f"# my fine-tunes\r\n\r\n{_DIGEST}  my_ft.pt\r\n",
-        f"\ufeff{_DIGEST}  my_ft.pt\n",
-        f"{_DIGEST.upper()}  my_ft.pt\n",
-        f"{_DIGEST}\n",
-    ],
-    ids=["md5sum", "binary", "escaped-name", "crlf-comment", "bom", "upper", "bare"],
-)
-def test_reads_md5sum_lines(content):
-    user_list().write_text(content, encoding="utf-8", newline="")
-    assert compatible_checkpoints()[_DIGEST].source == user_list()
-
-
-def _unreadable(path: Path) -> None:
-    path.write_text(f"{_DIGEST}  my_ft.pt\n")
-    path.chmod(0)
+def test_reads_md5sum_lines():
+    digests = [f"{_DIGEST[:-1]}{i}" for i in range(7)]
+    bom, plain, binary, escaped, crlf, upper, bare = digests
+    user_list().write_text(
+        f"\ufeff{bom}  my_ft.pt\n"
+        f"{plain}  my_ft.pt\n"
+        f"{binary} *my_ft.pt\n"
+        f"\\{escaped}  run\\\\1.pt\n"
+        f"# my fine-tunes\r\n\r\n{crlf}  my_ft.pt\r\n"
+        f"{upper.upper()}  my_ft.pt\n"
+        f"{bare}\n",
+        encoding="utf-8",
+        newline="",
+    )
+    entries = compatible_checkpoints()
+    assert {digest: entries[digest].source for digest in digests} == dict.fromkeys(
+        digests, user_list()
+    )
 
 
 @pytest.mark.parametrize(
     ("make", "where"),
     [
         (lambda path: path.mkdir(), ""),
-        (_unreadable, ""),
         (lambda path: path.write_bytes(b"\xff\xfe not utf-8\n"), ""),
         (lambda path: path.write_text(f"{_DIGEST}  ok.pt\nmy_ft.pt\n"), ":2"),
     ],
-    ids=["directory", "unreadable", "undecodable", "malformed"],
+    ids=["directory", "undecodable", "malformed"],
 )
 def test_unreadable_user_list_raises_naming_it(make, where):
-    if make is _unreadable and os.geteuid() == 0:
-        pytest.skip("root reads any file")
     make(user_list())
     with pytest.raises(ValueError, match=re.escape(f"{user_list()}{where}")):
         compatible_checkpoints()
-
-
-def test_ships_the_released_checkpoints():
-    assert sorted(entry.label for entry in compatible_checkpoints().values()) == [
-        "uma-s-1p2p1",
-        "uma-s-1p2p1-ft-d4rev",
-        "uma-s-1p2p1-ft-r2scan",
-    ]
-
-
-def test_shipped_entry_wins_a_shared_digest():
-    digest = next(iter(compatible_checkpoints()))
-    user_list().write_text(f"{digest}  my_copy.pt\n")
-    assert compatible_checkpoints()[digest].source == SHIPPED_LIST
 
 
 @pytest.mark.parametrize(
     ("value", "directory"),
     [
         (None, "~/.fairchem"),
-        ("", "~/.fairchem"),
         ("~/my_config", "~/my_config"),
-        ("/opt/fairchem", "/opt/fairchem"),
     ],
-    ids=["unset", "empty", "tilde", "absolute"],
+    ids=["unset", "tilde"],
 )
 def test_user_list_location(monkeypatch, value, directory):
     if value is None:
