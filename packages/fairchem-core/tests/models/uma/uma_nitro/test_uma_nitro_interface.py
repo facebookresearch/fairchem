@@ -11,6 +11,9 @@ variant needs no HydraModel. Runs on any CUDA GPU: the variant is a stand-in.
 
 from __future__ import annotations
 
+import random
+
+import numpy as np
 import pytest
 import torch
 from ase.build import bulk
@@ -95,3 +98,27 @@ def test_a_nitro_predictor_without_a_model_serves(pretrained_model_name, monkeyp
     assert predictor.tasks is not stand_in.tasks
     assert "omat_energy" in predictor.tasks
     assert energy != pytest.approx(-7.0)
+
+
+def test_a_nitro_build_keeps_the_callers_seed(pretrained_model_name, monkeypatch):
+    # A variant builds an inner predict unit, which seeds the global generators.
+    class Variant:
+        @staticmethod
+        def build_fast(checkpoint, device):
+            random.seed(41)
+            np.random.seed(41)
+            torch.manual_seed(41)
+            return StandInPredictor({}, {})
+
+    monkeypatch.setattr(uma_nitro, "nitro_module", lambda *args: Variant)
+    MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(compile=False),
+        seed=7,
+    )
+    drawn = (random.random(), np.random.rand(), torch.rand(1).item())
+    random.seed(7)
+    np.random.seed(7)
+    torch.manual_seed(7)
+    assert drawn == (random.random(), np.random.rand(), torch.rand(1).item())

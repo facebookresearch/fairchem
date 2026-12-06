@@ -373,6 +373,9 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             self._nitro = None
             logging.debug("UMA Nitro could not start", exc_info=True)
             raise startup_failure(error, "could not start on this machine") from error
+        # The variant's inner predict unit seeds the global generators with its
+        # own seed.
+        self.set_seed(self._seed)
         self._nitro_system = None
 
     def _fall_back_with(self, reason: str, **changes) -> None:
