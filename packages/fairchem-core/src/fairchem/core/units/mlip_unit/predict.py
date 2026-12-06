@@ -236,6 +236,7 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         self._inference_model_path = inference_model_path
         self._overrides = copy.deepcopy(overrides)
         self._requested_device = device
+        self.assert_on_nans = assert_on_nans
         self._setup_threads(self.inference_settings)
         # The UMA Nitro predictor that serves this unit's calls in nitro mode.
         self._nitro = None
@@ -254,7 +255,6 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             logging.warning(_REDUCED_PRECISION_WARNING)
 
         self.lazy_model_intialized = False
-        self.assert_on_nans = assert_on_nans
         self._warned_upcast = False
         self._nitro_announced = False
 
@@ -345,6 +345,9 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         # Nitro is built from the checkpoint alone and cannot honor them.
         if self._overrides:
             raise UMANitroNotSupportedError(f"model overrides ({self._overrides})")
+        # Nitro's outputs skip the NaN/Inf check that _process_outputs runs.
+        if self.assert_on_nans:
+            raise UMANitroNotSupportedError("assert_on_nans=True")
         try:
             from fairchem.core.models.uma.uma_nitro import (
                 nitro_module,

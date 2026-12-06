@@ -182,3 +182,26 @@ def test_model_overrides_make_nitro_decline(pretrained_model_name, monkeypatch, 
     assert predictor.inference_settings.nitro is False
     assert "UMA Nitro cannot serve this request: model overrides" in caplog.text
     assert predictor.model.module.backbone.max_neighbors == 8
+
+
+def test_assert_on_nans_makes_nitro_decline(pretrained_model_name, monkeypatch, caplog):
+    # UMA Nitro's outputs skip the NaN/Inf check that assert_on_nans asks for.
+    built = []
+
+    class Variant:
+        @staticmethod
+        def build_fast(path, device):
+            built.append(path)
+
+    monkeypatch.setattr(uma_nitro, "nitro_module", lambda *args: Variant)
+    with caplog.at_level(logging.WARNING):
+        predictor = MLIPPredictUnit(
+            checkpoint_path(pretrained_model_name),
+            "cuda",
+            inference_settings=nitro_settings(compile=False),
+            assert_on_nans=True,
+        )
+    assert built == []
+    assert predictor._nitro is None
+    assert predictor.inference_settings.nitro is False
+    assert "UMA Nitro cannot serve this request: assert_on_nans=True" in caplog.text
