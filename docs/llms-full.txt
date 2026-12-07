@@ -1233,7 +1233,7 @@ python -m regression_suite finetune /runs/my_ft/inference_ckpt.pt
 
 The command builds an FP64 baseline on your checkpoint's head and then grades Nitro against it. A pass means Nitro matches FP64 within the calibrated TF32 tier on your own checkpoint. It measures numerical fidelity, not accuracy versus DFT. See [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command) for its options.
 
-In the fine-tuning template, set `base_model_name: uma-s-1p2p1` and keep `max_neighbors: 300`. Nitro does not run fine-tunes of other base models or with another `max_neighbors`.
+When you create the fine-tuning config, pass `--base-model uma-s-1p2p1` to `create_uma_finetune_dataset.py`, since its default is `uma-s-1p1`, and keep `max_neighbors: 300`. Nitro does not run fine-tunes of other base models or with another `max_neighbors`.
 
 On Hopper and Blackwell GPUs, Nitro computes with TF32 matrix multiplies (multigpu does so on every GPU), so the predictor warns once that higher-order derivatives such as phonons are less accurate. Use `inference_settings="high-precision"` for standard FP32 precision.
 
