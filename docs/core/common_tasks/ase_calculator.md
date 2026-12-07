@@ -222,6 +222,21 @@ predictor = pretrained_mlip.get_predict_unit(
 )
 ```
 
+## Mirror images and parity averaging
+
+UMA models are invariant to rotations but not to reflections: the SO(2) convolutions
+mix the +m and -m components with weights that change sign under a mirror reflection.
+A structure and its mirror image (for example, two enantiomers, or the two mirror-image
+transition states of an enantioselective reaction) can therefore get slightly different
+energies, which matters when comparing stereoisomers. Setting `parity_average=True`
+evaluates the inverted structure (positions `r -> -r`, same cell) as well and averages
+the two predictions, so mirror images get the same energy, forces (mirrored), stress and
+Hessian. It doubles the cost of every call.
+
+```{code-cell} python3
+calc = FAIRChemCalculator(predictor, task_name="omol", parity_average=True)
+```
+
 ## Multi-GPU Inference
 
 UMA supports Graph Parallel inference natively. The graph is chunked into each rank and both the forward and backwards communication is handled by the built-in graph parallel algorithm with torch distributed. Because Multi-GPU inference requires special setup of communication protocols within a node and across nodes, we leverage [ray](https://www.ray.io/) to launch Ray Actors for each GPU-rank under the hood. This allows us to seamlessly scale to any infrastructure that can run Ray.
