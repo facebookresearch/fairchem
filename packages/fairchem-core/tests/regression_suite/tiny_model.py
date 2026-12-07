@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 import hydra
 import torch
 
-from fairchem.core.regression_suite.suites.prediction_fidelity.suite import TASKS
 from fairchem.core.units.mlip_unit.api.inference import MLIPInferenceCheckpoint
+from regression_suite.suites.prediction_fidelity.suite import TASKS
 
 if TYPE_CHECKING:
     from pathlib import Path

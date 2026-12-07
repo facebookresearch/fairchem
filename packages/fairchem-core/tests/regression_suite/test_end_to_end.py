@@ -17,17 +17,18 @@ from types import SimpleNamespace
 import huggingface_hub
 import pytest
 import torch
+from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
-from fairchem.core.regression_suite import cli
-from fairchem.core.regression_suite.artifacts import storage
-from fairchem.core.regression_suite.artifacts.storage import (
+import fairchem.core
+from regression_suite import cli
+from regression_suite.artifacts import storage
+from regression_suite.artifacts.storage import (
     load_json,
     open_artifact,
     write_json_atomic,
 )
-from fairchem.core.regression_suite.execution.source import SOURCE_MARKER
-from fairchem.core.regression_suite.suites import STANDARD_SUITES
-from tests.regression_suite.tiny_model import write_tiny_checkpoint
+from regression_suite.execution.source import SOURCE_MARKER
+from regression_suite.suites import STANDARD_SUITES
 
 # Calibrate a tiny random-weight UMA end to end on CPU. One sealed smoke-scope
 # baseline per module grades every candidate. On CPU, FP64 reruns are bitwise
@@ -60,15 +61,18 @@ def _link_farm(source: Path, destination: Path, copied: Path) -> None:
 
 def _working_tree_snapshot(_repo_dir, commit, destination) -> Path:
     """
-    Stand in for ``git archive`` with the imported ``fairchem`` package, so a
-    dirty checkout or an installed copy tests its own code.
+    Stand in for ``git archive`` with the imported suite and ``fairchem.core``,
+    so a dirty checkout tests its own code.
 
     Workers look for the marker at the root above the resolved ``storage.py``,
     which follows symlinks, so that file is copied and the rest is linked.
     """
     root = Path(destination)
     copied = Path(storage.__file__).resolve()
-    _link_farm(copied.parents[3], root / "src" / "fairchem", copied)
+    _link_farm(copied.parents[1], root / storage.SUITE_DIR, copied)
+    core = root / storage.SOURCE_DIR / "fairchem" / "core"
+    core.parent.mkdir(parents=True)
+    core.symlink_to(Path(fairchem.core.__file__).resolve().parent)
     write_json_atomic(root / SOURCE_MARKER, {"git_commit": commit})
     return root
 
@@ -91,14 +95,14 @@ def tiny(tmp_path_factory):
             lambda *_args, **_options: pytest.fail("unexpected Hugging Face download"),
         )
         patch.setattr(
-            "fairchem.core.regression_suite.execution.source.git_provenance",
+            "regression_suite.execution.source.git_provenance",
             lambda _repo_dir: (_SNAPSHOT_COMMIT, False),
         )
         patch.setattr(
-            "fairchem.core.regression_suite.execution.campaign.create_source_snapshot",
+            "regression_suite.execution.campaign.create_source_snapshot",
             _working_tree_snapshot,
         )
-        # CI imports an installed copy, so stand in for the checkout with this one.
+        # Keep artifacts out of the real checkout by standing in for it.
         patch.setattr(cli, "checkout_root", lambda: _REPO_ROOT)
         runs = itertools.count()
         patch.setattr(cli, "_timestamp", lambda: f"run{next(runs)}")

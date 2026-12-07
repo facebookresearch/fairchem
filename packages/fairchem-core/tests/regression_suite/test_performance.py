@@ -7,11 +7,11 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
-from fairchem.core.regression_suite.evaluation.performance import (
+from regression_suite.evaluation.performance import (
     build_performance_sidecar,
     compare_performance,
 )
-from fairchem.core.regression_suite.spec.schema import PerformanceMetricSpec
+from regression_suite.spec.schema import PerformanceMetricSpec
 
 
 def _sidecar(run_id: str, accelerator: str) -> dict:
