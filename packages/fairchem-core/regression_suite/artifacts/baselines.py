@@ -19,7 +19,7 @@ from regression_suite.artifacts.storage import (
     open_artifact,
 )
 from regression_suite.spec.schema import (
-    BASELINE_SCHEMA_VERSION,
+    SUPPORTED_BASELINE_SCHEMA_VERSIONS,
     RegressionSchemaError,
 )
 
@@ -104,7 +104,7 @@ def load_baseline(path: str | Path) -> dict[str, Any]:
     case on CUDA.
     """
     payload = load_sealed(path, "baseline_id", "baseline identity")
-    if payload["schema_version"] != BASELINE_SCHEMA_VERSION:
+    if payload["schema_version"] not in SUPPORTED_BASELINE_SCHEMA_VERSIONS:
         raise RegressionSchemaError(
             "baseline schema version is unsupported; re-run finalization "
             "(existing numerical fragments are reusable)"
