@@ -323,10 +323,13 @@ def _prepare_run(
     plan = suite.plan()
     role = str(cfg.role)
     profile = str(cfg.profile.label)
+    repeat = int(cfg.get("repeat") or 0)
     if role not in _RUN_ROLES:
         raise ValueError(f"role must be one of {sorted(_RUN_ROLES)}")
     if role == "reference" and profile != "fp64-eager":
         raise ValueError("only fp64-eager may produce a reference fragment")
+    if repeat < 0 or (repeat and role != "calibration"):
+        raise ValueError("only calibration runs may repeat, from repeat=0")
     git_commit, git_dirty = source_provenance()
     identity = {
         "suite": suite.name,
@@ -345,12 +348,15 @@ def _prepare_run(
     # runs recorded before mappings existed.
     if map_tasks_to:
         identity["map_tasks_to"] = str(map_tasks_to)
+    # Likewise only a later calibration run records which one it is.
+    if repeat:
+        identity["repeat"] = repeat
     return (
         suite,
         settings,
         plan,
         identity,
-        fragment_path(cfg.output_dir, suite.name, profile, role),
+        fragment_path(cfg.output_dir, suite.name, profile, role, repeat),
     )
 
 
