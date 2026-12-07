@@ -320,7 +320,8 @@ class EdgeCasesSuite(Suite):
             "A cluster is one structure in one orientation, one step of the "
             "sequence, or one whole MD run. Each cluster's differences are "
             "averaged. The median and 95th percentile must stay within twice "
-            "the baseline's values. Neighbor-cap energy, the count of neighbor "
+            "the largest of the baseline's values over five runs. Neighbor-cap "
+            "energy, the count of neighbor "
             "pairs along each MD run, and the million-kelvin run are "
             "report-only. That run is chaotic, so it only has to finish. Only "
             "three MD runs are graded, so their median and 95th percentile come "
@@ -441,6 +442,11 @@ class EdgeCasesSuite(Suite):
             report_only=True,
         ),
     }
+    # Volume and temperature have only three graded MD clusters, so their p95
+    # is about the largest of three values: limits from the worst of three
+    # calibration runs still failed FP32 verification 2.7% of the time in
+    # resampled GPU runs, and from the worst of five never did.
+    calibration_runs = 5
     generated_frames = staticmethod(source_frames)
 
     def cases(self) -> list[CaseSpec]:

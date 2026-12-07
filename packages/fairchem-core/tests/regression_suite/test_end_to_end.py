@@ -267,7 +267,7 @@ def test_baseline_separates_fp32_limits_from_fp64(tiny):
     assert sum(flags) >= 0.8 * len(flags)
 
 
-def test_baseline_calibrates_on_three_independent_runs_per_profile(tiny):
+def test_baseline_calibrates_on_independent_runs_per_profile(tiny):
     baseline = load_json(open_artifact(tiny.sealed) / "baseline.json")
 
     assert baseline["calibration_policy"] == {
@@ -275,13 +275,14 @@ def test_baseline_calibrates_on_three_independent_runs_per_profile(tiny):
         "calibration_runs": 3,
     }
     for name, suite in baseline["suites"].items():
-        assert suite["calibration_runs"] == 3, name
+        count = 5 if name == "edge-cases" else 3
+        assert suite["calibration_runs"] == count, name
         for profile, first in suite["profiles"].items():
             runs = [first, *suite["calibration_repeats"][profile]]
-            assert len({run["run_id"] for run in runs}) == 3
-            assert len({run["fragment"] for run in runs}) == 3
+            assert len({run["run_id"] for run in runs}) == count
+            assert len({run["fragment"] for run in runs}) == count
             assert all(
-                len(observable["calibration_repeats"][profile]) == 2
+                len(observable["calibration_repeats"][profile]) == count - 1
                 for observable in suite["observables"].values()
             )
 

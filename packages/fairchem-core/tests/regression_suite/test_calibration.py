@@ -86,15 +86,20 @@ def test_a_tier_merges_only_when_the_worst_looser_run_stays_within_its_limit():
     assert limits((1.0, 5.0, 2.0)) == {"FP64": 10.0, "FP32": 10.0, "TF32": 200.0}
 
 
-def test_nve_md_calibrates_on_one_run_without_changing_its_contract():
-    nve = load_suite("nve-md")
+@pytest.mark.parametrize(
+    ("suite", "runs"), [("nve-md", 1), ("elastic", 3), ("edge-cases", 5)]
+)
+def test_suites_calibrate_on_their_own_run_count_without_changing_contracts(
+    suite, runs
+):
+    definition = load_suite(suite)
 
-    assert suite_calibration_runs(nve) == 1
-    assert suite_calibration_runs(load_suite("elastic")) == CALIBRATION_RUNS == 3
+    assert suite_calibration_runs(definition) == runs
+    counts = Counter(task.profile for task in baseline_tasks("calibration", [suite]))
+    assert counts == {profile: runs for profile, _tier in PROFILE_TIERS}
     # Published baselines pin each suite's contract hash, which candidates
     # must match, so the calibration count stays out of it.
-    assert "calibration_runs" not in nve.grading_overrides()
-    assert suite_contract_hash(nve) == suite_contract_hash(type(nve)())
+    assert "calibration_runs" not in definition.grading_overrides()
 
 
 def test_campaign_schedules_three_calibration_runs_per_profile_into_own_directories(

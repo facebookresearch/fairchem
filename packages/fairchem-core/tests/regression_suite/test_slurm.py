@@ -172,8 +172,9 @@ def test_resume_submits_only_missing_runs(tmp_path, slurm, monkeypatch):
 
     assert manifest["phases"]["reference"]["array_job_id"] is None
     tasks = manifest["phases"]["calibration"]["tasks"]
-    # Three calibration runs per profile of every suite, but one for nve-md.
-    assert len(tasks) == 3 * (3 * (len(SUITES) - 1) + _NVE_SHARDS) - 1
+    # Per profile, three calibration runs of every suite, five of edge-cases,
+    # and one of nve-md.
+    assert len(tasks) == 3 * (3 * (len(SUITES) - 2) + 5 + _NVE_SHARDS) - 1
     assert ("elastic", "fp32-eager", 0) not in {
         (task["suite"], task["profile"], task["repeat"]) for task in tasks
     }
