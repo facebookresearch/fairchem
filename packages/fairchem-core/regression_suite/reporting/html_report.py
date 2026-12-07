@@ -255,10 +255,11 @@ _READING_GUIDE = (
     (
         "Where the limits come from",
         "The baseline ran every case again at FP64, FP32, and TF32 with the "
-        "main code. How far each precision typically lands from the FP64 "
-        "reference, times a safety factor, sets that precision's limit. The "
-        "factor is 2 unless a suite says otherwise. Limits only get looser from "
-        "FP64 to FP32 to TF32.",
+        "main code, three times each for most suites. How far each precision "
+        "typically lands from the FP64 reference in the worst of its runs, "
+        "times a safety factor, sets that precision's limit. The factor is 2 "
+        "unless a suite says otherwise. Limits only get looser from FP64 to "
+        "FP32 to TF32.",
     ),
     (
         "What a result means",

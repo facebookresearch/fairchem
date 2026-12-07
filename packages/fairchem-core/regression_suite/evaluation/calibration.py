@@ -32,6 +32,7 @@ from regression_suite.evaluation.decision import (
     limiting_check,
     qualify_suite,
     report_channels,
+    worst_statistics,
 )
 from regression_suite.evaluation.identity import (
     run_scope,
@@ -41,6 +42,7 @@ from regression_suite.spec.hashing import file_sha256, stable_hash
 from regression_suite.spec.schema import (
     BASELINE_SCHEMA,
     BASELINE_SCHEMA_VERSION,
+    CALIBRATION_RUNS,
     CHANNEL_FIELDS,
     DECISION_STATISTICS,
     PROFILE_TIERS,
@@ -174,16 +176,22 @@ def _validate_run(
     suite: str,
     profile: str,
     role: str,
+    repeat: int,
     reference: Mapping[str, Any],
 ) -> None:
     identity = reference["identity"]
     run_identity = summary["identity"]
     validate_identity(
-        {**run_identity, "scope": run_scope(run_identity)},
+        {
+            **run_identity,
+            "scope": run_scope(run_identity),
+            "repeat": run_identity.get("repeat", 0),
+        },
         {
             "suite": suite,
             "profile": profile,
             "role": role,
+            "repeat": repeat,
             "git_dirty": False,
             "inference_settings": _expected_profile_settings(
                 identity["inference_settings"], profile
@@ -192,12 +200,35 @@ def _validate_run(
             "git_commit": identity["git_commit"],
             **_campaign_fields(identity),
         },
-        label=f"{suite}/{profile}/{role}",
+        label=f"{suite}/{profile}/{role}" + (f" run {repeat + 1}" if repeat else ""),
+    )
+
+
+def baseline_calibration_runs(baseline: Mapping[str, Any]) -> int:
+    """
+    Return the calibration runs per profile of a baseline's policy, which
+    suites can override; baselines of schema version 8 calibrated on one.
+    """
+    return int(baseline.get("calibration_policy", {}).get("calibration_runs", 1))
+
+
+def calibration_policy_error(
+    name: str, recorded: int, expected: int = CALIBRATION_RUNS
+) -> RegressionSchemaError:
+    """
+    Explain why a baseline calibrated on ``recorded`` runs per profile cannot
+    take suites calibrated on ``expected``.
+    """
+    return RegressionSchemaError(
+        f"baseline {name} calibrated its limits on {recorded} run(s) per "
+        f"profile, but this version of the suite calibrates on {expected}; one "
+        "baseline cannot mix the two, so build the suites into a new baseline "
+        "with another --name"
     )
 
 
 def _limits(
-    profiles: Mapping[str, Mapping[str, Any]],
+    profiles: Mapping[str, Sequence[Mapping[str, Any]]],
     *,
     safety_factor: float,
     comparison: str = "absolute",
@@ -208,19 +239,29 @@ def _limits(
     """
     Scale each profile's decision ``statistics`` into monotonic tier limits.
 
-    The absolute channel of a relative observable uses the equivalence floor
-    multiplied by the observable's denominator floor. A log-ratio observable's
-    floor is the smallest log ratio its primary limits resolve, so runs that
-    reproduce one another almost exactly do not calibrate a vanishing limit.
-    With ``merge_unresolved``, a tier whose looser neighbour's calibration run
-    stays within the tier's limit takes that neighbour's limit, since the
-    statistic cannot tell the two precisions apart.
+    ``profiles`` holds each profile's calibration runs, and every limit scales
+    the worst of them, so one unusually quiet GPU run cannot set a limit that
+    an ordinary run fails. The absolute channel of a relative observable uses
+    the equivalence floor multiplied by the observable's denominator floor. A
+    log-ratio observable's floor is the smallest log ratio its primary limits
+    resolve, so runs that reproduce one another almost exactly do not
+    calibrate a vanishing limit.
+    With ``merge_unresolved``, a tier whose looser neighbour's worst
+    calibration run stays within the tier's limit takes that neighbour's
+    limit, since the statistic cannot tell the two precisions apart.
     """
     channel_floors = {
         "primary": max(EQUIVALENCE_FLOOR, floor)
         if comparison == "log_ratio"
         else EQUIVALENCE_FLOOR,
         "absolute": EQUIVALENCE_FLOOR * floor,
+    }
+    worst = {
+        profile: {
+            channel: worst_statistics(runs, CHANNEL_FIELDS[channel][0])
+            for channel in decision_channels(comparison)
+        }
+        for profile, runs in profiles.items()
     }
     limits: dict[str, dict[str, dict[str, float]]] = {}
     previous = None
@@ -230,10 +271,7 @@ def _limits(
                 statistic: max(
                     0.0 if previous is None else previous[channel][statistic],
                     safety_factor
-                    * max(
-                        channel_floors[channel],
-                        float(profiles[profile][CHANNEL_FIELDS[channel][0]][statistic]),
-                    ),
+                    * max(channel_floors[channel], worst[profile][channel][statistic]),
                 )
                 for statistic in statistics
             }
@@ -246,10 +284,8 @@ def _limits(
             list(itertools.pairwise(PROFILE_TIERS))
         ):
             for channel, values in limits[tighter].items():
-                statistics_key = CHANNEL_FIELDS[channel][0]
                 for statistic, limit in values.items():
-                    observed = profiles[looser_profile][statistics_key][statistic]
-                    if float(observed) <= limit:
+                    if worst[looser_profile][channel][statistic] <= limit:
                         values[statistic] = limits[looser][channel][statistic]
     return limits
 
@@ -280,6 +316,7 @@ def finalize_baseline(
     *,
     suites: Sequence[str] = STANDARD_SUITES,
     safety_factor: float = 2.0,
+    calibration_runs: int = CALIBRATION_RUNS,
     overwrite: bool = False,
     output: str = "baseline.json",
     sealed: str | Path | None = None,
@@ -288,7 +325,9 @@ def finalize_baseline(
     Validate the calibration and independent verification runs of ``suites``
     and write a baseline.
 
-    An existing baseline is only extended with more suites, for example from
+    Each profile of a suite has ``calibration_runs`` independent calibration
+    runs, unless the suite sets its own number, and one verification run. An
+    existing baseline is only extended with more suites, for example from
     the standard to the full campaign, unless ``overwrite`` is set. Given
     ``sealed``, the baseline and every run it references are also packed into
     that single file. Runs of a smoke-scope campaign are refused before
@@ -301,6 +340,11 @@ def finalize_baseline(
         existing_baseline = load_baseline(output_path)
         if not set(existing_baseline["suites"]) < set(suites):
             raise FileExistsError(f"baseline already exists: {output_path}")
+        recorded = baseline_calibration_runs(existing_baseline)
+        if recorded != calibration_runs:
+            raise calibration_policy_error(
+                artifact_root.name, recorded, calibration_runs
+            )
 
     suite_entries = {}
     verification_failures = []
@@ -335,62 +379,99 @@ def finalize_baseline(
                 "device, scope, and task mapping"
             )
 
-        # Summaries and baseline entries by collection, then profile.
-        runs = {"profiles": {}, "verifications": {}}
-        entries = {"profiles": {}, "verifications": {}}
+        suite_calibration = definition.calibration_runs or calibration_runs
+        # Summaries and baseline entries of each profile's runs by role, the
+        # calibration runs in order.
+        runs: dict[str, dict[str, list[dict[str, Any]]]] = {
+            "calibration": {},
+            "verification": {},
+        }
+        entries: dict[str, dict[str, list[dict[str, Any]]]] = {
+            "calibration": {},
+            "verification": {},
+        }
         run_ids = {identity["run_id"]}
         for profile, _tier in PROFILE_TIERS:
-            for role, collection in (
-                ("calibration", "profiles"),
-                ("verification", "verifications"),
+            for role, count in (
+                ("calibration", suite_calibration),
+                ("verification", 1),
             ):
-                records_path = fragment_path(artifact_root, suite, profile, role)
-                summary = summarize_run(records_path, reference_path, definition)
-                _validate_run(
-                    summary,
-                    suite=suite,
-                    profile=profile,
-                    role=role,
-                    reference=reference,
-                )
-                if summary["identity"]["run_id"] in run_ids:
-                    raise RegressionSchemaError(
-                        f"{suite} profile runs must have distinct run IDs"
+                for repeat in range(count):
+                    records_path = fragment_path(
+                        artifact_root, suite, profile, role, repeat
                     )
-                run_ids.add(summary["identity"]["run_id"])
-                runs[collection][profile] = summary
-                entries[collection][profile] = {
-                    **{key: summary["identity"][key] for key in _RUN_FIELDS},
-                    "fragment": str(
-                        (records_path / "manifest.json").relative_to(artifact_root)
-                    ),
-                    "fragment_sha256": file_sha256(records_path / "manifest.json"),
-                    "completion": summary["completion"],
-                }
+                    if repeat and not (records_path / "manifest.json").is_file():
+                        raise RegressionSchemaError(
+                            f"{suite}/{profile} has no calibration run {repeat + 1} "
+                            f"of the {count} it takes ({records_path}); resume the "
+                            "campaign with `baseline`, which runs it. A baseline "
+                            "sealed by a version that calibrated on fewer runs "
+                            "cannot be re-finalized by this one."
+                        )
+                    summary = summarize_run(records_path, reference_path, definition)
+                    _validate_run(
+                        summary,
+                        suite=suite,
+                        profile=profile,
+                        role=role,
+                        repeat=repeat,
+                        reference=reference,
+                    )
+                    if summary["identity"]["run_id"] in run_ids:
+                        raise RegressionSchemaError(
+                            f"{suite} profile runs must have distinct run IDs"
+                        )
+                    run_ids.add(summary["identity"]["run_id"])
+                    runs[role].setdefault(profile, []).append(summary)
+                    entries[role].setdefault(profile, []).append(
+                        {
+                            **{key: summary["identity"][key] for key in _RUN_FIELDS},
+                            "fragment": str(
+                                (records_path / "manifest.json").relative_to(
+                                    artifact_root
+                                )
+                            ),
+                            "fragment_sha256": file_sha256(
+                                records_path / "manifest.json"
+                            ),
+                            "completion": summary["completion"],
+                        }
+                    )
 
         statistics = definition.decision_statistics or DECISION_STATISTICS
         suite_safety_factor = definition.safety_factor or safety_factor
         observables = {}
-        for name in sorted(runs["profiles"]["fp64-eager"]["observables"]):
-            profile_values, verification_values = (
+        for name in sorted(runs["calibration"]["fp64-eager"][0]["observables"]):
+            calibrations, verifications = (
                 {
-                    profile: summary["observables"][name]
-                    for profile, summary in runs[collection].items()
+                    profile: [summary["observables"][name] for summary in summaries]
+                    for profile, summaries in runs[role].items()
                 }
-                for collection in ("profiles", "verifications")
+                for role in ("calibration", "verification")
             )
-            first = profile_values["fp64-eager"]
+            first = calibrations["fp64-eager"][0]
             observables[name] = {
                 **{key: first[key] for key in _CONTRACT_FIELDS},
                 "decision_cluster_ids": [
                     cluster["cluster_id"] for cluster in first["decision_clusters"]
                 ],
-                "profiles": profile_values,
-                "verification_profiles": verification_values,
+                # The first calibration run of each profile, then its others.
+                "profiles": {
+                    profile: values[0] for profile, values in calibrations.items()
+                },
+                "calibration_repeats": {
+                    profile: values[1:] for profile, values in calibrations.items()
+                },
+                "verification_profiles": {
+                    profile: values[0] for profile, values in verifications.items()
+                },
                 "report_axes": {
                     channel: _report_axis(
                         definition.observables[name].histogram,
-                        [*profile_values.values(), *verification_values.values()],
+                        [
+                            *itertools.chain.from_iterable(calibrations.values()),
+                            *itertools.chain.from_iterable(verifications.values()),
+                        ],
                         channel,
                     )
                     for channel in report_channels(first["comparison"])
@@ -399,7 +480,7 @@ def finalize_baseline(
                 "limits": None
                 if first["report_only"]
                 else _limits(
-                    profile_values,
+                    calibrations,
                     safety_factor=suite_safety_factor,
                     comparison=first["comparison"],
                     floor=float(first["floor"]),
@@ -427,7 +508,18 @@ def finalize_baseline(
                 "predictor_scope": identity["predictor_scope"],
                 "execution_environment": identity["execution_environment"],
             },
-            **entries,
+            "calibration_runs": suite_calibration,
+            "profiles": {
+                profile: values[0] for profile, values in entries["calibration"].items()
+            },
+            "calibration_repeats": {
+                profile: values[1:]
+                for profile, values in entries["calibration"].items()
+            },
+            "verifications": {
+                profile: values[0]
+                for profile, values in entries["verification"].items()
+            },
             "observables": observables,
         }
         for profile, required_tier in PROFILE_TIERS:
@@ -468,8 +560,11 @@ def finalize_baseline(
                 for entry in suite_entries.values()
             ]
         ),
-        # Extending a baseline requires the same default safety factor.
-        "calibration_policy": {"safety_factor": safety_factor},
+        # Extending a baseline requires the same default policy.
+        "calibration_policy": {
+            "safety_factor": safety_factor,
+            "calibration_runs": calibration_runs,
+        },
         "suites": suite_entries,
     }
     if existing_baseline is not None and (

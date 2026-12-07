@@ -34,6 +34,7 @@ from regression_suite.reporting.formatting import provenance_lines
 from regression_suite.spec.hashing import stable_hash
 from regression_suite.spec.schema import (
     BASELINE_SCHEMA_VERSION,
+    CALIBRATION_RUNS,
     CommandError,
     RegressionSchemaError,
 )
@@ -149,6 +150,10 @@ def _record_omol_baseline(run: Path, record: str) -> None:
         "device": "cpu",
         "scope": "full",
         "map_tasks_to": "omol",
+        "calibration_policy": {
+            "safety_factor": 2.0,
+            "calibration_runs": CALIBRATION_RUNS,
+        },
         "suites": {"elastic": {}},
     }
     baseline = {**payload, "baseline_id": stable_hash(payload)}

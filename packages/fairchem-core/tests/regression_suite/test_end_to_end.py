@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import shutil
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -32,6 +33,7 @@ from regression_suite.artifacts.storage import (
 )
 from regression_suite.execution.source import SOURCE_MARKER
 from regression_suite.reporting.formatting import display_name
+from regression_suite.spec.hashing import stable_hash
 from regression_suite.suites import STANDARD_SUITES
 
 if TYPE_CHECKING:
@@ -263,6 +265,62 @@ def test_baseline_separates_fp32_limits_from_fp64(tiny):
     assert all(any(flags) for flags in separated.values()), separated
     flags = list(itertools.chain.from_iterable(separated.values()))
     assert sum(flags) >= 0.8 * len(flags)
+
+
+def test_baseline_calibrates_on_three_independent_runs_per_profile(tiny):
+    baseline = load_json(open_artifact(tiny.sealed) / "baseline.json")
+
+    assert baseline["calibration_policy"] == {
+        "safety_factor": 2.0,
+        "calibration_runs": 3,
+    }
+    for name, suite in baseline["suites"].items():
+        assert suite["calibration_runs"] == 3, name
+        for profile, first in suite["profiles"].items():
+            runs = [first, *suite["calibration_repeats"][profile]]
+            assert len({run["run_id"] for run in runs}) == 3
+            assert len({run["fragment"] for run in runs}) == 3
+            assert all(
+                len(observable["calibration_repeats"][profile]) == 2
+                for observable in suite["observables"].values()
+            )
+
+
+def _single_run_baseline(sealed: Path, destination: Path) -> Path:
+    """
+    Rewrite a sealed baseline as baselines were finalized before repeated
+    calibration, at schema version 8 with one calibration run per profile.
+    """
+    with zipfile.ZipFile(sealed) as source:
+        payload = json.loads(source.read("baseline.json"))
+        del payload["baseline_id"], payload["calibration_policy"]["calibration_runs"]
+        payload["schema_version"] = 8
+        for entry in payload["suites"].values():
+            del entry["calibration_runs"], entry["calibration_repeats"]
+            for observable in entry["observables"].values():
+                del observable["calibration_repeats"]
+        payload["baseline_id"] = stable_hash(payload)
+        with zipfile.ZipFile(destination, "w") as target:
+            for member in source.namelist():
+                if member == "baseline.json":
+                    target.writestr(member, json.dumps(payload))
+                elif "/calibration-" not in member:
+                    target.writestr(member, source.read(member))
+    return destination
+
+
+def test_baseline_calibrated_on_one_run_still_grades(tiny, tmp_path):
+    old = _single_run_baseline(tiny.sealed, tmp_path / "single-run.baseline")
+    command = ["full", "fp32", "--baseline", str(old), "--suite", "inference"]
+    before = set(tiny.root.glob("reports/fp32/full/*/"))
+
+    assert cli.main([*command, "--no-wandb", *_model(tiny.checkpoint)]) == 0
+
+    (report_dir,) = set(tiny.root.glob("reports/fp32/full/*/")) - before
+    report = load_json(report_dir / "report.json")
+    assert [(suite["suite"], suite["status"]) for suite in report["suites"]] == [
+        ("inference", "PASS@FP32")
+    ]
 
 
 @pytest.mark.parametrize(

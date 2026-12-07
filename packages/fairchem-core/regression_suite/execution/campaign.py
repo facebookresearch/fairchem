@@ -30,7 +30,11 @@ from regression_suite.artifacts.storage import (
     sealed_baseline_path,
     write_json_atomic,
 )
-from regression_suite.evaluation.calibration import finalize_baseline
+from regression_suite.evaluation.calibration import (
+    baseline_calibration_runs,
+    calibration_policy_error,
+    finalize_baseline,
+)
 from regression_suite.evaluation.identity import (
     check_baseline_plans,
     run_scope,
@@ -65,6 +69,7 @@ from regression_suite.reporting.wandb_report import (
 )
 from regression_suite.spec.profiles import profile_config
 from regression_suite.spec.schema import (
+    CALIBRATION_RUNS,
     PROFILE_TIERS,
     CommandError,
     RegressionSchemaError,
@@ -74,7 +79,10 @@ from regression_suite.suites import (
     SUITES,
     load_suite,
 )
-from regression_suite.suites.base import suite_contract_hash
+from regression_suite.suites.base import (
+    suite_calibration_runs,
+    suite_contract_hash,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -93,6 +101,9 @@ _BASELINE_SEED = 42
 class SuiteTask:
     """
     One suite/profile/role execution, optionally restricted to one plan case.
+
+    ``repeat`` numbers the independent calibration runs of one suite and
+    profile from 0; each writes its own records.
     """
 
     suite: str
@@ -100,18 +111,36 @@ class SuiteTask:
     role: str
     shard_index: int | None = None
     shard_count: int = 1
+    repeat: int = 0
+
+    @property
+    def key(self) -> str:
+        """
+        Name the run this task writes within its role, as status reports it.
+        """
+        run = f"/run-{self.repeat + 1}" if self.repeat else ""
+        return f"{self.suite}/{self.profile}{run}"
 
 
 def baseline_tasks(role: str, suites: Sequence[str]) -> list[SuiteTask]:
     """
     Return the FP64 reference tasks or the per-profile tasks of one role.
+
+    Calibration takes each suite's number of independent runs per profile.
     """
-    profiles = (
-        ["fp64-eager"]
-        if role == "reference"
-        else [profile for profile, _tier in PROFILE_TIERS]
-    )
-    return [SuiteTask(suite, profile, role) for profile in profiles for suite in suites]
+    if role == "reference":
+        return [SuiteTask(suite, "fp64-eager", role) for suite in suites]
+    runs = {
+        suite: suite_calibration_runs(load_suite(suite)) if role == "calibration" else 1
+        for suite in suites
+    }
+    return [
+        SuiteTask(suite, profile, role, repeat=repeat)
+        for profile, _tier in PROFILE_TIERS
+        for repeat in range(max(runs.values(), default=0))
+        for suite in suites
+        if repeat < runs[suite]
+    ]
 
 
 def _slurm_run_id(role: str) -> str:
@@ -145,12 +174,13 @@ def _run_task(
     """
     if baseline is not None:
         check_baseline(baseline, baseline_id)
-    shard_root = Path(staging_dir) / task.role / task.suite / task.profile
+    shard_root = Path(staging_dir) / task.role / task.key
     values = {
         "checkpoint": checkpoint,
         "checkpoint_id": checkpoint_id,
         "output_dir": artifact_dir,
         "run_id": _slurm_run_id(task.role),
+        "repeat": task.repeat,
         "device": device,
         "seed": seed,
         "map_tasks_to": map_tasks_to,
@@ -280,11 +310,16 @@ def _fragment_state(path: Path, task: SuiteTask, scope: str) -> dict[str, Any]:
             "suite": task.suite,
             "profile": task.profile,
             "role": task.role,
+            "repeat": task.repeat,
             "plan_hash": suite.plan().plan_hash,
             "suite_contract_hash": suite_contract_hash(suite),
             "scope": scope,
         }
-        actual = {**identity, "scope": run_scope(identity)}
+        actual = {
+            **identity,
+            "scope": run_scope(identity),
+            "repeat": identity.get("repeat", 0),
+        }
         differing = sorted(
             key for key, value in expected.items() if actual.get(key) != value
         )
@@ -370,8 +405,8 @@ def baseline_status(
     root = Path(artifact_dir).expanduser().resolve()
     fragments = {
         role: {
-            f"{task.suite}/{task.profile}": _fragment_state(
-                fragment_path(root, task.suite, task.profile, task.role),
+            task.key: _fragment_state(
+                fragment_path(root, task.suite, task.profile, task.role, task.repeat),
                 task,
                 scope,
             )
@@ -393,6 +428,7 @@ def baseline_status(
                 "device": payload["device"],
                 "scope": payload["scope"],
                 "map_tasks_to": payload.get("map_tasks_to"),
+                "calibration_runs": baseline_calibration_runs(payload),
             }
         except (KeyError, OSError, ValueError) as error:
             baseline = {"state": "invalid", "error": str(error)}
@@ -638,6 +674,9 @@ def launch_baseline(
                 "suites": list(selected),
                 "skipped_suites": skipped,
             }
+        # Refused before any GPU work, since finalization would refuse it.
+        if baseline["calibration_runs"] != CALIBRATION_RUNS:
+            raise calibration_policy_error(root.name, baseline["calibration_runs"])
     check_task_map(checkpoint, map_tasks_to, selected)
     root.mkdir(parents=True, exist_ok=True)
     fragments = {
@@ -695,8 +734,7 @@ def launch_baseline(
             [
                 task
                 for task in baseline_tasks(role, selected)
-                if f"{role}/{task.suite}/{task.profile}" in missing
-                and task.suite not in pinned_suites
+                if f"{role}/{task.key}" in missing and task.suite not in pinned_suites
             ],
         )
     ]

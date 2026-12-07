@@ -7,6 +7,7 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
+import dataclasses
 import signal
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,11 +20,13 @@ from tests.regression_suite.tiny_model import write_tiny_checkpoint
 from fairchem.core.launchers.api import SlurmConfig
 from regression_suite.artifacts.storage import SUITE_DIR
 from regression_suite.execution.campaign import (
+    _run_task,
     baseline_status,
+    baseline_tasks,
     launch_baseline,
     launch_candidate,
 )
-from regression_suite.spec.schema import CommandError
+from regression_suite.spec.schema import CommandError, RegressionSchemaError
 from regression_suite.suites import SUITES
 
 _CAMPAIGN = "regression_suite.execution.campaign"
@@ -169,11 +172,69 @@ def test_resume_submits_only_missing_runs(tmp_path, slurm, monkeypatch):
 
     assert manifest["phases"]["reference"]["array_job_id"] is None
     tasks = manifest["phases"]["calibration"]["tasks"]
-    assert len(tasks) == 3 * (len(SUITES) + _NVE_SHARDS - 1) - 1
-    assert ("elastic", "fp32-eager") not in {
-        (task["suite"], task["profile"]) for task in tasks
+    # Three calibration runs per profile of every suite, but one for nve-md.
+    assert len(tasks) == 3 * (3 * (len(SUITES) - 1) + _NVE_SHARDS) - 1
+    assert ("elastic", "fp32-eager", 0) not in {
+        (task["suite"], task["profile"], task["repeat"]) for task in tasks
     }
     assert manifest["phases"]["finalize"]["dependency"] == "100:200:300:400"
+
+
+def test_launch_refuses_to_extend_a_baseline_calibrated_on_one_run(
+    tmp_path, slurm, monkeypatch
+):
+    status = baseline_status(tmp_path / "artifacts", SUITES)
+    status["baseline"] = {
+        "state": "partial",
+        "baseline_id": "old",
+        "checkpoint": "checkpoint-id",
+        "seed": 42,
+        "device": "cuda",
+        "scope": "full",
+        "map_tasks_to": None,
+        "calibration_runs": 1,
+    }
+    monkeypatch.setattr(f"{_CAMPAIGN}.baseline_status", lambda *_args: status)
+
+    with pytest.raises(RegressionSchemaError, match="calibrated its limits on 1 run"):
+        _launch(tmp_path)
+    assert slurm.calls == []
+
+
+def test_calibration_runs_of_one_profile_get_their_own_ids_and_shards(
+    tmp_path, monkeypatch
+):
+    tasks = [
+        dataclasses.replace(task, shard_index=0, shard_count=2)
+        for task in baseline_tasks("calibration", ["elastic"])
+        if task.profile == "fp32-eager"
+    ]
+    configs = []
+
+    def run(config):
+        configs.append(config)
+        return {"identity": {"run_id": config["run_id"]}}
+
+    monkeypatch.setattr(f"{_CAMPAIGN}.run_suite", run)
+    monkeypatch.setattr(
+        f"{_CAMPAIGN}.task_config", lambda _suite, _role, _profile, values: values
+    )
+    monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "300")
+    for index, task in enumerate(tasks):
+        monkeypatch.setenv("SLURM_ARRAY_TASK_ID", str(index))
+        _run_task(
+            task,
+            artifact_dir=str(tmp_path),
+            checkpoint="checkpoint.pt",
+            checkpoint_id="checkpoint-id",
+            seed=42,
+            device="cuda",
+            staging_dir=str(tmp_path / "staging"),
+        )
+
+    assert [config["repeat"] for config in configs] == [0, 1, 2]
+    assert len({config["run_id"] for config in configs}) == 3
+    assert len({config["+case_shard_output"] for config in configs}) == 3
 
 
 def test_overlapping_launch_is_refused(tmp_path, slurm, monkeypatch):
