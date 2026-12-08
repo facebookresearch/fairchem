@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 import torch
 from ase.build import bulk, fcc111, molecule
+from ase.geometry import wrap_positions
 
 pytest.importorskip(
     "torch_sim",
@@ -362,11 +363,17 @@ def test_mixed_pbc_systems() -> None:
         single = _simstate_to_atomicdata_batch(
             single_state, task_name="oc20", target_dtype=DTYPE
         )
-        n_atoms = len(systems[sys_idx])
+        atoms = systems[sys_idx]
+        n_atoms = len(atoms)
+        batch_pos = atomic_data.pos[atom_offset : atom_offset + n_atoms]
         torch.testing.assert_close(atomic_data.pbc[sys_idx], single.pbc[0])
-        torch.testing.assert_close(
-            atomic_data.pos[atom_offset : atom_offset + n_atoms], single.pos
+        torch.testing.assert_close(batch_pos, single.pos)
+        # batch and single agree even if pbc is ignored, so also compare with ASE
+        # wrapping (as in AtomicData.from_ase), which leaves non-periodic axes alone
+        ase_pos = wrap_positions(
+            atoms.positions + shift.cpu().numpy(), atoms.cell, pbc=atoms.pbc, eps=0
         )
+        torch.testing.assert_close(batch_pos, torch.tensor(ase_pos).to(batch_pos))
         atom_offset += n_atoms
 
 
