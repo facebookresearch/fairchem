@@ -768,12 +768,15 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             )
         predictions = self._nitro.predict(data, undo_references)
         if not self._nitro_announced:
+            fairchem_nitro = self.inference_settings.nitro_backend == "fairchem"
+            backend = "UMA Nitro" if fairchem_nitro else "nvalchemi-models FastF32"
             logging.warning(
                 f"Running with inference settings: "
                 f"{describe_inference_settings(self.inference_settings)} "
-                f"(UMA Nitro, {type(self._nitro).__module__})"
+                f"({backend}, {type(self._nitro).__module__})"
             )
-            print(_NITRO_BANNER, file=sys.stderr, flush=True)
+            if fairchem_nitro:
+                print(_NITRO_BANNER, file=sys.stderr, flush=True)
             self._nitro_announced = True
         return predictions
 

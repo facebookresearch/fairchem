@@ -1,0 +1,14 @@
+# NVIDIA's ALCHEMI Models FastF32 UMA (nvalchemi-models) in place of UMA Nitro's
+# kernels, at FP32-level accuracy: nitro-fp32 with nitro_backend=nvalchemi. It
+# runs on CUDA capability 8.0 and 9.0 (A100, H100, H200) with nvalchemi-models
+# installed and the checkpoint converted (see
+# fairchem.core.models.uma.nvalchemi_predictor). Elsewhere the predictor falls
+# back to high-precision, which changes the settings during a run and fails it,
+# so a passing run used nvalchemi throughout.
+label: nvalchemi-fp32
+preset: nvalchemi-fp32
+# Like Nitro, it serves one system per predictor.
+predictor_scope: structure
+# FastF32 has first-order geometry derivatives only, so no autograd Hessian.
+# Finite-difference frequencies only need forces and remain supported.
+unsupported_suites: [autograd-frequencies]

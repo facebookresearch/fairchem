@@ -200,6 +200,12 @@ class InferenceSettings:
     # (high-precision for nitro-fp32 and the default, multigpu for nitro-tf32).
     nitro: bool = False
 
+    # The implementation that serves nitro mode: "fairchem" (UMA Nitro's
+    # per-GPU kernels) or "nvalchemi" (NVIDIA's ALCHEMI Models FastF32 UMA, FP32
+    # only, on CUDA capability 8.0 and 9.0; see
+    # fairchem.core.models.uma.nvalchemi_predictor).
+    nitro_backend: str = "fairchem"
+
     # Execution backend mode for the backbone.
     # Set to "general" for the default execution mode that works across all models and hardware.
     # Set to "umas_fast_pytorch" to enable block-diagonal SO2 GEMM conversion for faster inference.
@@ -231,6 +237,13 @@ class InferenceSettings:
     max_atoms: int | None = None
 
     def __post_init__(self):
+        assert (
+            self.nitro_backend
+            in (
+                "fairchem",
+                "nvalchemi",
+            )
+        ), f"nitro_backend must be 'fairchem' or 'nvalchemi', got {self.nitro_backend!r}"
         if isinstance(self.base_precision_dtype, str):
             self.base_precision_dtype = getattr(torch, self.base_precision_dtype)
             assert (
@@ -320,6 +333,14 @@ def inference_settings_nitro_tf32():
     return settings
 
 
+# NVIDIA's ALCHEMI Models FastF32 UMA in place of UMA Nitro's kernels, at
+# FP32-level accuracy: nitro-fp32 served by nvalchemi-models.
+def inference_settings_nvalchemi_fp32():
+    settings = inference_settings_nitro_fp32()
+    settings.nitro_backend = "nvalchemi"
+    return settings
+
+
 # "nitro" was the TF32 preset's name; it keeps that meaning.
 def inference_settings_nitro():
     return inference_settings_nitro_tf32()
@@ -351,6 +372,7 @@ NAME_TO_INFERENCE_SETTING = {
     "nitro-fp32": inference_settings_nitro_fp32(),
     "nitro-tf32": inference_settings_nitro_tf32(),
     "nitro": inference_settings_nitro(),
+    "nvalchemi-fp32": inference_settings_nvalchemi_fp32(),
 }
 
 # Names that repeat another preset, so a description names the preset itself.

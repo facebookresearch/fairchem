@@ -177,6 +177,11 @@ def nitro_module(settings, path, device) -> ModuleType:
             verified on.
     """
     validate_settings(settings)
+    if settings.nitro_backend == "nvalchemi":
+        from fairchem.core.models.uma import nvalchemi_predictor
+
+        nvalchemi_predictor.check_request(settings, path, device)
+        return nvalchemi_predictor
     precision = "tf32" if settings.tf32 else "fp32"
     name = NITRO_VARIANTS.get((nitro_gpu(device), precision))
     if name is None:
