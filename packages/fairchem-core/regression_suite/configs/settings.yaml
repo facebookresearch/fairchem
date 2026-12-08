@@ -8,7 +8,9 @@ checkpoint: uma-s-1p2p1
 # {checkpoint} is the checkpoint's name, from --checkpoint or the setting above.
 # Releases pin the Hub revision that holds their baseline, for example
 # baseline: hf:facebook/UMA/regression_baselines/{checkpoint}.baseline@1f43bb7f
-baseline: hf:facebook/UMA/regression_baselines/{checkpoint}.baseline
+# Baselines of schema version 9 live under v9/, since older suites read only
+# version 8 baselines at the unversioned path.
+baseline: hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline
 slurm:
   partition: g3
   qos: g3_alignment_shared

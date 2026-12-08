@@ -84,7 +84,7 @@ def test_checks_default_to_the_checkpoints_published_baseline(
 ):
     if settings is not None:
         _settings_file(monkeypatch, tmp_path, settings)
-    filename = "regression_baselines/uma-s-1p2p1.baseline"
+    filename = "regression_baselines/v9/uma-s-1p2p1.baseline"
 
     assert cli.main(["full", "multigpu", "--run-on", "slurm", *checkpoint]) == 0
 
@@ -119,7 +119,7 @@ def test_baselines_of_another_checkpoint_stop_before_anything_starts(
     arguments = [command, "tf32", "--run-on", "slurm", "--checkpoint", "uma-m-1p1"]
     assert cli.main(arguments) == 1
 
-    assert hub == [("facebook/UMA", "regression_baselines/uma-m-1p1.baseline", None)]
+    assert hub == [("facebook/UMA", "regression_baselines/v9/uma-m-1p1.baseline", None)]
     assert started == []
     error = capsys.readouterr().err
     assert "built from checkpoint uma-s-1p2p1, not the requested uma-m-1p1" in error

@@ -276,10 +276,12 @@ reports read only this file.
 
 `fast`, `full`, and `report --verification` use the baseline that `--baseline`
 names, or else the `baseline` setting,
-`hf:facebook/UMA/regression_baselines/{checkpoint}.baseline`, where
+`hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline`, where
 `{checkpoint}` is the name of the checkpoint (`--checkpoint-id`,
 `--checkpoint`, or the `checkpoint` setting). A reference takes one of three
-forms:
+forms. Baselines calibrated on several runs per profile (schema version 9)
+are published under `v9/`, because earlier versions of the suite read only
+version 8 baselines, which stay at `regression_baselines/{checkpoint}.baseline`.
 
 | Reference | Source |
 | --- | --- |
@@ -511,7 +513,7 @@ commit:
 ```bash
 hf upload facebook/UMA \
     regression-artifacts/baselines/uma-s-1p2p1-ffea40cf.baseline \
-    regression_baselines/uma-s-1p2p1.baseline \
+    regression_baselines/v9/uma-s-1p2p1.baseline \
     --commit-message "Add the uma-s-1p2p1 regression baseline"
 ```
 
