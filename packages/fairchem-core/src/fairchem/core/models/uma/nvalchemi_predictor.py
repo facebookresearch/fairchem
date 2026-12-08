@@ -44,6 +44,7 @@ from fairchem.core.units.mlip_unit.api.inference import (
     UMANitroNotSupportedError,
     validate_uma_atoms_data,
 )
+from fairchem.core.units.mlip_unit.utils import tf32_context_manager
 
 if TYPE_CHECKING:
     from fairchem.core.datasets.atomic_data import AtomicData
@@ -64,6 +65,8 @@ def native_checkpoint(path: str) -> Path:
 
 def check_request(settings: InferenceSettings, path: str, device) -> None:
     """
+    Check that this backend can serve the request, before building it.
+
     Raises:
         UMANitroNotSupportedError: For a request this backend cannot serve.
     """
@@ -111,8 +114,6 @@ class NVAlchemiPredictor:
         self._device = torch.device(device)
         if self._device.index is None:
             self._device = torch.device("cuda", torch.cuda.current_device())
-        # FastF32 refuses to prepare its heads under TF32 matmuls.
-        torch.set_float32_matmul_precision("highest")
         self.native_checkpoint = native_checkpoint(checkpoint)
         self._model = UMAModel.from_checkpoint(
             self.native_checkpoint, device=self._device
@@ -145,9 +146,11 @@ class NVAlchemiPredictor:
         data = data.to(self._device)
         tasks = self._dataset_to_tasks[data.dataset[0]]
         batch = self._batch(data)
-        if self._predictor is None:
-            self._predictor = self._bind(batch, tasks)
-        outputs = self._predictor(batch)
+        # FastF32 refuses TF32 matmuls; precision is the caller's outside this call.
+        with tf32_context_manager(False):
+            if self._predictor is None:
+                self._predictor = self._bind(batch, tasks)
+            outputs = self._predictor(batch)
         shapes = {"energy": (1,), "forces": (-1, 3), "stress": (1, 9)}
         return {
             task.property: outputs[task.property].reshape(shapes[task.property])
