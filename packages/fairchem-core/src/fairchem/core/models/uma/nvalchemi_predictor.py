@@ -168,16 +168,23 @@ class NVAlchemiPredictor:
         )
         natoms = data.pos.shape[0]
         int32 = {"dtype": torch.int32, "device": self._device}
+        # fairchem's edge (row 0, row 1) sends a message from neighbor to center
+        # along neighbor minus center. nvalchemi's (sender, receiver) sends one
+        # from sender to receiver along receiver minus sender, with senders
+        # sorted. So the same edge is (neighbor, center) with the image shifts
+        # negated. Flipping the rows agrees only on symmetric graphs; the
+        # neighbor cap leaves one-way edges.
+        edge_index, offsets = graph["edge_index"], graph["cell_offsets"]
+        order = torch.argsort(edge_index[0], stable=True)
         return {
             "atomic_numbers": data.atomic_numbers.to(torch.int32),
             "positions": data.pos.to(torch.float32),
+            # No "pbc": the graph already carries the periodic images, and
+            # nvalchemi would only use it to zero the stress of a system with
+            # no periodic axis, which fairchem reports.
             "cell": data.cell.to(torch.float32),
-            "pbc": data.pbc.to(torch.bool),
-            # fairchem's rows are (neighbor, center); nvalchemi's are (sender,
-            # receiver) with sender = center, and both measure neighbor minus
-            # center plus the image shift, so the offsets keep their sign.
-            "edge_index": graph["edge_index"].flip(0).to(torch.int32),
-            "edge_shifts": graph["cell_offsets"].to(torch.int32),
+            "edge_index": edge_index[:, order].to(torch.int32),
+            "edge_shifts": (-offsets[order]).to(torch.int32),
             "batch_idx": torch.zeros(natoms, **int32),
             "batch_ptr": torch.tensor((0, natoms), **int32),
             "charge": data.charge.reshape(1).to(torch.int32),

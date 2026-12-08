@@ -25,6 +25,7 @@ from fairchem.core.units.mlip_unit.api.inference import (
     guess_inference_settings,
     inference_settings_nitro_fp32,
 )
+from regression_suite.suites.edge_cases.suite import _neighbor_cap_cluster
 
 FP32_EAGER = InferenceSettings(
     tf32=False,
@@ -78,6 +79,9 @@ def _systems():
         "omol-CH3-doublet": (methyl, "omol"),
         "omol-OH-anion": (hydroxide, "omol"),
         "oc20-Pt12-O": (slab, "oc20"),
+        # The neighbor cap keeps 301 of the central atom's 320 neighbors, which
+        # still keep it: 19 one-way edges.
+        "omat-H321-neighbor-cap": (_neighbor_cap_cluster(320), "omat"),
     }
 
 
@@ -109,8 +113,8 @@ def test_nvalchemi_matches_fp32_eager(name):
 
     assert unit.inference_settings.nitro, "nvalchemi-fp32 fell back"
     assert type(unit._nitro) is nvalchemi_predictor.NVAlchemiPredictor
-    # FP32 rounding only: measured differences on H200 are below 2e-7 eV/atom,
-    # 3e-6 eV/A and 1e-8 eV/A^3.
+    # FP32 rounding only: measured differences on H200 are below 3e-7 eV/atom,
+    # 2e-5 eV/A and 1e-8 eV/A^3.
     assert abs(actual["energy"] - expected["energy"]) / len(atoms) < 1e-5
     np.testing.assert_allclose(actual["forces"], expected["forces"], atol=1e-4)
     if "stress" in expected:
