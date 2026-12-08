@@ -73,6 +73,8 @@ def gpu(monkeypatch):
         ("NVIDIA H100 NVL", "tf32", "h200/tf32"),
         ("NVIDIA A100-SXM4-80GB", "tf32", "a100/tf32"),
         ("NVIDIA A100 80GB PCIe", "tf32", "a100/tf32"),
+        ("NVIDIA PG509-210", "tf32", "a100/tf32"),
+        ("NVIDIA PG509-200", "tf32", "a100/tf32"),
     ],
 )
 def test_each_gpu_picks_its_variant(gpu, name, precision, variant):

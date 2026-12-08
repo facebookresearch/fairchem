@@ -58,6 +58,10 @@ NITRO_VARIANTS = {
     ("A100", "tf32"): "_inference_a100_tf32",
 }
 
+# Boards some hosts name by NVIDIA board number rather than product: A100 SXM4
+# modules report "NVIDIA PG509-200" (40 GB) or "NVIDIA PG509-210" (80 GB).
+BOARD_NAMES = {"PG509": "A100"}
+
 # GPUs that run another GPU's files, and the SM count those files were tuned
 # at: H100 SXM and NVL (132 SMs, like H200), not H100 PCIe (114) or MIG slices.
 BORROWED_SMS = {"H100": 132}
@@ -148,9 +152,11 @@ def private_cache_dir(name: str) -> Path:
 def nitro_gpu(device) -> str | None:
     """
     The GPU of ``NITRO_VARIANTS`` that ``device`` is, by a whole word of its
-    name and, for a GPU that runs another GPU's files, its SM count; or None.
+    name (or of the product its board number names, ``BOARD_NAMES``) and, for a
+    GPU that runs another GPU's files, its SM count; or None.
     """
     words = set(re.split(r"[^0-9A-Z]+", torch.cuda.get_device_name(device).upper()))
+    words |= {BOARD_NAMES[word] for word in words & BOARD_NAMES.keys()}
     gpu = next((gpu for gpu, _ in NITRO_VARIANTS if gpu in words), None)
     sms = BORROWED_SMS.get(gpu)
     if sms and torch.cuda.get_device_properties(device).multi_processor_count != sms:
