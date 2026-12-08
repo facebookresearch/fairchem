@@ -68,14 +68,15 @@ def _simstate_to_atomicdata_batch(
             .expand(n_systems, -1, -1)
         )
 
-    pbc = sim_state.pbc.bool()  # Already a tensor, shape (3,)
-    pbc = pbc.unsqueeze(0).expand(n_systems, 3)  # (n_systems, 3)
+    # (n_systems, 3) per-system pbc, or one shared (3,) row before torch-sim#594
+    state_pbc = sim_state.pbc.bool()
+    pbc = state_pbc if state_pbc.ndim == 2 else state_pbc.expand(n_systems, 3)
 
     if torch.any(pbc):
         cell_col = cell.transpose(-2, -1)  # (n_systems, 3, 3) column vectors
-        pbc_single = pbc[0] if pbc.ndim > 0 else pbc  # (3,) or bool
+        # pbc_wrap_batched takes pbc in the shape the installed torch-sim stores it
         positions = pbc_wrap_batched(
-            positions, cell_col, sim_state.system_idx, pbc_single
+            positions, cell_col, sim_state.system_idx, state_pbc
         )
 
     natoms = n_atoms_per_system  # (n_systems,)
