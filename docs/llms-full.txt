@@ -2788,8 +2788,8 @@ candidate's launch manifest records the pinned source in `baseline_source`: the
 Hugging Face commit that was downloaded, the concrete W&B version (`:vN`), or
 the local path. Passing that value back as `--baseline` selects the same file.
 Releases pin the revision that holds their baseline, for example
-`baseline: hf:facebook/UMA/regression_baselines/{checkpoint}.baseline@1f43bb7f`
-(the commit that published `uma-s-1p2p1-c7730ed6`) in a `FAIRCHEM_REGRESSION_CONFIG` file, because `main` moves when a new
+`baseline: hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline@ce70b06e`
+(the commit that published `uma-s-1p2p1-k3-7fdf4a77`) in a `FAIRCHEM_REGRESSION_CONFIG` file, because `main` moves when a new
 baseline is uploaded. If nothing is published at the path, the check stops
 with `no baseline is published at ...`; pass `--baseline <local file>`.
 
@@ -3009,9 +3009,10 @@ hf upload facebook/UMA \
 upload's commit is the revision to pin. Each published baseline is listed
 below.
 
-| Checkpoint | Baseline | Revision |
-| --- | --- | --- |
-| `uma-s-1p2p1` | `uma-s-1p2p1-c7730ed6` (id `e205a498`) | `1f43bb7f` |
+| Checkpoint | Path | Baseline | Revision |
+| --- | --- | --- | --- |
+| `uma-s-1p2p1` | `regression_baselines/v9/uma-s-1p2p1.baseline` | `uma-s-1p2p1-k3-7fdf4a77` (id `6986b273`), schema 9 | `ce70b06e` |
+| `uma-s-1p2p1` | `regression_baselines/uma-s-1p2p1.baseline` | `uma-s-1p2p1-c7730ed6` (id `e205a498`), schema 8, for earlier versions | `1f43bb7f` |
 
 ## How grading works
 

@@ -7,7 +7,7 @@ checkpoint: uma-s-1p2p1
 # a local name or path, or current, the last baseline finalized here.
 # {checkpoint} is the checkpoint's name, from --checkpoint or the setting above.
 # Releases pin the Hub revision that holds their baseline, for example
-# baseline: hf:facebook/UMA/regression_baselines/{checkpoint}.baseline@1f43bb7f
+# baseline: hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline@ce70b06e
 # Baselines of schema version 9 live under v9/, since older suites read only
 # version 8 baselines at the unversioned path.
 baseline: hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline
