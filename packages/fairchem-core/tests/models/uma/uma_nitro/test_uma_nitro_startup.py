@@ -115,7 +115,7 @@ def test_other_failures_suggest_no_fix():
     assert startup_hint(ValueError("an unexpected bug")) is None
 
 
-def test_the_fallback_names_the_error_and_the_fix():
+def test_a_startup_failure_names_the_error_and_the_fix():
     error = ModuleNotFoundError("No module named 'cutlass'", name="cutlass")
     message = str(startup_failure(error, "could not start on this machine"))
     assert "could not start on this machine" in message

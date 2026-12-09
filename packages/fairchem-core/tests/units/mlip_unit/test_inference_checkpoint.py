@@ -30,7 +30,11 @@ from fairchem.core.units.mlip_unit import InferenceSettings, MLIPPredictUnit
 def test_inference_checkpoint_direct(
     command_line_inference_checkpoint, fake_uma_dataset, torch_deterministic
 ):
-    predictor = MLIPPredictUnit(command_line_inference_checkpoint, device="cpu")
+    predictor = MLIPPredictUnit(
+        command_line_inference_checkpoint,
+        device="cpu",
+        inference_settings="single_point",
+    )
 
     db = AseDBDataset(config={"src": os.path.join(fake_uma_dataset, "oc20")})
 
@@ -77,8 +81,8 @@ def test_inference_checkpoint_direct(
         (True, False, True, True, True),  # test compile and merge
         # with acvitation checkpointing
         (True, True, True, True, True),  # test external model graph gen + compile
-        (True, True, True, False,  True),  # test merge but no compile
-        (True, True, False, False,  True),  # test no merge or compile
+        (True, True, True, False, True),  # test merge but no compile
+        (True, True, False, False, True),  # test no merge or compile
     ],
 )
 def test_conserving_mole_inference_modes_gpu(

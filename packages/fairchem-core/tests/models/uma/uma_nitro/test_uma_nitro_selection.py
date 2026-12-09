@@ -30,10 +30,9 @@ from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     NAME_TO_INFERENCE_SETTING,
     InferenceSettings,
-    describe_inference_settings,
-    guess_inference_settings,
+    inference_settings_help,
     inference_settings_high_precision,
-    inference_settings_nitro_tf32,
+    inference_settings_md,
 )
 
 GB300 = "NVIDIA GB300"
@@ -82,7 +81,7 @@ def gpu(monkeypatch):
 )
 def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
     gpu(name=name)
-    settings = inference_settings_nitro_tf32()
+    settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
     module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
     assert module.__name__.endswith(f"_inference_{variant.replace('/', '_')}")
@@ -94,7 +93,7 @@ def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
 )
 def test_gb200_runs_the_gb300_files(gpu, precision, variant):
     gpu(name="NVIDIA GB200", sms=152)
-    settings = inference_settings_nitro_tf32()
+    settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
     module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
     assert module.__name__.endswith(f"_inference_{variant.replace('/', '_')}")
@@ -132,7 +131,7 @@ def test_gb200_runs_the_gb300_files(gpu, precision, variant):
 )
 def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
     gpu(name=name, sms=sms)
-    settings = inference_settings_nitro_tf32()
+    settings = inference_settings_md()
     settings.tf32 = tf32
     with pytest.raises(UMANitroNotSupportedError, match="no Nitro variant"):
         nitro_module(settings, "x.pt", "cuda")
@@ -148,14 +147,14 @@ def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
 )
 def test_uma_s_1p2p1_and_its_fine_tunes_are_supported(gpu, md5, name):
     gpu(md5=md5)
-    module = nitro_module(inference_settings_nitro_tf32(), f"{name}.pt", "cuda")
+    module = nitro_module(inference_settings_md(), f"{name}.pt", "cuda")
     assert module._VARIANT == "gb300/tf32"
 
 
 def test_other_checkpoints_are_not_supported(gpu):
     gpu(md5="0" * 32)
     with pytest.raises(UMANitroNotSupportedError, match="not supported in nitro"):
-        nitro_module(inference_settings_nitro_tf32(), "x.pt", "cuda")
+        nitro_module(inference_settings_md(), "x.pt", "cuda")
 
 
 @pytest.mark.parametrize(
@@ -169,15 +168,15 @@ def test_other_checkpoints_are_not_supported(gpu):
 )
 def test_unsupported_settings_raise(gpu, change, reason):
     gpu()
-    settings = inference_settings_nitro_tf32()
+    settings = inference_settings_md()
     for name, value in change.items():
         setattr(settings, name, value)
     with pytest.raises(UMANitroNotSupportedError, match=reason):
         nitro_module(settings, "x.pt", "cuda")
 
 
-def test_nitro_fp32_preset():
-    settings = NAME_TO_INFERENCE_SETTING["nitro-fp32"]
+def test_md_high_precision_mode():
+    settings = NAME_TO_INFERENCE_SETTING["md_high_precision"]
     assert settings.nitro is True
     assert settings.tf32 is False
     expected = inference_settings_high_precision()
@@ -187,30 +186,34 @@ def test_nitro_fp32_preset():
 
 
 @pytest.mark.parametrize(
-    ("preset", "fallback", "tf32"),
+    ("mode", "named"),
     [
-        ("default", "high-precision", False),
-        ("nitro-fp32", "high-precision", False),
-        ("nitro-tf32", "multigpu", True),
-        ("nitro", "multigpu", True),
+        ("md", "'md'"),
+        ("md_high_precision", "'md_high_precision'"),
+        ("nitro-tf32", "'md'"),
+        ("high-precision", "'md_high_precision'"),
     ],
 )
-def test_a_predictor_nitro_declines_runs_its_preset_at_the_same_precision(
-    tmp_path, preset, fallback, tf32
-):
+def test_a_request_nitro_cannot_serve_raises_with_the_modes(tmp_path, mode, named):
     """
-    On the CPU UMA Nitro always declines, so the predictor loads the preset
-    without nitro: the same precision, through the real loading code.
+    On the CPU UMA Nitro cannot run, so constructing the predictor raises,
+    through the real loading code: the reason first, then the modes. It does
+    not fall back to another mode.
     """
     path = tmp_path / "uma-s.pt"
     torch.save(random_checkpoint(num_layers=1), path)
-    predictor = MLIPPredictUnit(
-        str(path), "cpu", inference_settings=guess_inference_settings(preset)
-    )
-    assert predictor._nitro is None
-    assert predictor.inference_settings.nitro is False
-    assert predictor.inference_settings.tf32 is tf32
-    assert describe_inference_settings(predictor.inference_settings) == fallback
+    with pytest.raises(UMANitroNotSupportedError) as error:
+        MLIPPredictUnit(str(path), "cpu", inference_settings=mode)
+    message = str(error.value)
+    assert message.startswith(f"Cannot run with inference_settings={named}: ")
+    assert message.endswith(inference_settings_help())
+
+
+def test_there_is_no_default(tmp_path):
+    path = tmp_path / "uma-s.pt"
+    torch.save(random_checkpoint(num_layers=1), path)
+    with pytest.raises(ValueError, match="inference_settings is required"):
+        MLIPPredictUnit(str(path), "cpu")
 
 
 @pytest.mark.parametrize("name", sorted(NITRO_VARIANTS.values()))

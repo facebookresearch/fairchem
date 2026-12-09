@@ -18,7 +18,7 @@ runner:
     _target_: fairchem.core.FAIRChemCalculator.from_model_checkpoint
     name_or_path: ${model_name}
     task_name: ${task_name}
-    inference_settings: turbo
+    inference_settings: md
     device: cuda
     workers: 1
   atoms:

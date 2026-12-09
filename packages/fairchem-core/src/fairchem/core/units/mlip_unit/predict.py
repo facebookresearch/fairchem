@@ -8,9 +8,6 @@ LICENSE file in the root directory of this source tree.
 from __future__ import annotations
 
 import copy
-import dataclasses
-import enum
-import gc
 import logging
 import math
 import os
@@ -42,16 +39,16 @@ from fairchem.core.components.serve_utils import get_app_handle_with_retry
 from fairchem.core.datasets.atomic_data import AtomicData, warn_if_upcasting
 from fairchem.core.models.uma.compat import get_uma_version
 from fairchem.core.models.uma.nn.execution_backends import (
-    ExecutionMode,
     maybe_update_settings_backend,
 )
-from fairchem.core.units.mlip_unit import InferenceSettings
 from fairchem.core.units.mlip_unit.api.inference import (
     NITRO_CHECKPOINT,
     NITRO_MODEL_ID,
     MergeMoleConsistencyError,
     UMANitroNotSupportedError,
     describe_inference_settings,
+    guess_inference_settings,
+    inference_settings_error,
 )
 from fairchem.core.units.mlip_unit.api.model_spec import ModelSpec
 from fairchem.core.units.mlip_unit.mlip_unit import OutputSpec, Task
@@ -69,6 +66,7 @@ if TYPE_CHECKING:
     from ray.serve.handle import DeploymentHandle
 
     from fairchem.core.common.gp_utils import GraphParallelConfig
+    from fairchem.core.units.mlip_unit import InferenceSettings
     from fairchem.core.units.mlip_unit.api.inference import MLIPInferenceCheckpoint
 
 # ray is slow to import, so it is imported where it is used.
@@ -116,7 +114,7 @@ def _prepare_inference_gradients(backbone, data: AtomicData) -> None:
 _REDUCED_PRECISION_WARNING = (
     "Running in a reduced-precision mode: some values, such as higher-order "
     "derivatives and phonon calculations, will be less accurate. For FP32, "
-    "use the default inference_settings='nitro-fp32' or 'high-precision'."
+    "use inference_settings='md_high_precision' or 'single_point'."
 )
 
 _NITRO_BANNER = r"""
@@ -134,35 +132,11 @@ def _uses_reduced_precision(settings: InferenceSettings, device: str) -> bool:
     """
     Whether inference runs below standard FP32 precision: TF32 on a CUDA device
     (TF32 does not apply on the CPU). Nitro runs TF32 unless tf32=False
-    (nitro-fp32).
+    (md_high_precision).
     """
     if torch.device(device).type != "cuda":
         return False
     return settings.tf32 and settings.base_precision_dtype == torch.float32
-
-
-def _describe_settings_change(
-    before: InferenceSettings, after: InferenceSettings, device: str
-) -> str:
-    """
-    Name the settings a fallback changed and the precision now in effect.
-    """
-    changed = []
-    for field in dataclasses.fields(after):
-        value = getattr(after, field.name)
-        if value != getattr(before, field.name):
-            if isinstance(value, enum.Enum):  # e.g. ExecutionMode
-                value = value.value
-            changed.append(f"{field.name}={value!r}")
-    if _uses_reduced_precision(after, device):
-        precision = "TF32"
-    elif after.base_precision_dtype in (torch.float64, "float64"):
-        precision = "FP64"
-    else:
-        precision = "FP32"
-    return (
-        f"Now running with {', '.join(changed) or 'unchanged settings'} ({precision})."
-    )
 
 
 def _checkpoint_model_name(model_config: dict) -> str:
@@ -209,29 +183,39 @@ class MLIPPredictUnitProtocol(Protocol):
 
 
 class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
+    # Set on a UMA Nitro variant's own predictor (see predict).
+    _nitro_variant = False
+
     def __init__(
         self,
         inference_model_path: str,
         device: str = "cpu",
         overrides: dict | None = None,
-        inference_settings: InferenceSettings | None = None,
+        inference_settings: InferenceSettings | str | None = None,
         seed: int = 41,
         atom_refs: dict | None = None,
         form_elem_refs: dict | None = None,
         assert_on_nans: bool = False,
     ):
+        """
+        Args:
+            inference_settings: The inference mode, required: "md",
+                "md_high_precision", "single_point", "single_point_fp64" or
+                "md_multigpu" (a legacy name selects its mode), or an
+                InferenceSettings object. Without one, the error lists the
+                modes; a mode that cannot serve a request raises instead of
+                falling back to another.
+        """
         super().__init__()
+        # There is no default mode: the error lists the modes before anything
+        # loads.
+        inference_settings = guess_inference_settings(inference_settings)
         os.environ[CURRENT_DEVICE_TYPE_STR] = device
 
         self.set_seed(seed)
         self._setup_refs(atom_refs, form_elem_refs)
 
-        if inference_settings is None:
-            inference_settings = InferenceSettings()
-
-        # Named inference modes (e.g., default, multigpu) are shared module-level
-        # instances. We keep a private copy so a change driven by a contract break
-        # does not alter other predictors.
+        # Named modes are shared module-level instances; keep a private copy.
         self.inference_settings = copy.deepcopy(inference_settings)
         self._inference_model_path = inference_model_path
         self._overrides = copy.deepcopy(overrides)
@@ -249,8 +233,6 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
 
         self._load_model()
         self._setup_device(device)
-        # After _load_model, so a request UMA Nitro could not serve is judged by
-        # the mode that actually runs.
         if _uses_reduced_precision(self.inference_settings, device):
             logging.warning(_REDUCED_PRECISION_WARNING)
 
@@ -280,17 +262,12 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         )
 
         if self.inference_settings.nitro:
-            before = copy.deepcopy(self.inference_settings)
             try:
                 self._load_nitro_model(checkpoint)
-                return
             except UMANitroNotSupportedError as error:
-                logging.warning(f"UMA Nitro cannot serve this request: {error}.")
-                self.inference_settings.nitro = False
-                self._load_hydra_model(checkpoint)
-                self._log_settings_change(before)
-        else:
-            self._load_hydra_model(checkpoint)
+                raise UMANitroNotSupportedError(self._cannot_run(error)) from error
+            return
+        self._load_hydra_model(checkpoint)
 
         # Get backbone's default untrained tasks (if supported and enabled)
         default_backbone_tasks = []
@@ -363,9 +340,9 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         )
         try:
             # The variant imports its kernels' dependencies, writes its resources
-            # and loads native libraries here: a failure on this machine falls
-            # back like an unsupported request, with a suggested fix where the
-            # failure is a common one.
+            # and loads native libraries here: a failure on this machine is
+            # reported like an unsupported request, with a suggested fix where
+            # the failure is a common one.
             self._nitro = nitro.build_fast(
                 self._inference_model_path, self._requested_device
             )
@@ -373,75 +350,31 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             self._nitro = None
             logging.debug("UMA Nitro could not start", exc_info=True)
             raise startup_failure(error, "could not start on this machine") from error
+        # A variant's predictor hands a call its fast path cannot serve to
+        # ordinary FAIRChem (MLIPPredictUnit.predict). Modes do not fall back,
+        # so that call raises instead (predict).
+        self._nitro._nitro_variant = True
         # The variant's inner predict unit seeds the global generators with its
         # own seed.
         self.set_seed(self._seed)
         self._nitro_system = None
 
-    def _fall_back_with(self, reason: str, **changes) -> None:
+    def _cannot_run(self, error: BaseException | str) -> str:
         """
-        Warn with the reason, change settings, reload, and warn with what runs.
-
-        The reason is logged first so it survives a reload that fails.
-
-        Args:
-            reason: Why the current model cannot serve the request.
-            changes: The ``InferenceSettings`` fields to change.
+        The message for a request this unit's mode cannot serve: the error, then
+        the modes to choose from.
         """
-        logging.warning(reason)
-        before = copy.deepcopy(self.inference_settings)
-        for name, value in changes.items():
-            setattr(self.inference_settings, name, value)
-        if self._nitro is not None:
-            # A variant whose memory is shared across the process, and so would
-            # outlive this predictor, gives it back here.
-            release = getattr(self._nitro, "release_inference_resources", None)
-            if release is not None:
-                release()
-            self._nitro = self._nitro_system = None
-        else:
-            release = getattr(self.model.module, "release_inference_resources", None)
-            if release is not None:
-                release()
-            del self.model
-        self.lazy_model_intialized = False
-        gc.collect()
-        if torch.device(self._requested_device).type == "cuda":
-            torch.cuda.empty_cache()
-        self._load_model()
-        self._log_settings_change(before)
-
-    def _log_settings_change(self, before: InferenceSettings) -> None:
-        """
-        Warn with the settings a fallback changed and the precision now in use.
-        """
-        logging.warning(
-            _describe_settings_change(
-                before, self.inference_settings, self._requested_device
-            )
+        return inference_settings_error(
+            describe_inference_settings(self.inference_settings), error
         )
-
-    def _fall_back(self, error: Exception) -> None:
-        """
-        Take the next step down: nitro to the same settings without nitro, at the
-        same precision, or the merged fast path to the general model.
-        """
-        if self.inference_settings.nitro:
-            # The same settings without nitro, at the same precision:
-            # high-precision for nitro-fp32, multigpu for nitro-tf32.
-            self._fall_back_with(
-                f"UMA Nitro cannot serve this request: {error}.", nitro=False
-            )
-        else:
-            self._fall_back_from_fast_path(error)
 
     def _initialize(self, data: AtomicData) -> None:
         """
-        Lazily initialize, falling back until a model accepts ``data``.
+        Lazily initialize on the first call.
 
-        A heterogeneous batch, for example, falls back from multigpu, whose
-        MOLE merge rejects it, to the general model. Nitro does not get here:
-        its calls go through _predict_nitro.
+        A merged MOLE model that cannot merge ``data`` (a heterogeneous batch,
+        for example) raises with the modes to choose from. Nitro does not get
+        here: its calls go through _predict_nitro.
 
         The model stays on the CPU until _lazy_init moves it, so the MOLE merge
         needs CPU inputs. ``data`` may already be on the device, because UMA
@@ -455,10 +388,12 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         data = data.clone().cpu()
         try:
             self._lazy_init(data)
-            return
         except MergeMoleConsistencyError as error:
-            self._fall_back(error)
-        self._lazy_init(data)
+            # A Nitro variant's predictor initializes through here; the
+            # predictor that owns it reports the error.
+            if self._nitro_variant:
+                raise
+            raise MergeMoleConsistencyError(self._cannot_run(error)) from error
 
     def _load_hydra_model(self, checkpoint: MLIPInferenceCheckpoint) -> None:
         """Build the composable HydraModel from the checkpoint."""
@@ -700,23 +635,6 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             if task.element_references is not None:
                 task.element_references.to(self.device)
 
-    def _fall_back_from_fast_path(
-        self, consistency_error: MergeMoleConsistencyError
-    ) -> None:
-        reason = (
-            "The UMA fast path (merge_mole + compile) is only available for "
-            "fixed composition, task, charge, and spin. This is optimized for "
-            "MD applications. Falling back to a less optimized version for "
-            "subsequent evaluations. "
-            f"Reason: '{consistency_error}'.\n"
-            "Use inference_settings='batch' for heterogeneous batched evaluations."
-        )
-        # Fall back to the unmerged and uncompiled model.
-        changes = {"merge_mole": False, "compile": False}
-        if self.inference_settings.execution_mode == ExecutionMode.UMAS_FAST_GPU:
-            changes["execution_mode"] = ExecutionMode.GENERAL
-        self._fall_back_with(reason, **changes)
-
     def validate_atoms_data(self, atoms: Atoms, task_name: str) -> None:
         """
         Validate and set defaults for calculator input data.
@@ -734,21 +652,15 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
     def predict(
         self, data: AtomicData, undo_element_references: bool = True
     ) -> dict[str, torch.tensor]:
+        if self._nitro_variant:
+            # A UMA Nitro variant calls this on its own predictor to hand a
+            # call its fast path cannot serve to ordinary FAIRChem. Modes do not
+            # fall back, so the call raises; the outer predictor reports it.
+            raise UMANitroNotSupportedError(
+                "UMA Nitro's fast path cannot serve this input"
+            )
         if self._nitro is not None:
-            try:
-                return self._predict_nitro(data, undo_element_references)
-            except (MergeMoleConsistencyError, UMANitroNotSupportedError) as error:
-                self._fall_back(error)
-            except Exception as error:
-                # UMA Nitro compiles its kernels on its first call: a failure
-                # there (a compiler or library this machine lacks) falls back.
-                # Once it has served a call, a failure is a real error.
-                if self._nitro_announced:
-                    raise
-                from fairchem.core.models.uma.uma_nitro import startup_failure
-
-                logging.debug("UMA Nitro failed on its first call", exc_info=True)
-                self._fall_back(startup_failure(error, "failed on its first call"))
+            return self._predict_nitro(data, undo_element_references)
         return self._predict_collated(data, undo_element_references)
 
     def _predict_nitro(self, data: AtomicData, undo_references: bool) -> dict:
@@ -756,17 +668,34 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         Run a call on UMA Nitro, which serves the first call's system only.
 
         Raises:
-            MergeMoleConsistencyError: For another system than the first call's.
+            MergeMoleConsistencyError: For a batch, or another system than the
+                first call's.
+            UMANitroNotSupportedError: For an input UMA Nitro cannot serve, or
+                a failure on its first call (its kernels compile then).
         """
-        system = _merged_system(data)
-        if self._nitro_system is None:
-            self._nitro_system = system
-        elif system != self._nitro_system:
-            raise MergeMoleConsistencyError(
-                "UMA Nitro serves the composition, charge, spin, and task of "
-                "its first call"
-            )
-        predictions = self._nitro.predict(data, undo_references)
+        try:
+            system = _merged_system(data)
+            if self._nitro_system is None:
+                self._nitro_system = system
+            elif system != self._nitro_system:
+                raise MergeMoleConsistencyError(
+                    "UMA Nitro requires the same composition, charge, spin, and "
+                    "task as the first call"
+                )
+            predictions = self._nitro.predict(data, undo_references)
+        except (MergeMoleConsistencyError, UMANitroNotSupportedError) as error:
+            raise type(error)(self._cannot_run(error)) from error
+        except Exception as error:
+            # UMA Nitro compiles its kernels on its first call: a failure there
+            # (a compiler or library this machine lacks) gets a suggested fix.
+            # Once it has served a call, a failure propagates unchanged.
+            if self._nitro_announced:
+                raise
+            from fairchem.core.models.uma.uma_nitro import startup_failure
+
+            logging.debug("UMA Nitro failed on its first call", exc_info=True)
+            failure = startup_failure(error, "failed on its first call")
+            raise UMANitroNotSupportedError(self._cannot_run(failure)) from error
         if not self._nitro_announced:
             logging.warning(
                 f"Running with inference settings: "
@@ -782,7 +711,7 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         self, data: AtomicData, undo_element_references: bool = True
     ) -> dict[str, torch.tensor]:
         if not self.lazy_model_intialized:
-            self._initialize(data)  # may fall back: merged -> general
+            self._initialize(data)
             revision = get_commit_hash_for_repo(os.path.dirname(__file__))
             logging.warning(
                 f"Running ({revision or 'unknown commit'}) with inference settings: "
@@ -819,9 +748,12 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         try:
             self.model.module.on_predict_check(data_device)
         except MergeMoleConsistencyError as error:
-            self._fall_back(error)
-            self._initialize(data)
-            self.model.module.on_predict_check(data_device)
+            raise MergeMoleConsistencyError(
+                self._cannot_run(
+                    "the merged MOLE model requires the same composition, charge, "
+                    f"spin, and task as the first call ({error})"
+                )
+            ) from error
 
         return self._run_inference(data_device, undo_element_references)
 
@@ -1009,7 +941,7 @@ class ParallelMLIPPredictUnit(MLIPPredictUnitProtocol):
         inference_model_path: str,
         device: str = "cpu",
         overrides: dict | None = None,
-        inference_settings: InferenceSettings | None = None,
+        inference_settings: InferenceSettings | str | None = None,
         seed: int = 41,
         atom_refs: dict | None = None,
         form_elem_refs: dict | None = None,
@@ -1026,16 +958,15 @@ class ParallelMLIPPredictUnit(MLIPPredictUnitProtocol):
 
         gp_config = gp_utils.resolve_gp_config_for_workers(gp_config, num_workers)
 
-        if inference_settings is not None and inference_settings.nitro:
-            without_nitro = dataclasses.replace(inference_settings, nitro=False)
-            change = _describe_settings_change(
-                inference_settings, without_nitro, device
+        inference_settings = guess_inference_settings(inference_settings)
+        if inference_settings.nitro:
+            raise UMANitroNotSupportedError(
+                inference_settings_error(
+                    describe_inference_settings(inference_settings),
+                    "UMA Nitro runs on one GPU; it does not support multi-worker "
+                    "or graph-parallel inference",
+                )
             )
-            logging.warning(
-                "UMA Nitro does not support multi-worker or graph-parallel "
-                f"inference. {change}"
-            )
-            inference_settings = without_nitro
 
         _mlip_pred_unit = MLIPPredictUnit(
             inference_model_path=inference_model_path,
@@ -1046,8 +977,6 @@ class ParallelMLIPPredictUnit(MLIPPredictUnitProtocol):
             atom_refs=atom_refs,
             form_elem_refs=form_elem_refs,
         )
-        if inference_settings is None:
-            inference_settings = InferenceSettings()
         self.inference_settings = inference_settings
         self._dataset_to_tasks = copy.deepcopy(_mlip_pred_unit.dataset_to_tasks)
         self._validate_atoms_data_fn = _mlip_pred_unit.model.module.validate_atoms_data

@@ -11,8 +11,6 @@ the GPUs it has variants for.
 
 from __future__ import annotations
 
-import gc
-import logging
 import sys
 
 import numpy as np
@@ -33,6 +31,11 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.models.uma.uma_nitro import NITRO_VARIANTS, nitro_gpu
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
+from fairchem.core.units.mlip_unit.api.inference import (
+    MergeMoleConsistencyError,
+    UMANitroNotSupportedError,
+    inference_settings_help,
+)
 
 
 def _gpu():
@@ -88,10 +91,6 @@ def _predictor(pretrained_model_name, tf32: bool) -> MLIPPredictUnit:
         "cuda",
         inference_settings=nitro_settings(tf32=tf32),
     )
-
-
-def _general(pretrained_model_name, tf32: bool) -> MLIPPredictUnit:
-    return general_predictor(checkpoint_path(pretrained_model_name), tf32=tf32)
 
 
 def _reference(pretrained_model_name) -> MLIPPredictUnit:
@@ -198,14 +197,22 @@ def test_matches_general_without_element_references(pretrained_model_name, tf32)
 
 
 @pytest.mark.parametrize(
-    ("preset", "tf32"),
-    [("default", False), ("nitro-fp32", False), ("nitro-tf32", True), ("nitro", True)],
+    ("mode", "tf32"),
+    [
+        ("md", True),
+        ("md_high_precision", False),
+        # Legacy names select their mode.
+        ("nitro-tf32", True),
+        ("nitro", True),
+        ("nitro-fp32", False),
+        ("high-precision", False),
+    ],
 )
-def test_presets_run_nitro(pretrained_model_name, preset, tf32):
+def test_modes_run_nitro(pretrained_model_name, mode, tf32):
     from fairchem.core import pretrained_mlip
 
     predictor = pretrained_mlip.get_predict_unit(
-        pretrained_model_name, device="cuda", inference_settings=preset
+        pretrained_model_name, device="cuda", inference_settings=mode
     )
     atoms = bulk("Cu", "fcc", a=3.6) * (2, 2, 2)
     atoms.calc = FAIRChemCalculator(predictor, task_name="omat")
@@ -215,18 +222,23 @@ def test_presets_run_nitro(pretrained_model_name, preset, tf32):
     assert predictor.inference_settings.tf32 is tf32
 
 
-def _assert_fell_back_at_the_same_precision(predictor, tf32: bool) -> None:
-    assert predictor._nitro is None
-    assert predictor.inference_settings.nitro is False
-    assert predictor.inference_settings.tf32 is tf32
+def _mode(tf32: bool) -> str:
+    return "'md'" if tf32 else "'md_high_precision'"
+
+
+def _assert_lists_the_modes(error: pytest.ExceptionInfo, tf32: bool) -> str:
+    message = str(error.value)
+    assert message.startswith(f"Cannot run with inference_settings={_mode(tf32)}: ")
+    assert message.endswith(inference_settings_help())
+    return message
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
 @pytest.mark.parametrize("change", ["composition", "charge", "task"])
-def test_another_system_falls_back(pretrained_model_name, change, tf32):
+def test_another_system_raises(pretrained_model_name, change, tf32):
     """
-    UMA Nitro serves its first call's system; another system runs the same
-    settings without nitro, and agrees with the general backend.
+    UMA Nitro serves its first call's system; another system raises with the
+    modes to choose from, and the predictor still serves the first system.
     """
     predictor = _predictor(pretrained_model_name, tf32)
     first = (molecule("H2O"), "omol", 0, 1)
@@ -237,20 +249,27 @@ def test_another_system_falls_back(pretrained_model_name, change, tf32):
         "charge": (molecule("H2O"), "omol", 1, 2),
         "task": (bulk("Cu", "fcc", a=3.6) * (2, 2, 2), "omat"),
     }[change]
-    output = predictor.predict(batch(other))
-    _assert_fell_back_at_the_same_precision(predictor, tf32)
-    general = _general(pretrained_model_name, tf32)
-    _check(output, general.predict(batch(other)), tf32)
+    with pytest.raises(MergeMoleConsistencyError) as error:
+        predictor.predict(batch(other))
+    message = _assert_lists_the_modes(error, tf32)
+    assert "UMA Nitro requires the same composition, charge, spin, and task" in (
+        message
+    )
+    _check(
+        predictor.predict(batch(first)),
+        _reference(pretrained_model_name).predict(batch(first)),
+        tf32,
+    )
+    assert _served_by_nitro(predictor, tf32)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
-def test_a_batch_falls_back(pretrained_model_name, tf32):
+def test_a_batch_raises(pretrained_model_name, tf32):
     predictor = _predictor(pretrained_model_name, tf32)
     water = (molecule("H2O"), "omol", 0, 1)
-    output = predictor.predict(batch(water, water))
-    _assert_fell_back_at_the_same_precision(predictor, tf32)
-    general = _general(pretrained_model_name, tf32)
-    _check(output, general.predict(batch(water, water)), tf32)
+    with pytest.raises(MergeMoleConsistencyError) as error:
+        predictor.predict(batch(water, water))
+    assert "one system per call, got 2" in _assert_lists_the_modes(error, tf32)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
@@ -292,12 +311,10 @@ def test_two_predictors_in_one_process(pretrained_model_name):
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
-def test_a_failure_on_its_first_call_falls_back(
-    pretrained_model_name, monkeypatch, tf32
-):
+def test_a_failure_on_its_first_call_raises(pretrained_model_name, monkeypatch, tf32):
     """
     A failure before UMA Nitro has served a call (e.g. its kernels fail to
-    compile) falls back, at the same precision, instead of failing the predictor.
+    compile) raises with the actual error and the modes to choose from.
     """
     predictor = _predictor(pretrained_model_name, tf32)
 
@@ -306,9 +323,26 @@ def test_a_failure_on_its_first_call_falls_back(
 
     monkeypatch.setattr(predictor._nitro, "predict", broken)
     data = batch((bulk("Cu", "fcc", a=3.6) * (2, 2, 2), "omat"))
-    output = predictor.predict(data)
-    _assert_fell_back_at_the_same_precision(predictor, tf32)
-    assert torch.isfinite(output["energy"]).all()
+    with pytest.raises(UMANitroNotSupportedError) as error:
+        predictor.predict(data)
+    message = _assert_lists_the_modes(error, tf32)
+    assert "failed on its first call (RuntimeError: kernel compilation failed)" in (
+        message
+    )
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_an_input_the_fast_path_cannot_serve_raises(pretrained_model_name, tf32):
+    """
+    A variant that would hand a call its fast path cannot serve to ordinary
+    FAIRChem raises instead: modes do not fall back.
+    """
+    predictor = _predictor(pretrained_model_name, tf32)
+    data = batch((bulk("Cu", "fcc", a=3.6) * (2, 2, 2), "omat"))
+    predictor.predict(data.clone())
+    assert predictor._nitro._nitro_variant is True
+    with pytest.raises(UMANitroNotSupportedError, match="cannot serve this input"):
+        MLIPPredictUnit.predict(predictor._nitro, data.clone())
 
 
 # The variants whose first call declines a configuration they were not built for.
@@ -318,40 +352,17 @@ DECLINING_VARIANTS = {"_inference_gb300_fp32"}
 def _declining_predictor(pretrained_model_name, tf32: bool):
     """
     A predictor served by a variant that declines on its first call, and the
-    variant's predictor module. Compile is off, so a fallback runs eagerly.
+    variant's predictor module.
     """
     if _variant(tf32) not in DECLINING_VARIANTS:
         pytest.skip("only the gb300/fp32 variant declines on its first call")
     predictor = MLIPPredictUnit(
         checkpoint_path(pretrained_model_name),
         "cuda",
-        inference_settings=nitro_settings(tf32=tf32, compile=False),
+        inference_settings=nitro_settings(tf32=tf32),
     )
     assert _served_by_nitro(predictor, tf32)
     return predictor, sys.modules[type(predictor._nitro).__module__]
-
-
-@pytest.mark.parametrize("tf32", PRECISIONS)
-def test_a_failure_after_the_input_moved_to_the_gpu_falls_back(
-    pretrained_model_name, monkeypatch, tf32
-):
-    """
-    A failure in the step, after the variant moved the caller's AtomicData to
-    the GPU in place, falls back and answers like the general backend.
-    """
-    predictor, module = _declining_predictor(pretrained_model_name, tf32)
-    devices = []
-
-    def broken(unit, p, data, **kwargs):
-        devices.append(data.pos.device.type)
-        raise RuntimeError("kernel compilation failed")
-
-    monkeypatch.setattr(module.runtime, "step", broken)
-    water = (molecule("H2O"), "omol", 0, 1)
-    output = predictor.predict(batch(water))
-    assert devices == ["cuda"]
-    _assert_fell_back_at_the_same_precision(predictor, tf32)
-    _check(output, _general(pretrained_model_name, tf32).predict(batch(water)), tf32)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
@@ -366,61 +377,19 @@ def test_a_failure_after_the_input_moved_to_the_gpu_falls_back(
         ("packing", "does not have exactly energy, forces and stress tasks"),
     ],
 )
-def test_an_unsupported_configuration_declines(
-    pretrained_model_name, monkeypatch, caplog, capsys, check, reason, tf32
+def test_an_unsupported_configuration_raises(
+    pretrained_model_name, monkeypatch, capsys, check, reason, tf32
 ):
     """
-    A configuration the variant was not built for declines on the first call:
-    the same settings run without nitro, with the reason and no Nitro banner.
+    A configuration the variant was not built for raises on the first call,
+    with the reason, the modes to choose from, and no Nitro banner.
     """
     predictor, module = _declining_predictor(pretrained_model_name, tf32)
     if check == "configuration":
         monkeypatch.setattr(module, "_unstitched", lambda unit: ["forced"])
     else:
         monkeypatch.setattr(module.outputs, "packing", lambda params: None)
-    water = (molecule("H2O"), "omol", 0, 1)
-    with caplog.at_level(logging.WARNING):
-        output = predictor.predict(batch(water))
-    _assert_fell_back_at_the_same_precision(predictor, tf32)
-    assert "UMA Nitro cannot serve this request: " in caplog.text
-    assert reason in caplog.text
-    assert "running fairchem's predict()" not in caplog.text
+    with pytest.raises(UMANitroNotSupportedError) as error:
+        predictor.predict(batch((molecule("H2O"), "omol", 0, 1)))
+    assert reason in _assert_lists_the_modes(error, tf32)
     assert "ENGAGED" not in capsys.readouterr().err
-    _check(output, _general(pretrained_model_name, tf32).predict(batch(water)), tf32)
-
-
-# The variants verified to return their GPU memory when the predictor falls back.
-RELEASING_VARIANTS = {"_inference_gb300_fp32", "_inference_gb300_tf32"}
-
-
-def _gpu_used() -> int:
-    # Per device, not per allocator: the GB300 TF32 arena is mapped through the
-    # CUDA driver, which torch.cuda.memory_allocated does not see.
-    torch.cuda.synchronize()
-    free, total = torch.cuda.mem_get_info()
-    return total - free
-
-
-@pytest.mark.parametrize("tf32", PRECISIONS)
-def test_a_fallback_returns_nitros_gpu_memory(pretrained_model_name, tf32):
-    """
-    After a fallback, the GPU memory UMA Nitro held for its last system is
-    returned, so the fallback runs without it.
-    """
-    if _variant(tf32) not in RELEASING_VARIANTS:
-        pytest.skip("returning memory on a fallback is verified on GB300 only")
-    predictor = MLIPPredictUnit(
-        checkpoint_path(pretrained_model_name),
-        "cuda",
-        inference_settings=nitro_settings(tf32=tf32, compile=False),
-    )
-    assert _served_by_nitro(predictor, tf32)
-    before = _gpu_used()
-    copper = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
-    predictor.predict(batch((copper, "omat")))
-    held = _gpu_used()
-    predictor.predict(batch((molecule("H2O"), "omol", 0, 1)))
-    _assert_fell_back_at_the_same_precision(predictor, tf32)
-    gc.collect()
-    torch.cuda.empty_cache()
-    assert held - _gpu_used() > (held - before) / 2

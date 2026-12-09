@@ -246,13 +246,13 @@ class FairChemModel(_TSModelInterface):
         if model_cache_dir and os.path.exists(model_cache_dir):
             self.predictor = pretrained_mlip.get_predict_unit(
                 model,
-                inference_settings="batch",
+                inference_settings="single_point",
                 device=device_str,
                 cache_dir=model_cache_dir,
             )
         else:
             self.predictor = pretrained_mlip.get_predict_unit(
-                model, inference_settings="batch", device=device_str
+                model, inference_settings="single_point", device=device_str
             )
 
         self.implemented_properties = ["energy", "forces"]

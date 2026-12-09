@@ -20,6 +20,7 @@ from fairchem.core.calculate.pretrained_mlip import (
     UnknownCheckpointError,
     resolve_checkpoint,
 )
+from fairchem.core.units.mlip_unit.api.inference import NAME_TO_INFERENCE_SETTING
 
 
 def test_resolve_checkpoint_path_has_no_refs(tmp_path):
@@ -89,13 +90,15 @@ def test_get_predict_unit_finetune_has_no_refs(tmp_path, monkeypatch, model_name
     monkeypatch.setattr(pretrained_mlip, "hf_hub_download", fake_hf_hub_download)
     monkeypatch.setattr(pretrained_mlip, "load_predict_unit", load_predict_unit)
 
-    predictor = pretrained_mlip.get_predict_unit(model_name, device="cpu")
+    predictor = pretrained_mlip.get_predict_unit(
+        model_name, device="cpu", inference_settings="single_point"
+    )
 
     assert downloads == [f"{model_name}.pt"]
     assert predictor is load_predict_unit.return_value
     load_predict_unit.assert_called_once_with(
         str(tmp_path / f"{model_name}.pt"),
-        "default",
+        NAME_TO_INFERENCE_SETTING["single_point"],
         None,
         "cpu",
         None,

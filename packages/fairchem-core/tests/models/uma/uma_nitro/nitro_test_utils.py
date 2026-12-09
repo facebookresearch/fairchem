@@ -24,7 +24,7 @@ from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     InferenceSettings,
     MLIPInferenceCheckpoint,
-    inference_settings_nitro_tf32,
+    inference_settings_md,
 )
 
 _DATASETS = {"omat": "omat", "omol": "omol"}
@@ -177,9 +177,9 @@ def checkpoint_path(pretrained_model_name: str) -> str:
 
 def nitro_settings(**changes) -> InferenceSettings:
     """
-    The ``nitro-tf32`` preset with some fields changed.
+    The ``md`` mode (UMA Nitro at TF32) with some fields changed.
     """
-    settings = inference_settings_nitro_tf32()
+    settings = inference_settings_md()
     for key, value in changes.items():
         setattr(settings, key, value)
     return settings

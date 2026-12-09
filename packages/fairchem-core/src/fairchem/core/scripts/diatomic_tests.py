@@ -66,12 +66,12 @@ def get_model(
     if not released:
         uma_pred = pretrained_mlip.load_predict_unit(
             model_name,
-            inference_settings="high-precision",
+            inference_settings="single_point",
             device="cuda",
         )
     else:
         uma_pred = pretrained_mlip.get_predict_unit(
-            model_name, inference_settings="high-precision", device="cuda"
+            model_name, inference_settings="single_point", device="cuda"
         )
     return uma_pred
 

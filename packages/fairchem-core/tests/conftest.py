@@ -116,9 +116,9 @@ def pytest_addoption(parser):
         action="store",
         default=None,
         help=(
-            "Named inference settings (e.g. default, multigpu, batch, traineval) "
+            "An inference mode (e.g. single_point, md_multigpu, md, traineval) "
             "to run the existing suite in. Shared pretrained-model fixtures load "
-            "with it (otherwise high-precision), and tests that opt in, such as "
+            "with it (otherwise single_point), and tests that opt in, such as "
             "the equivariance tests, use it instead of their own settings. Tests "
             "that pass explicit settings keep them."
         ),
@@ -126,18 +126,19 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    _FIXTURE_SETTINGS["inference_settings"] = "high-precision"
+    _FIXTURE_SETTINGS["inference_settings"] = "single_point"
     _FIXTURE_SETTINGS["eager"] = config.getoption("--eager-inference", default=False)
     requested = requested_inference_settings(config)
     if requested is not None:
         from fairchem.core.units.mlip_unit.api.inference import (
+            LEGACY_INFERENCE_SETTINGS,
             NAME_TO_INFERENCE_SETTING,
         )
 
-        if requested not in NAME_TO_INFERENCE_SETTING:
+        names = {*NAME_TO_INFERENCE_SETTING, *LEGACY_INFERENCE_SETTINGS}
+        if requested not in names:
             raise pytest.UsageError(
-                f"--inference-settings={requested!r} is not one of "
-                f"{sorted(NAME_TO_INFERENCE_SETTING)}"
+                f"--inference-settings={requested!r} is not one of {sorted(names)}"
             )
         _FIXTURE_SETTINGS["inference_settings"] = requested
     config.addinivalue_line("markers", "ocpapi_integration: ocpapi integration test")
@@ -216,7 +217,7 @@ def sweep_refs_from(config) -> str | None:
 
 # The named inference settings shared pretrained-model fixtures load with:
 # --inference-settings if given (set in pytest_configure), else FP32.
-_FIXTURE_SETTINGS = {"inference_settings": "high-precision", "eager": False}
+_FIXTURE_SETTINGS = {"inference_settings": "single_point", "eager": False}
 
 
 def requested_inference_settings(config) -> str | None:
@@ -686,7 +687,7 @@ def get_predict_unit_for_test(name_or_path, *, refs_from=None, **kwargs):
 
     from fairchem.core import pretrained_mlip
 
-    # FP32 (high-precision) unless --inference-settings names another mode;
+    # FP32 (single_point) unless --inference-settings names another mode;
     # tests of a specific mode pass it explicitly.
     kwargs.setdefault("inference_settings", fixture_inference_settings())
     if name_or_path in pretrained_mlip.available_models:

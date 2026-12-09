@@ -1,10 +1,9 @@
-# FAIRChem's nitro-fp32 preset (the default): nitro at FP32-level accuracy (tf32=False),
-# which UMA Nitro serves on the GPUs it has an FP32 variant for. Elsewhere the
-# predictor falls back to the same settings without nitro, which changes the
-# settings during a run and fails it, so a passing run used UMA Nitro
-# throughout.
+# FAIRChem's md_high_precision mode (legacy name nitro-fp32): UMA Nitro at
+# FP32-level accuracy (tf32=False) on the GPUs it has an FP32 variant for. A
+# request Nitro cannot serve raises instead of falling back, so a passing run
+# used UMA Nitro throughout.
 label: nitro-fp32
-preset: nitro-fp32
+preset: md_high_precision
 # Nitro serves one system per call, so each structure gets its own predictor.
 predictor_scope: structure
 # UMA Nitro's backward has no double backward, so it has no autograd Hessian

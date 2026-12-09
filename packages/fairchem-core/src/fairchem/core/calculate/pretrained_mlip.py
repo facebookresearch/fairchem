@@ -19,6 +19,7 @@ from omegaconf import OmegaConf
 from fairchem.core import calculate
 from fairchem.core._config import CACHE_DIR
 from fairchem.core.units.mlip_unit import MLIPPredictUnit, load_predict_unit
+from fairchem.core.units.mlip_unit.api.inference import guess_inference_settings
 
 if TYPE_CHECKING:
     from fairchem.core.units.mlip_unit import InferenceSettings
@@ -133,7 +134,7 @@ def resolve_checkpoint(
 
 def get_predict_unit(
     model_name: str,
-    inference_settings: InferenceSettings | str = "default",
+    inference_settings: InferenceSettings | str | None = None,
     overrides: dict | None = None,
     device: Literal["cuda", "cpu"] | None = None,
     cache_dir: str = CACHE_DIR,
@@ -147,19 +148,16 @@ def get_predict_unit(
     Args:
         model_name: Name of the model to load from available pretrained models, or a
             path to a checkpoint file. Paths are loaded without reference energies.
-        inference_settings: Settings for inference. "default" (the same as
-            "nitro-fp32") runs UMA Nitro at FP32-level accuracy for uma-s-1p2p1,
-            uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan on GB300, GB200, H200,
-            H100 (SXM or NVL), and A100 GPUs and "high-precision" otherwise.
-            "nitro-tf32" runs UMA Nitro with TF32 matrix multiplies on those GPUs,
-            and "multigpu"
-            otherwise; "nitro" is another name for it. "nitro-tf32" and
-            "multigpu" are reduced-precision modes; "multigpu" uses merge_mole +
-            compile with TF32 matrix multiplies on CUDA. "high-precision" uses
-            merge_mole + compile in full FP32. "multigpu" and "high-precision" fall
-            back automatically if their fixed-input contract is broken. "batch" keeps
-            MOLE unmerged for heterogeneous inputs. More advanced use cases can use a
-            custom InferenceSettings object.
+        inference_settings: The inference mode, required (there is no default):
+            "md" (fixed-system MD with UMA Nitro at TF32), "md_high_precision"
+            (fixed-system MD with UMA Nitro at FP32-level accuracy), "single_point"
+            (FP32 for individual structures, mixed batches, or very large systems,
+            with activation checkpointing to save GPU memory), "single_point_fp64"
+            (FP64 for numerical checks), or "md_multigpu" (fixed-system MD at TF32
+            over ``workers`` GPUs); or an InferenceSettings object. Without one, the
+            error lists the modes. A mode that cannot serve a request raises with the
+            actual error and the modes to choose from; modes do not fall back to one
+            another. Legacy names (e.g. "nitro-tf32", "batch") select their mode.
         overrides: Optional dictionary of settings to override default inference settings.
         device: Optional torch device to load the model onto. If None, uses the default device.
         cache_dir: Path to folder where model files will be stored. Default is "~/.cache/fairchem"
@@ -175,6 +173,8 @@ def get_predict_unit(
         UnknownCheckpointError: If model_name is neither a registered model name nor
             an existing file. Subclasses KeyError and ValueError.
     """
+    # Before the checkpoint downloads: there is no default mode.
+    inference_settings = guess_inference_settings(inference_settings)
     checkpoint = resolve_checkpoint(model_name, cache_dir)
     return load_predict_unit(
         checkpoint.path,

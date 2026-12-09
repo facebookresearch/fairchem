@@ -25,7 +25,10 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.models.uma import uma_nitro
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
-from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
+from fairchem.core.units.mlip_unit.api.inference import (
+    InferenceSettings,
+    MergeMoleConsistencyError,
+)
 
 pytestmark = [
     pytest.mark.gpu(),
@@ -89,15 +92,18 @@ def test_a_nitro_predictor_without_a_model_serves(pretrained_model_name, monkeyp
     assert stand_in.calls == 1
     assert stand_in.validated == ["omat"]
 
-    # Another composition: the HydraModel serves from here on, and answers.
+    # Another composition raises instead of falling back to the HydraModel; the
+    # predictor still serves its first system.
     salt = bulk("NaCl", "rocksalt", a=5.6)
     salt.calc = FAIRChemCalculator(predictor, task_name="omat")
-    energy = salt.get_potential_energy()
+    with pytest.raises(MergeMoleConsistencyError, match="same composition"):
+        salt.get_potential_energy()
     assert stand_in.calls == 1
-    assert predictor.inference_settings.nitro is False
-    assert predictor.tasks is not stand_in.tasks
-    assert "omat_energy" in predictor.tasks
-    assert energy != pytest.approx(-7.0)
+    assert predictor.inference_settings.nitro is True
+    assert predictor.tasks is stand_in.tasks
+    copper.rattle(0.01, seed=1)
+    assert copper.get_potential_energy() == pytest.approx(-7.0)
+    assert stand_in.calls == 2
 
 
 def test_a_nitro_build_keeps_the_callers_seed(pretrained_model_name, monkeypatch):

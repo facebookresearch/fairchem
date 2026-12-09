@@ -209,10 +209,19 @@ Default configs in `packages/fairchem-core/configs/`. Overrides via CLI: `fairch
 ```python
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p1", device="cuda", inference_settings="single_point"
+)
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 atoms.calc = calc
 ```
+
+`inference_settings` is required (no default): `md`, `md_high_precision`,
+`single_point`, `single_point_fp64`, or `md_multigpu`, or an
+`InferenceSettings` object (`units/mlip_unit/api/inference.py`). Legacy names
+(`nitro-tf32`, `batch`, ...) map through `LEGACY_INFERENCE_SETTINGS`. No mode
+falls back to another: a request a mode cannot serve raises with the actual
+error and the list of modes (`inference_settings_error`).
 
 ## Repository Structure
 
@@ -318,18 +327,19 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
 
 ## UMA Nitro
 
-- Nitro serves nitro mode for uma-s-1p2p1 and its two fine-tunes
-  (`uma_nitro.NITRO_CHECKPOINTS`) on the GPUs and precisions it has a
-  variant for (`uma_nitro.NITRO_VARIANTS`: GB300, H200 and A100 TF32/FP32);
-  every other request runs the preset without nitro at the same
-  precision (high-precision for nitro-fp32, multigpu for nitro-tf32). H100 SXM
-  and NVL run the H200 files and GB200 the GB300 files
-  (`uma_nitro.BORROWED_SMS` requires their 132 and 152 SMs); both mappings
-  pass the regression suite on those GPUs.
-- Presets: `nitro-fp32` (the default) is `high-precision` plus `nitro=True`,
-  and `nitro-tf32` (alias `nitro`) is `multigpu` plus `nitro=True`. Every
-  Nitro fallback only turns `nitro` off, so a fallback keeps the preset's
-  precision; keep it that way when adding presets or fallbacks.
+- Nitro serves the `md` (TF32) and `md_high_precision` (FP32) modes for
+  uma-s-1p2p1 and its two fine-tunes (`uma_nitro.NITRO_CHECKPOINTS`) on the
+  GPUs and precisions it has a variant for (`uma_nitro.NITRO_VARIANTS`: GB300,
+  H200 and A100 TF32/FP32). H100 SXM and NVL run the H200 files and GB200 the
+  GB300 files (`uma_nitro.BORROWED_SMS` requires their 132 and 152 SMs); both
+  mappings pass the regression suite on those GPUs.
+- Modes: `md` is `md_multigpu` plus `nitro=True`, and `md_high_precision` is
+  `inference_settings_high_precision()` plus `nitro=True`. Every other request
+  (another GPU or checkpoint, a batch, another system than the first call's)
+  raises `UMANitroNotSupportedError` or `MergeMoleConsistencyError` with the
+  modes to choose from; nothing falls back. A variant's own predictor is marked
+  `_nitro_variant`, so a variant that hands a call to `MLIPPredictUnit.predict`
+  raises instead of running FAIRChem.
 - The `uma_nitro/_inference_<gpu>_<precision>.py` files are the source of
   record. Never edit or reformat them by hand: extract the package with
   `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py

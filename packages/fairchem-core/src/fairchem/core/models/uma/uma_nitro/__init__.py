@@ -8,14 +8,14 @@ UMA Nitro: fast energy, force, and stress inference for uma-s-1p2p1 and its
 fine-tunes uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, on the GPUs and
 precisions it was built and verified for.
 
-Select it with ``inference_settings="nitro-fp32"`` (the default, FP32-level
-accuracy) or ``"nitro-tf32"`` (TF32 matrix multiplies, faster). Each variant
-is one generated file, ``_inference_<gpu>_<precision>.py`` (see
+Select it with ``inference_settings="md_high_precision"`` (FP32-level
+accuracy) or ``"md"`` (TF32 matrix multiplies, faster). Each variant is one
+generated file, ``_inference_<gpu>_<precision>.py`` (see
 ``fairchem/core/scripts/flatten_uma_nitro.py``), whose ``build_fast`` returns
 the predictor that ``MLIPPredictUnit`` delegates its calls to. ``nitro_module``
 picks the variant for a request, and raises ``UMANitroNotSupportedError`` for
-any request no variant serves, which the predict unit answers by running the
-same settings without nitro.
+any request no variant serves, which the predict unit raises with the modes to
+choose from; it does not fall back to another mode.
 """
 
 from __future__ import annotations
@@ -198,7 +198,7 @@ def nitro_module(settings, path, device) -> ModuleType:
             f"no Nitro variant for {torch.cuda.get_device_name(device)} at "
             f"{precision}; Nitro runs on {supported}"
             + (
-                "; inference_settings='nitro-tf32' runs Nitro on this GPU"
+                "; inference_settings='md' runs Nitro on this GPU"
                 if (nitro_gpu(device), "tf32") in NITRO_VARIANTS
                 else ""
             )
@@ -293,7 +293,7 @@ def startup_hint(error: BaseException) -> str | None:
 
 def startup_failure(error: BaseException, when: str) -> UMANitroNotSupportedError:
     """
-    The fallback error for a UMA Nitro that cannot start: what went wrong, and a
+    The error for a UMA Nitro that cannot start: what went wrong, and a
     suggested fix where the failure is a common one.
 
     Args:

@@ -37,9 +37,9 @@ def test_eager_settings_preserve_precision_and_model_options(name, monkeypatch):
 def test_unrequested_eager_policy_preserves_interactive_defaults(monkeypatch):
     monkeypatch.setitem(test_config._FIXTURE_SETTINGS, "eager", False)
     monkeypatch.setitem(
-        test_config._FIXTURE_SETTINGS, "inference_settings", "high-precision"
+        test_config._FIXTURE_SETTINGS, "inference_settings", "single_point"
     )
-    assert test_config.fixture_inference_settings() == "high-precision"
+    assert test_config.fixture_inference_settings() == "single_point"
     settings = InferenceSettings(compile=True, nitro=True, tf32=True)
     assert test_config.inference_settings_for_test(settings) is settings
 
@@ -66,7 +66,7 @@ def test_shared_predictor_receives_eager_settings_without_changing_explicit_mode
 ):
     monkeypatch.setitem(test_config._FIXTURE_SETTINGS, "eager", True)
     monkeypatch.setitem(
-        test_config._FIXTURE_SETTINGS, "inference_settings", "high-precision"
+        test_config._FIXTURE_SETTINGS, "inference_settings", "md_high_precision"
     )
     loads = []
 
@@ -121,7 +121,7 @@ def test_eager_prediction_loads_real_checkpoint_without_compilation(
     torch.save(random_checkpoint(num_layers=1), checkpoint)
     monkeypatch.setitem(test_config._FIXTURE_SETTINGS, "eager", True)
     monkeypatch.setitem(
-        test_config._FIXTURE_SETTINGS, "inference_settings", "high-precision"
+        test_config._FIXTURE_SETTINGS, "inference_settings", "md_high_precision"
     )
 
     def reject_compile(*args, **kwargs):

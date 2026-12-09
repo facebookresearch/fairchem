@@ -75,7 +75,7 @@ Choose your task based on the application domain. Each task corresponds to a spe
 (uma-s-1p2p1-fine-tunes)=
 ## UMA-S-1.2.1 fine-tunes: D4rev and r²SCAN
 
-`uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` are two fine-tuned variants of UMA-S-1.2.1 at higher levels of theory, both served by UMA Nitro on NVIDIA GB300, H200, H100 (SXM or NVL), and A100 GPUs (A100 with `nitro-tf32` only). Each has a single task with a different level of theory than the corresponding task of `uma-s-1p2p1`.
+`uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` are two fine-tuned variants of UMA-S-1.2.1 at higher levels of theory, both served by UMA Nitro (`inference_settings="md"` or `"md_high_precision"`) on NVIDIA GB300, GB200, H200, H100 (SXM or NVL), and A100 GPUs. Each has a single task with a different level of theory than the corresponding task of `uma-s-1p2p1`.
 
 | Model name | Task | Level of theory | Training data | Use it for |
 |------|------|------|------|------|
@@ -92,11 +92,15 @@ Do not add dispersion to `uma-s-1p2p1-ft-d4rev`. We recommend using `uma-s-1p2p1
 from fairchem.core import DFTD3Calculator, FAIRChemCalculator, pretrained_mlip
 
 # molecules: wB97M-D4rev (dispersion is already included, do not add D3)
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1-ft-d4rev", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1-ft-d4rev", device="cuda", inference_settings="md"
+)
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
 # materials: r2SCAN + D3(BJ)
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1-ft-r2scan", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1-ft-r2scan", device="cuda", inference_settings="md"
+)
 calc = DFTD3Calculator(
     FAIRChemCalculator(predictor, task_name="omat"), functional="r2scan", device="cuda"
 )
