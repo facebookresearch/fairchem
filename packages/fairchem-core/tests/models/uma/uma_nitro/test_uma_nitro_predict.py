@@ -56,7 +56,7 @@ PRECISIONS = [
 
 def _check(output: dict, expected: dict, tf32: bool) -> None:
     """
-    Agreement with the general backend: at TF32, within the reduced-precision
+    Agreement with the reference: at TF32, within the reduced-precision
     tolerance UMA Nitro is held to; at FP32, to FP32 round-off.
     """
     if tf32:
@@ -94,6 +94,17 @@ def _general(pretrained_model_name, tf32: bool) -> MLIPPredictUnit:
     return general_predictor(checkpoint_path(pretrained_model_name), tf32=tf32)
 
 
+def _reference(pretrained_model_name) -> MLIPPredictUnit:
+    """
+    The reference for what UMA Nitro computes itself: the general backend at
+    FP32 at both precisions. At TF32 the general backend at TF32 carries its own
+    TF32 error, which adds to Nitro's: on an A100, for H2O+ it sat 0.130 eV/A
+    from FP64 where Nitro sat 0.064, and their difference passed the TF32
+    tolerance only when the two errors happened to cancel.
+    """
+    return general_predictor(checkpoint_path(pretrained_model_name), tf32=False)
+
+
 def _variant(tf32: bool) -> str | None:
     return NITRO_VARIANTS.get((_gpu(), "tf32" if tf32 else "fp32"))
 
@@ -121,11 +132,11 @@ def _served_by_nitro(predictor, tf32: bool) -> bool:
 )
 def test_matches_general(pretrained_model_name, system, tf32):
     """
-    UMA Nitro serves nitro mode and agrees with the general backend at the
-    same precision, including isolated atoms and systems without edges.
+    UMA Nitro serves nitro mode and agrees with the general backend, including
+    isolated atoms and systems without edges.
     """
     predictor = _predictor(pretrained_model_name, tf32)
-    general = _general(pretrained_model_name, tf32)
+    general = _reference(pretrained_model_name)
     assert _served_by_nitro(predictor, tf32)
     atoms = system[0]
     for step in range(3):
@@ -159,11 +170,11 @@ FINE_TUNE_SYSTEMS = {
 def test_fine_tunes_match_general(pretrained_model_name, index, tf32):
     """
     UMA Nitro serves uma-s-1p2p1's fine-tunes with the same kernels and agrees
-    with the general backend at the same precision.
+    with the general backend.
     """
     system = FINE_TUNE_SYSTEMS[pretrained_model_name][index]
     predictor = _predictor(pretrained_model_name, tf32)
-    general = _general(pretrained_model_name, tf32)
+    general = _reference(pretrained_model_name)
     assert _served_by_nitro(predictor, tf32)
     for step in range(3):
         moved = system[0].copy()
@@ -179,7 +190,7 @@ def test_matches_general_without_element_references(pretrained_model_name, tf32)
     predictor = _predictor(pretrained_model_name, tf32)
     data = batch((bulk("Cu", "fcc", a=3.6) * (2, 2, 2), "omat"))
     output = predictor.predict(data.clone(), undo_element_references=False)
-    expected = _general(pretrained_model_name, tf32).predict(
+    expected = _reference(pretrained_model_name).predict(
         data.clone(), undo_element_references=False
     )
     assert _served_by_nitro(predictor, tf32)
@@ -260,7 +271,7 @@ def test_md_with_a_growing_graph(pretrained_model_name, tf32):
     end = atoms.get_potential_energy() + atoms.get_kinetic_energy()
     assert _served_by_nitro(predictor, tf32)
     assert abs(end - start) / len(atoms) < 5e-3
-    general = _general(pretrained_model_name, tf32)
+    general = _reference(pretrained_model_name)
     data = batch((atoms, "omat"))
     _check(predictor.predict(data.clone()), general.predict(data.clone()), tf32)
 
