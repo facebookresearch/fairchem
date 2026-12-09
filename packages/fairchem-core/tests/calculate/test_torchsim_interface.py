@@ -345,8 +345,6 @@ def test_mixed_pbc_systems() -> None:
     single_states = [
         ts.io.atoms_to_state([atoms], device=DEVICE, dtype=DTYPE) for atoms in systems
     ]
-    if single_states[0].pbc.ndim == 1:
-        pytest.skip("installed torch-sim has no per-system pbc")
     state = ts.io.atoms_to_state(systems, device=DEVICE, dtype=DTYPE)
     # move atoms out of their cells so wrapping must follow each system's own pbc
     shift = torch.tensor([3.0, 3.0, 7.0], device=DEVICE, dtype=DTYPE)
