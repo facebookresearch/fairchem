@@ -322,6 +322,10 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   cuDNN state instead of introducing overlapping context managers.
 - Use the `tf32_context_manager` name for that policy; it controls both matmul
   precision and cuDNN TF32, so `matmul_context` is too narrow.
+- Under TF32, cuBLAS picks a TF32 tensor-core or an FP32 kernel for a small GEMM
+  per GPU (H100/H200 and GB300 differ), so TF32 numerics differ by GPU. Keep a
+  small GEMM whose rounding the model amplifies, such as the ones that build the
+  edge rotations, in `nn.matmul.fp32_matmul`.
 - Training FLOPs profiling invokes the model from `on_train_start`; scoped
   execution settings must cover profiling as well as train/eval step methods.
 
