@@ -39,8 +39,8 @@ def load_predict_unit(
         path: Path to the checkpoint file
         inference_settings: Settings for inference. "default" (the same as
             "nitro-fp32") runs UMA Nitro at FP32-level accuracy for uma-s-1p2p1 and
-            its fine-tunes on GB300, H200, H100 (SXM or NVL), and A100 GPUs and
-            "high-precision" otherwise; "nitro-tf32" runs it with TF32 matrix
+            its fine-tunes on GB300, GB200, H200, H100 (SXM or NVL), and A100 GPUs
+            and "high-precision" otherwise; "nitro-tf32" runs it with TF32 matrix
             multiplies on those GPUs, and "multigpu" otherwise.
             "multigpu" is a reduced-precision mode (merge_mole + compile with
             TF32 matrix multiplies on CUDA); "high-precision" uses merge_mole + compile

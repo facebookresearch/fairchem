@@ -90,10 +90,23 @@ def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
 
 
 @pytest.mark.parametrize(
+    ("precision", "variant"), [("tf32", "gb300/tf32"), ("fp32", "gb300/fp32")]
+)
+def test_gb200_runs_the_gb300_files(gpu, precision, variant):
+    gpu(name="NVIDIA GB200", sms=152)
+    settings = inference_settings_nitro_tf32()
+    settings.tf32 = precision == "tf32"
+    module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
+    assert module.__name__.endswith(f"_inference_{variant.replace('/', '_')}")
+    assert variant == module._VARIANT
+
+
+@pytest.mark.parametrize(
     ("name", "tf32", "sms"),
     [
         ("NVIDIA H100 PCIe", True, 114),
         ("NVIDIA H100 80GB HBM3 MIG 3g.40gb", True, 60),
+        ("NVIDIA GB200 MIG 3g.93gb", True, 66),
         ("NVIDIA GH200 480GB", True, 132),
         ("NVIDIA B300 SXM6 AC", True, 148),
         ("NVIDIA B200", True, 148),
@@ -106,6 +119,7 @@ def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
     ids=[
         "h100-pcie",
         "h100-mig",
+        "gb200-mig",
         "gh200",
         "b300",
         "b200",

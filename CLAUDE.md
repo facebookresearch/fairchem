@@ -323,9 +323,9 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   variant for (`uma_nitro.NITRO_VARIANTS`: GB300, H200 and A100 TF32/FP32);
   every other request runs the preset without nitro at the same
   precision (high-precision for nitro-fp32, multigpu for nitro-tf32). H100 SXM
-  and NVL run the
-  H200 files (`uma_nitro.BORROWED_SMS` requires their 132 SMs); that mapping
-  has not been run on an H100 yet.
+  and NVL run the H200 files and GB200 the GB300 files
+  (`uma_nitro.BORROWED_SMS` requires their 132 and 152 SMs); both mappings
+  pass the regression suite on those GPUs.
 - Presets: `nitro-fp32` (the default) is `high-precision` plus `nitro=True`,
   and `nitro-tf32` (alias `nitro`) is `multigpu` plus `nitro=True`. Every
   Nitro fallback only turns `nitro` off, so a fallback keeps the preset's

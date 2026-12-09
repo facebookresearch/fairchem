@@ -43,14 +43,16 @@ if TYPE_CHECKING:
 
 # (GPU, precision) -> the file that serves it. The GPU is a whole word of
 # torch.cuda.get_device_name(): "H200" is "NVIDIA H200" or "NVIDIA H200 NVL",
-# not "NVIDIA GH200". H100 runs the H200 files (same Hopper die), which have not
-# been run on an H100 yet. Every other GPU runs the preset without nitro,
-# including ones with a
-# listed GPU's CUDA capability (GH200 is 9.0 like H200, A30 and A800 8.0 like
-# A100, B300 10.3 like GB300).
+# not "NVIDIA GH200". H100 runs the H200 files (same Hopper die) and GB200 the
+# GB300 files (same Blackwell SM count); both passed the regression suite on
+# those GPUs. Every other GPU runs the preset without nitro, including ones with
+# a listed GPU's CUDA capability (GH200 is 9.0 like H200, A30 and A800 8.0 like
+# A100, B300 10.3 like GB300, B200 10.0 like GB200).
 NITRO_VARIANTS = {
     ("GB300", "tf32"): "_inference_gb300_tf32",
     ("GB300", "fp32"): "_inference_gb300_fp32",
+    ("GB200", "tf32"): "_inference_gb300_tf32",
+    ("GB200", "fp32"): "_inference_gb300_fp32",
     ("H200", "tf32"): "_inference_h200_tf32",
     ("H200", "fp32"): "_inference_h200_fp32",
     ("H100", "tf32"): "_inference_h200_tf32",
@@ -64,8 +66,9 @@ NITRO_VARIANTS = {
 BOARD_NAMES = {"PG509": "A100"}
 
 # GPUs that run another GPU's files, and the SM count those files were tuned
-# at: H100 SXM and NVL (132 SMs, like H200), not H100 PCIe (114) or MIG slices.
-BORROWED_SMS = {"H100": 132}
+# at: H100 SXM and NVL (132 SMs, like H200), not H100 PCIe (114) or MIG slices,
+# and GB200 (152 SMs, like GB300), not its MIG slices.
+BORROWED_SMS = {"H100": 132, "GB200": 152}
 
 # The checkpoints Nitro serves, by MD5: uma-s-1p2p1 and its two fine-tunes,
 # which share its backbone.
