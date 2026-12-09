@@ -1042,7 +1042,11 @@ def test_merge_mole_with_supercell(supercell_matrix, uma_merge_mole_predict_unit
 
 @pytest.mark.gpu()
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
-def test_merge_mole_composition_change_falls_back(pretrained_checkpoint, caplog):
+def test_merge_mole_composition_change_raises(pretrained_checkpoint):
+    """
+    A merged predictor given another composition raises with the modes to choose
+    from instead of falling back, and still serves its first composition.
+    """
     atoms_cu = bulk("Cu", "fcc", a=3.6)
 
     settings = InferenceSettings(merge_mole=True, external_graph_gen=False)
@@ -1052,16 +1056,18 @@ def test_merge_mole_composition_change_falls_back(pretrained_checkpoint, caplog)
     calc = FAIRChemCalculator(predict_unit, task_name="omat")
 
     atoms_cu.calc = calc
-    _ = atoms_cu.get_potential_energy()
+    energy = atoms_cu.get_potential_energy()
 
     atoms_al = bulk("Al", "fcc", a=4.05)
     atoms_al.calc = calc
+    with pytest.raises(MergeMoleConsistencyError, match="same composition") as error:
+        atoms_al.get_potential_energy()
+    assert str(error.value).endswith(inference_settings_help())
+    assert predict_unit.inference_settings.merge_mole is True
 
-    with caplog.at_level("WARNING"):
-        _ = atoms_al.get_potential_energy()
-    assert "fast path (merge_mole + compile) is only available" in caplog.text
-    assert predict_unit.inference_settings.merge_mole is False
-    assert predict_unit.inference_settings.compile is False
+    copper = bulk("Cu", "fcc", a=3.6)
+    copper.calc = calc
+    npt.assert_allclose(copper.get_potential_energy(), energy, rtol=1e-6)
 
 
 @pytest.mark.gpu()
@@ -1172,8 +1178,11 @@ def test_merge_mole_consistent_batch(pretrained_checkpoint):
 
 @pytest.mark.gpu()
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
-def test_merge_mole_inconsistent_batch_falls_back(pretrained_checkpoint, caplog):
-    """A mixed-composition first batch permanently disables the fast path."""
+def test_merge_mole_inconsistent_batch_raises(pretrained_checkpoint):
+    """
+    A mixed-composition batch cannot be merged: it raises with the modes to choose
+    from (single_point serves mixed batches) instead of falling back.
+    """
     settings = InferenceSettings(merge_mole=True, external_graph_gen=False)
     predict_unit = get_predict_unit_for_test(
         pretrained_checkpoint, device="cuda", inference_settings=settings
@@ -1185,13 +1194,12 @@ def test_merge_mole_inconsistent_batch_falls_back(pretrained_checkpoint, caplog)
     ]
     batch = atomicdata_list_to_batch(atomic_data_list)
 
-    with caplog.at_level("WARNING"):
-        preds = predict_unit.predict(batch)
-
-    assert torch.isfinite(preds["energy"]).all()
-    assert "fast path (merge_mole + compile) is only available" in caplog.text
-    assert predict_unit.inference_settings.merge_mole is False
-    assert predict_unit.inference_settings.compile is False
+    with pytest.raises(
+        MergeMoleConsistencyError, match="same reduced composition"
+    ) as e:
+        predict_unit.predict(batch)
+    assert str(e.value).endswith(inference_settings_help())
+    assert predict_unit.inference_settings.merge_mole is True
 
 
 @pytest.mark.gpu()
