@@ -320,8 +320,8 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
 
 - Nitro serves nitro mode for uma-s-1p2p1 and its two fine-tunes
   (`uma_nitro.NITRO_CHECKPOINTS`) on the GPUs and precisions it has a
-  variant for (`uma_nitro.NITRO_VARIANTS`: GB300 and H200 TF32/FP32, A100
-  TF32); every other request runs the preset without nitro at the same
+  variant for (`uma_nitro.NITRO_VARIANTS`: GB300, H200 and A100 TF32/FP32);
+  every other request runs the preset without nitro at the same
   precision (high-precision for nitro-fp32, multigpu for nitro-tf32). H100 SXM
   and NVL run the
   H200 files (`uma_nitro.BORROWED_SMS` requires their 132 SMs); that mapping

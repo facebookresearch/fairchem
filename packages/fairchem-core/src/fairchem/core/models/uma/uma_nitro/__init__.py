@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 # been run on an H100 yet. Every other GPU runs the preset without nitro,
 # including ones with a
 # listed GPU's CUDA capability (GH200 is 9.0 like H200, A30 and A800 8.0 like
-# A100, B300 10.3 like GB300). A100 has no FP32 variant.
+# A100, B300 10.3 like GB300).
 NITRO_VARIANTS = {
     ("GB300", "tf32"): "_inference_gb300_tf32",
     ("GB300", "fp32"): "_inference_gb300_fp32",
@@ -56,6 +56,7 @@ NITRO_VARIANTS = {
     ("H100", "tf32"): "_inference_h200_tf32",
     ("H100", "fp32"): "_inference_h200_fp32",
     ("A100", "tf32"): "_inference_a100_tf32",
+    ("A100", "fp32"): "_inference_a100_fp32",
 }
 
 # Boards some hosts name by NVIDIA board number rather than product: A100 SXM4

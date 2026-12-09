@@ -75,6 +75,9 @@ def gpu(monkeypatch):
         ("NVIDIA A100 80GB PCIe", "tf32", "a100/tf32"),
         ("NVIDIA PG509-210", "tf32", "a100/tf32"),
         ("NVIDIA PG509-200", "tf32", "a100/tf32"),
+        ("NVIDIA A100-SXM4-80GB", "fp32", "a100/fp32"),
+        ("NVIDIA A100 80GB PCIe", "fp32", "a100/fp32"),
+        ("NVIDIA PG509-210", "fp32", "a100/fp32"),
     ],
 )
 def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
@@ -89,7 +92,6 @@ def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
 @pytest.mark.parametrize(
     ("name", "tf32", "sms"),
     [
-        ("NVIDIA A100-SXM4-80GB", False, 108),
         ("NVIDIA H100 PCIe", True, 114),
         ("NVIDIA H100 80GB HBM3 MIG 3g.40gb", True, 60),
         ("NVIDIA GH200 480GB", True, 132),
@@ -102,7 +104,6 @@ def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
         ("Tesla T4", True, 40),
     ],
     ids=[
-        "a100-fp32",
         "h100-pcie",
         "h100-mig",
         "gh200",

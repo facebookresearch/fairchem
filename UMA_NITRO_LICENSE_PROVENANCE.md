@@ -69,8 +69,8 @@ and a notice of each change Meta made. The file embeds the variant's
 and the license text is also in
 [`licenses/LICENSE.quack`](licenses/LICENSE.quack). QuACK ships no NOTICE file.
 
-The other generated files (GB300 FP32, H200 TF32 and FP32, A100 TF32) contain
-no third-party source.
+The other generated files (GB300 FP32, H200 TF32 and FP32, A100 TF32 and FP32)
+contain no third-party source.
 
 ## Runtime dependencies
 
@@ -79,7 +79,7 @@ UMA Nitro directly uses:
 - Python standard-library modules;
 - NumPy;
 - PyTorch;
-- Triton (GB300 FP32, H200 TF32, A100 TF32);
+- Triton (GB300 FP32, H200 TF32, A100 TF32 and FP32);
 - CUTLASS/CuTe DSL (GB300);
 - CUDA Python driver bindings, including NVRTC, which compiles the embedded
   CUDA C++ sources at first use; and
