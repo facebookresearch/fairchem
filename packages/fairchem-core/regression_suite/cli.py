@@ -468,7 +468,7 @@ def _quick(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> in
     suites = selected_suites(args.suite, reference, suites)
     checkpoint = args.checkpoint or str(settings.checkpoint)
     resolved = resolve_checkpoint(checkpoint, args.checkpoint_id)[0]
-    check_task_map(resolved, args.map_tasks_to, suites)
+    check_task_map(resolved, args.map_tasks_to)
     run_on = resolve_run_on(args.run_on)
     return _check(
         "quick",
@@ -590,25 +590,15 @@ def _head(checkpoint: str, head: str | None) -> str:
     Return the dataset whose head checks a fine-tune: ``head``, or else the
     checkpoint's only dataset.
     """
-    try:
-        datasets = checkpoint_datasets(checkpoint)
-    except Exception as error:
-        raise CommandError(
-            f"cannot read the datasets of {checkpoint}: {error}"
-        ) from error
-    if head is None and len(datasets) == 1:
-        return datasets[0]
-    if head is None:
+    if head is not None:
+        return head
+    datasets = checkpoint_datasets(checkpoint)
+    if len(datasets) != 1:
         raise CommandError(
             f"the checkpoint has datasets {', '.join(datasets)}; choose the "
             "fine-tuned one with --head"
         )
-    if head not in datasets:
-        raise CommandError(
-            f"--head {head}: the checkpoint has no such dataset; choose one of "
-            f"{', '.join(datasets)}"
-        )
-    return head
+    return datasets[0]
 
 
 def _refuse_nitro(checkpoint: str, *, cpu: bool) -> None:

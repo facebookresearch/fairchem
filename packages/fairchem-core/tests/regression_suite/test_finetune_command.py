@@ -114,7 +114,8 @@ def test_the_head_is_the_only_dataset_or_the_named_one(
         (
             ("omat",),
             ["--head", "omol"],
-            "--head omol: the checkpoint has no such dataset; choose one of omat",
+            "--map-tasks-to omol: the checkpoint has no such dataset; choose one "
+            "of omat",
         ),
     ],
 )

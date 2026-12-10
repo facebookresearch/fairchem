@@ -26,7 +26,6 @@ from regression_suite.artifacts.storage import (
 from regression_suite.evaluation.comparison import summarize_run
 from regression_suite.execution.campaign import recorded_suites
 from regression_suite.execution.runner import (
-    check_task_map,
     run_suite,
     task_config,
 )
@@ -35,7 +34,6 @@ from regression_suite.spec.hashing import stable_hash
 from regression_suite.spec.schema import (
     BASELINE_SCHEMA_VERSION,
     CALIBRATION_RUNS,
-    CommandError,
     RegressionSchemaError,
 )
 from regression_suite.suites import STANDARD_SUITES, load_suite
@@ -68,33 +66,20 @@ def _model(checkpoint: Path) -> list[str]:
     return [*model, "--run-on", "local"]
 
 
-@pytest.mark.parametrize(
-    ("command", "mapping", "error"),
-    [
-        (
-            ["baseline", "--dry-run"],
-            ["--map-tasks-to", "omat"],
-            "--map-tasks-to omat: the checkpoint has no such dataset; "
-            "choose one of omol",
-        ),
-        (
-            ["quick", "fp32"],
-            [],
-            "the checkpoint has no head for oc20, oc22, oc25, odac, omat, omc, "
-            "which the suites' cases use; pass --map-tasks-to with one of omol",
-        ),
-    ],
-)
-def test_a_checkpoint_without_a_head_for_every_case_starts_nothing(
-    root, tmp_path, monkeypatch, capsys, command, mapping, error
+@pytest.mark.parametrize("command", [["baseline", "--dry-run"], ["quick", "fp32"]])
+def test_a_mapping_to_a_dataset_the_checkpoint_lacks_starts_nothing(
+    root, tmp_path, monkeypatch, capsys, command
 ):
     checkpoint = write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",))
     monkeypatch.setattr(cli, "run_quick", lambda **_: pytest.fail("quick started"))
 
-    arguments = [*command, *_model(checkpoint), *mapping]
+    arguments = [*command, *_model(checkpoint), "--map-tasks-to", "omat"]
     assert cli.main([*arguments, "--device", "cpu", "--no-wandb"]) == 1
 
-    assert capsys.readouterr().err == f"Error: {error}\n"
+    assert capsys.readouterr().err == (
+        "Error: --map-tasks-to omat: the checkpoint has no such dataset; "
+        "choose one of omol\n"
+    )
     assert not root.exists()
 
 
@@ -260,20 +245,6 @@ def test_only_launches_that_started_jobs_add_suites_to_a_baseline(tmp_path):
         )
 
     assert recorded_suites(tmp_path) == ("edge-cases", "inference", "phonon-crystal")
-
-
-def test_only_cases_on_missing_heads_need_a_mapping(tmp_path):
-    checkpoint = str(write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",)))
-    check_task_map(checkpoint, None, ["autograd-frequencies"])
-    with pytest.raises(CommandError, match="no head for omat,"):
-        check_task_map(checkpoint, None, ["inference"])
-
-    # Without a mapping, a checkpoint this check cannot read fails in its runs.
-    unreadable = tmp_path / "empty.pt"
-    unreadable.touch()
-    check_task_map(str(unreadable), None, ["inference"])
-    with pytest.raises(CommandError, match="cannot read the datasets"):
-        check_task_map(str(unreadable), "omol", ["inference"])
 
 
 def test_runs_pair_only_with_references_of_the_same_task_mapping(tmp_path):

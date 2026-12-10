@@ -110,38 +110,18 @@ def checkpoint_datasets(checkpoint: str) -> tuple[str, ...]:
     )
 
 
-def check_task_map(
-    checkpoint: str, map_tasks_to: str | None, suites: Sequence[str]
-) -> None:
+def check_task_map(checkpoint: str, map_tasks_to: str | None) -> None:
     """
-    Check, before anything starts, that the checkpoint has a head for every
-    case of ``suites``: the ``map_tasks_to`` dataset when given, or else every
-    task the cases name.
+    Check, before anything starts, that the checkpoint has a head for the
+    ``map_tasks_to`` dataset.
     """
-    try:
-        datasets = checkpoint_datasets(checkpoint)
-    except Exception as error:
-        # Without a mapping this check only gives an earlier, clearer error,
-        # so a checkpoint it cannot read is left to fail in its runs.
-        if map_tasks_to is None:
-            return
-        raise CommandError(
-            f"--map-tasks-to: cannot read the datasets of {checkpoint}: {error}"
-        ) from error
-    if map_tasks_to is not None:
-        if map_tasks_to not in datasets:
-            raise CommandError(
-                f"--map-tasks-to {map_tasks_to}: the checkpoint has no such "
-                f"dataset; choose one of {', '.join(datasets)}"
-            )
+    if map_tasks_to is None:
         return
-    tasks = {case.task_name for name in suites for case in load_suite(name).cases()}
-    missing = sorted(tasks - set(datasets))
-    if missing:
+    datasets = checkpoint_datasets(checkpoint)
+    if map_tasks_to not in datasets:
         raise CommandError(
-            f"the checkpoint has no head for {', '.join(missing)}, which the "
-            f"suites' cases use; pass --map-tasks-to with one of "
-            f"{', '.join(datasets)}"
+            f"--map-tasks-to {map_tasks_to}: the checkpoint has no such "
+            f"dataset; choose one of {', '.join(datasets)}"
         )
 
 

@@ -677,7 +677,7 @@ def launch_baseline(
         # Refused before any GPU work, since finalization would refuse it.
         if baseline["calibration_runs"] != CALIBRATION_RUNS:
             raise calibration_policy_error(root.name, baseline["calibration_runs"])
-    check_task_map(checkpoint, map_tasks_to, selected)
+    check_task_map(checkpoint, map_tasks_to)
     root.mkdir(parents=True, exist_ok=True)
     fragments = {
         f"{role}/{key}": state

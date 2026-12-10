@@ -441,10 +441,9 @@ that name keep re-adding the failed suite, so start over with a new `--name`.
 Fine-tunes usually keep one task (an omol-only or
 omat-only head), while the suite's cases name the tasks of uma-s-1p2p1, so
 `--map-tasks-to DATASET` runs every case on one of the checkpoint's heads.
-`baseline` and `quick` stop before anything starts if a case's task, or the
-requested dataset, has no head in the checkpoint, and the error lists the
-checkpoint's datasets. Pass the flag once, to the first `baseline` launch:
-later launches under the same name, `fast`, and `full` take the mapping from
+`baseline` and `quick` stop before anything starts if the requested dataset
+has no head in the checkpoint, and the error lists the checkpoint's datasets.
+Pass the flag once, to the first `baseline` launch: later launches under the same name, `fast`, and `full` take the mapping from
 the baseline, and a later launch with another `--map-tasks-to` stops with an
 error that names the recorded mapping. `quick` accepts the flag too. A
 private checkpoint file needs `--checkpoint-id`; a registered fine-tune, such
