@@ -147,9 +147,13 @@ def test_matches_general(pretrained_model_name, system, tf32):
         _check(output, general.predict(batch(moved_system)), tf32)
 
 
-# Each fine-tune's own task: ft-d4rev keeps uma-s-1p2p1's per-dataset head for omol;
-# ft-r2scan has a plain MLP_EFS_Head for omat, whose task names have no dataset prefix.
-FINE_TUNE_SYSTEMS = {
+# 64 radial Gaussians, no dataset embedding and no charge-balanced channels.
+ESEN = "esen-sm-conserving-all-omol"
+
+# Each checkpoint's own task: ft-d4rev keeps uma-s-1p2p1's per-dataset head for omol;
+# ft-r2scan has a plain MLP_EFS_Head for omat, whose task names have no dataset prefix;
+# eSEN-sm has omol only.
+CHECKPOINT_SYSTEMS = {
     "uma-s-1p2p1-ft-d4rev": [
         (molecule("C6H6"), "omol", 0, 1),
         (molecule("H2O"), "omol", 1, 2),
@@ -160,18 +164,23 @@ FINE_TUNE_SYSTEMS = {
         (bulk("NaCl", "rocksalt", a=5.6) * (2, 2, 2), "omat"),
         (molecule("H2O"), "omat"),
     ],
+    ESEN: [
+        (molecule("H2O"), "omol", 1, 2),
+        (molecule("CH3CH2OH"), "omol", 0, 1),
+        (Atoms("O2", positions=[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]]), "omol", 0, 3),
+    ],
 }
 
 
-@pytest.mark.pretrained("uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan")
+@pytest.mark.pretrained("uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan", ESEN)
 @pytest.mark.parametrize("tf32", PRECISIONS)
 @pytest.mark.parametrize("index", [0, 1, 2])
-def test_fine_tunes_match_general(pretrained_model_name, index, tf32):
+def test_other_checkpoints_match_general(pretrained_model_name, index, tf32):
     """
-    UMA Nitro serves uma-s-1p2p1's fine-tunes with the same kernels and agrees
-    with the general backend.
+    UMA Nitro serves uma-s-1p2p1's fine-tunes and eSEN-sm and agrees with the
+    general backend.
     """
-    system = FINE_TUNE_SYSTEMS[pretrained_model_name][index]
+    system = CHECKPOINT_SYSTEMS[pretrained_model_name][index]
     predictor = _predictor(pretrained_model_name, tf32)
     general = _reference(pretrained_model_name)
     assert _served_by_nitro(predictor, tf32)
@@ -182,6 +191,55 @@ def test_fine_tunes_match_general(pretrained_model_name, index, tf32):
         output = predictor.predict(batch(moved_system))
         assert _served_by_nitro(predictor, tf32)
         _check(output, general.predict(batch(moved_system)), tf32)
+
+
+@pytest.mark.pretrained(ESEN)
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_esen_isolated_atom_takes_its_reference(pretrained_model_name, tf32):
+    """
+    eSEN-sm has no native single atoms: an isolated atom gets its reference
+    energy, as in the other modes, and UMA Nitro serves the next system.
+    """
+    from fairchem.core import pretrained_mlip
+
+    atom = (Atoms("O", positions=[[0.0, 0.0, 0.0]]), "omol", 0, 3)
+    predictor = pretrained_mlip.get_predict_unit(
+        pretrained_model_name,
+        device="cuda",
+        inference_settings="md" if tf32 else "md_high_precision",
+    )
+    expected = pretrained_mlip.get_predict_unit(
+        pretrained_model_name, device="cuda", inference_settings="single_point"
+    ).predict(batch(atom))
+    output = predictor.predict(batch(atom))
+    assert output.keys() == expected.keys()
+    for key, value in output.items():
+        assert torch.equal(value.cpu(), expected[key].cpu()), key
+    water = (molecule("H2O"), "omol", 0, 1)
+    _check(
+        predictor.predict(batch(water)),
+        _reference(pretrained_model_name).predict(batch(water)),
+        tf32,
+    )
+    assert _served_by_nitro(predictor, tf32)
+
+
+@pytest.mark.pretrained(ESEN)
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_esen_deterministic_algorithms_raise(pretrained_model_name, tf32):
+    """
+    UMA Nitro's deterministic path reproduces uma-s-1p2p1's reference only: for
+    eSEN-sm, torch's deterministic algorithms raise.
+    """
+    predictor = _predictor(pretrained_model_name, tf32)
+    water = (molecule("H2O"), "omol", 0, 1)
+    predictor.predict(batch(water))
+    torch.use_deterministic_algorithms(True)
+    try:
+        with pytest.raises(UMANitroNotSupportedError, match="deterministic"):
+            predictor.predict(batch(water))
+    finally:
+        torch.use_deterministic_algorithms(False)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
