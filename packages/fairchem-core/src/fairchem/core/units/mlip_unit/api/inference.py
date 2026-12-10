@@ -361,8 +361,7 @@ INFERENCE_MODES = {
     "md": "Fixed-system MD with Nitro v2 TF32.",
     "md_high_precision": "Fixed-system MD with Nitro v2 at FP32-level accuracy.",
     "single_point": (
-        "FP32 for individual structures, mixed batches, or very large systems "
-        "to save GPU memory."
+        "FP32 for individual structures, mixed batches, or very large systems."
     ),
     "single_point_fp64": "FP64 for numerical checks.",
     "md_multigpu": "Fixed-system MD with TF32 over multiple GPUs.",
