@@ -500,6 +500,12 @@ def _fast(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
     suites = selected_suites(
         args.suite, profile, [suite for suite in default if suite in baseline["suites"]]
     )
+    if not suites:
+        raise CommandError(
+            f"baseline {baseline_run_directory(resolved.path).name} holds no suite "
+            f"fast runs by default ({', '.join(baseline['suites']) or 'none'}); "
+            "name one with --suite, or use full"
+        )
     run_on = resolve_run_on(args.run_on)
     return _check(
         "fast",

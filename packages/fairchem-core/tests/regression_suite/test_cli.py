@@ -162,6 +162,23 @@ def test_smoke_scope_baselines_are_refused_before_anything_starts(
     ]
 
 
+def test_fast_on_a_baseline_without_suites_it_runs_by_default_starts_nothing(
+    root, monkeypatch, capsys, tmp_path
+):
+    # As a baseline built with only --suite nve-md would be.
+    sealed = sealed_baseline(tmp_path, "uma-s-1p2p1-nve")
+    monkeypatch.setattr(cli, "run_fast", lambda **_: pytest.fail("fast started"))
+
+    assert (
+        cli.main(["fast", "fp32", "--baseline", str(sealed), "--run-on", "local"]) == 1
+    )
+
+    assert capsys.readouterr().err == (
+        "Error: baseline uma-s-1p2p1-nve holds no suite fast runs by default "
+        "(none); name one with --suite, or use full\n"
+    )
+
+
 def _files(directory):
     return {
         path: path.readlink() if path.is_symlink() else path.read_bytes()
