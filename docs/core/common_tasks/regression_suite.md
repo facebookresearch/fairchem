@@ -335,10 +335,8 @@ one file, makes it the current local baseline, publishes the three verification
 reports, and, when W&B publication is on, uploads the sealed file to W&B as a
 new version of the `<checkpoint>-baseline` artifact, aliased `latest` and with
 the baseline name.
-`--wait` blocks until finalization and exits non-zero, printing the failing
-checks and the finalize log, unless the finalize sealed every suite of the
-launch; after a failed finalize, `status` lists the baseline as
-`finalize failed` even when an earlier launch sealed it. `--full` adds the NVE
+`--wait` blocks until finalization and exits non-zero unless the finalize
+sealed every suite of the launch. `--full` adds the NVE
 suite (about 45 times the GPU time the standard campaign took with one
 calibration run per profile, and a few hours of wall time with enough GPUs;
 it calibrates on one run per profile),
@@ -416,8 +414,7 @@ baseline and, once it is sealed, reuses it; a rerun from another commit builds
 a new baseline.
 
 The command exits non-zero when either step fails. If the baseline does not
-seal, it prints the finalize error, with each failing check, and the finalize
-log, and it does not run `full`; a failing suite in `full` also fails the
+seal, it does not run `full`; a failing suite in `full` also fails the
 command. Verification compares independent GPU runs. When limits scaled one
 calibration run, a correct baseline could miss a limit by a small margin: one
 of four full-scope builds of uma-s-1p2p1-ft-d4rev failed on the FP32

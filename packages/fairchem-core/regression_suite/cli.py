@@ -14,7 +14,6 @@ import functools
 import json
 import shlex
 import sys
-import textwrap
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
@@ -275,37 +274,6 @@ def _seals(directory: Path, suites: Sequence[str]) -> bool:
     return set(suites) <= set(baseline["suites"])
 
 
-def _finalize_log(directory: Path, manifest: Mapping[str, Any]) -> Path:
-    """
-    Return the log of a baseline launch's finalize job.
-    """
-    folder = directory / "launches" / str(manifest.get("launch_id")) / "finalize"
-    job_id = str((manifest.get("phases", {}).get("finalize") or {}).get("job_id"))
-    if job_id.isdigit():
-        return folder / f"{job_id}_0_log.err"
-    # A failed local finalizer raises before its job is recorded.
-    return folder / f"{manifest.get('run_name')}-finalize_0.log"
-
-
-def _finalize_error(log: Path) -> str | None:
-    """
-    Return the exception that ends a finalize ``log``, with the log's path, or
-    None when the log records none.
-    """
-    if not log.is_file():
-        return None
-    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    starts = [index for index, line in enumerate(lines) if line.startswith("Traceback")]
-    if not starts:
-        return None
-    error = [
-        line
-        for line in lines[starts[-1] + 1 :]
-        if line and not line[0].isspace() and not line.startswith("srun:")
-    ]
-    return "\n".join([*error, f"Finalize log: {log}"])
-
-
 def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     repo_dir = checkout_root()
     checkpoint = args.checkpoint or str(settings.checkpoint)
@@ -344,36 +312,24 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         )
         print(f"Published {sealed} as {version}")
         return 0
-    try:
-        manifest = launch_baseline(
-            artifact_dir=artifact_dir,
-            campaign=campaign,
-            checkpoint=checkpoint,
-            checkpoint_id=args.checkpoint_id,
-            repo_dir=repo_dir,
-            run_name=f"regression-baseline-{name}",
-            submit=not args.dry_run,
-            executor=args.run_on,
-            device=resolve_device(args.device, args.run_on),
-            current_link=str(current),
-            parallelism=int(settings.slurm.parallelism),
-            resources=slurm_resources(settings, gpu=True),
-            finalize_resources=slurm_resources(settings, gpu=False),
-            wandb=_wandb_settings(
-                settings, group=name, enabled=_publishes(args, settings)
-            ),
-            map_tasks_to=args.map_tasks_to,
-            suites=args.suite,
-        )
-    except CommandError as error:
-        # A failed local finalizer raises once its launch is recorded.
-        launch = _launched_runs(baselines).get(artifact_dir)
-        log = launch and _finalize_log(artifact_dir, launch)
-        failure = log and str(log.resolve()) in str(error) and _finalize_error(log)
-        if not failure:
-            raise
-        print(f"Not finalized; the finalize job failed:\n{failure}")
-        return 1
+    manifest = launch_baseline(
+        artifact_dir=artifact_dir,
+        campaign=campaign,
+        checkpoint=checkpoint,
+        checkpoint_id=args.checkpoint_id,
+        repo_dir=repo_dir,
+        run_name=f"regression-baseline-{name}",
+        submit=not args.dry_run,
+        executor=args.run_on,
+        device=resolve_device(args.device, args.run_on),
+        current_link=str(current),
+        parallelism=int(settings.slurm.parallelism),
+        resources=slurm_resources(settings, gpu=True),
+        finalize_resources=slurm_resources(settings, gpu=False),
+        wandb=_wandb_settings(settings, group=name, enabled=_publishes(args, settings)),
+        map_tasks_to=args.map_tasks_to,
+        suites=args.suite,
+    )
     _print_launch("baseline", artifact_dir, manifest)
     if args.dry_run:
         return 0
@@ -395,11 +351,7 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         for report_dir in sorted((artifact_dir / "reports").glob("verification-*")):
             print(f"  {report_dir.name}: {_publication(report_dir)}")
         return 0
-    failure = _finalize_error(_finalize_log(artifact_dir, manifest))
-    if failure:
-        print(f"Not finalized; the finalize job failed:\n{failure}")
-    else:
-        print(f"Not finalized; see the finalize log under {artifact_dir / 'launches'}")
+    print(f"Not finalized; see the finalize log under {artifact_dir / 'launches'}")
     return 1
 
 
@@ -869,13 +821,8 @@ def _status(_args: argparse.Namespace, settings: DictConfig) -> int:
             f"/{len(states)}"
             for role, states in status["fragments"].items()
         }
-        failure = _finalize_error(_finalize_log(path, launch))
-        if failure and _seals(path, suites):
-            failure = None
         finalized = (
-            "finalize failed"
-            if failure
-            else "sealed"
+            "sealed"
             if sealed_baseline_path(path).is_file()
             else "finalized"
             if (path / "baseline.json").is_file()
@@ -886,8 +833,6 @@ def _status(_args: argparse.Namespace, settings: DictConfig) -> int:
             f"{counts['reference']}, calibration {counts['calibration']}, "
             f"verification {counts['verification']}"
         )
-        if failure:
-            print(textwrap.indent(failure, "    "))
     candidates = list(_launched_runs(root / "candidates").items())
     for path, manifest in candidates[-5:]:
         suites = manifest["selected_suites"]

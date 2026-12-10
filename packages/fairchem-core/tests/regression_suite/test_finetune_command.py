@@ -25,7 +25,6 @@ from regression_suite.artifacts.storage import (
     load_json,
     write_json_atomic,
 )
-from regression_suite.spec.schema import CommandError
 from regression_suite.suites import STANDARD_SUITES
 from regression_suite.suites.prediction_fidelity.suite import TASKS
 
@@ -196,118 +195,25 @@ def test_a_symlinked_checkpoint_is_named_after_the_link(root, tmp_path, capsys):
     assert f"{model} --map-tasks-to omat --name {identity}-omat-abc12345" in step
 
 
-_FAILURE = (
-    "regression_suite.spec.schema.RegressionSchemaError: "
-    "independent verification failed 1 check(s):\n"
-    "elastic/fp64-eager FP64: shear_modulus_vrh/primary/p95 is 2.64228x its limit"
-)
-
-
-def _failed_extension(baselines, name, executor="slurm", failure=_FAILURE):
-    """
-    Seal baseline ``name`` without suites and record a launch that extends it
-    with inference and elastic and whose finalize failed with ``failure``, as
-    the finalize of uma-s-1p2p1-ft-d4rev mapped to omol did; return the
-    launch's manifest and finalize log.
-    """
-    sealed_baseline(baselines, name)
-    launch = baselines / name / "launches" / "20261203T033543Z-fd009494"
-    run_name = f"regression-baseline-{name}"
-    job_id = "3013199" if executor == "slurm" else None
-    manifest = {
-        "launch_id": launch.name,
-        "status": "submitted" if job_id else "submission_failed",
-        "campaign": "standard",
-        "run_name": run_name,
-        "map_tasks_to": "omol",
-        "suites": ["inference", "elastic"],
-        "phases": {
-            "reference": {"array_job_id": "3013196", "dependency": None},
-            "finalize": {"job_id": job_id, "dependency": "3013196"},
-        },
-    }
-    log = (
-        launch
-        / "finalize"
-        / (f"{job_id}_0_log.err" if job_id else f"{run_name}-finalize_0.log")
-    )
-    log.parent.mkdir(parents=True)
-    write_json_atomic(launch / "launch.json", manifest)
-    if failure:
-        log.write_text(
-            "submitit ERROR (2026-12-03 03:47:48,390) - Submitted job triggered "
-            "an exception\nTraceback (most recent call last):\n"
-            '  File "calibration.py", line 454, in finalize_baseline\n'
-            "    raise RegressionSchemaError(\n"
-            f"{failure}\n"
-            "srun: error: g3-152-019: task 0: Exited with exit code 1\n",
-            encoding="utf-8",
-        )
-    return manifest, log.resolve()
-
-
-def _launch_extension(monkeypatch, manifest, log, executor):
-    """
-    Make the next baseline launch return ``manifest`` as a SLURM launch does, or
-    raise as a local launch with a failed finalizer does.
-    """
-
-    def launch_baseline(**_config):
-        if executor == "local":
-            raise CommandError(
-                f"1 of 1 local {manifest['run_name']}-finalize tasks failed; see {log}"
-            )
-        return manifest
-
-    monkeypatch.setattr(cli, "launch_baseline", launch_baseline)
-    monkeypatch.setattr(cli, "_wait_for_jobs", lambda _jobs: None)
-
-
-@pytest.mark.parametrize("executor", ["slurm", "local"])
-def test_a_failed_finalize_fails_though_an_earlier_baseline_is_sealed(
-    root, monkeypatch, capsys, executor
+def test_a_failed_extension_of_a_sealed_baseline_stops_finetune(
+    root, tmp_path, monkeypatch, capsys
 ):
-    name = "uma-s-1p2p1-ft-d4rev-f5facda5"
-    manifest, log = _failed_extension(root / "baselines", name, executor)
-    _launch_extension(monkeypatch, manifest, log, executor)
-    command = ["baseline", "--name", name, "--run-on", executor, "--no-wandb"]
-
-    assert cli.main([*command, *(["--wait"] if executor == "slurm" else [])]) == 1
-
-    printed = capsys.readouterr().out
-    assert "Finalized" not in printed
-    assert printed.endswith(
-        f"Not finalized; the finalize job failed:\n{_FAILURE}\nFinalize log: {log}\n"
-    )
-
-    assert cli.main(["status"]) == 0
-
-    printed = capsys.readouterr().out.splitlines()
-    row = next(i for i, line in enumerate(printed) if line.startswith("  baseline"))
-    assert printed[row].startswith(f"  baseline {name}: finalize failed;")
-    assert printed[row + 1 :] == [
-        f"    {line}" for line in [*_FAILURE.splitlines(), f"Finalize log: {log}"]
-    ]
-
-
-@pytest.mark.parametrize("failure", [_FAILURE, None])
-def test_an_unsealed_baseline_stops_finetune_before_its_full_step(
-    root, tmp_path, monkeypatch, capsys, failure
-):
+    # An earlier launch sealed the baseline without the suites this one adds.
     checkpoint = write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",))
     name = f"omol-{file_md5(checkpoint)[:8]}-omol-abc12345"
-    manifest, log = _failed_extension(root / "baselines", name, failure=failure)
-    _launch_extension(monkeypatch, manifest, log, "slurm")
+    sealed_baseline(root / "baselines", name)
+    manifest = {"status": "submitted", "suites": ["inference", "elastic"]}
+    monkeypatch.setattr(cli, "launch_baseline", lambda **_config: manifest)
+    monkeypatch.setattr(cli, "_wait_for_jobs", lambda _jobs: None)
     monkeypatch.setattr(cli, "_full", lambda *_args: pytest.fail("full started"))
     command = ["finetune", str(checkpoint), "--profile", "fp32", "--run-on", "slurm"]
 
     assert cli.main([*command, "--no-wandb"]) == 1
 
     printed = capsys.readouterr().out
+    assert "Finalized" not in printed
     assert printed.splitlines()[-1] == (
-        f"Finalize log: {log}"
-        if failure
-        else f"Not finalized; see the finalize log under {root}/baselines/{name}/launches"
+        f"Not finalized; see the finalize log under {root}/baselines/{name}/launches"
     )
 
 
