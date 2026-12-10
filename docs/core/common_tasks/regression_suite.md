@@ -327,32 +327,26 @@ python -m regression_suite status
 
 The standard campaign submits 110 GPU tasks and a CPU finalizer: 8 FP64
 reference tasks, 78 calibration tasks (three independent FP64, FP32, and TF32
-runs of each suite, five of `edge-cases`), and 24 held-out verification tasks.
-With enough GPUs the calibration runs run side by side, so it still takes
-about 50 minutes, but it uses about twice the GPU time of the 56-task campaign
-that calibrated on one run per profile. The finalizer seals the baseline into
+runs of each suite, five of `edge-cases`), and 24 held-out verification tasks;
+it takes about 50 minutes with enough GPUs. The finalizer seals the baseline into
 one file, makes it the current local baseline, publishes the three verification
 reports, and, when W&B publication is on, uploads the sealed file to W&B as a
 new version of the `<checkpoint>-baseline` artifact, aliased `latest` and with
 the baseline name.
 `--wait` blocks until finalization and exits non-zero unless the finalize
-sealed every suite of the launch. `--full` adds the NVE
-suite (about 45 times the GPU time the standard campaign took with one
-calibration run per profile, and a few hours of wall time with enough GPUs;
-it calibrates on one run per profile),
+sealed every suite of the launch. `--full` adds the NVE suite (a few hours
+of wall time with enough GPUs),
 `--wandb` publishes to W&B, `--finalize` recomputes limits from existing
 runs (CPU only; every suite the baseline holds or an earlier launch ran stays in), and `--publish` uploads an existing sealed baseline. Rerunning
 the command resumes: completed work is never resubmitted. `--suite NAME`,
 repeatable, builds only the named suites (name `nve-md` instead of passing
 `--full`); a later launch under the same name adds suites, since a baseline
-keeps its sealed suites and those of its earlier submitted launches. Each
-added suite runs its calibration runs per profile, so adding one standard
-suite submits 13 GPU tasks (one reference, nine calibration, and three
-verification) where it submitted 7, and adding `edge-cases` submits 19. A baseline sealed before calibration took
-three runs (one calibration run per profile, schema version 8) still grades
-candidates, but it cannot take more suites: `baseline` refuses to extend it
-before anything starts, so build the added suites into a new baseline under
-another `--name`. To drop a suite, start over under a new `--name`.
+keeps its sealed suites and those of its earlier submitted launches. A
+baseline sealed before calibration took three runs (one calibration run per
+profile, schema version 8) still grades candidates, but it cannot take more
+suites: `baseline` refuses to extend it before anything starts, so build the
+added suites into a new baseline under another `--name`. To drop a suite,
+start over under a new `--name`.
 
 Baselines are named after the checkpoint and commit, so a new commit starts a
 new baseline and the same commit resumes; `--name` selects another name.
@@ -363,18 +357,13 @@ baselines without these fields still load.
 
 A baseline always calibrates on every case, with three independent
 calibration runs per profile (five for `edge-cases` and one for `nve-md`)
-from the same commit and seed.
-Each limit is a fixed multiple (2 for the standard suites) of the worst of
-those runs' statistic. GPU nondeterminism alone moves the statistics of the
-elastic, phonon, and edge-case trajectory observables by up to about 2 times
-between identical runs, so a limit scaled from one quiet run could fail a
-correct candidate, or the baseline's own held-out verification, by chance.
-The FP32 error of a single case varied up to 47 times between identical GPU
-runs, so a baseline of a few cases often fails its held-out verification on
-the GPU.
-`fast`, `full`, and `report --verification` refuse smoke-scope baselines built
-by earlier versions of the suite, and `baseline --finalize` refuses to seal
-one.
+from the same commit and seed. Each limit scales the worst of those runs,
+because GPU nondeterminism alone moves some statistics between identical runs,
+so a limit scaled from one quiet run could fail a correct candidate by chance.
+For the same reason a baseline of a few cases often fails its own held-out
+verification on the GPU, so `fast`, `full`, and `report --verification` refuse
+smoke-scope baselines built by earlier versions of the suite, and
+`baseline --finalize` refuses to seal one.
 
 ### Fine-tuned checkpoints
 
@@ -415,26 +404,20 @@ a new baseline.
 
 The command exits non-zero when either step fails. If the baseline does not
 seal, it does not run `full`; a failing suite in `full` also fails the
-command. Verification compares independent GPU runs. When limits scaled one
-calibration run, a correct baseline could miss a limit by a small margin: one
-of four full-scope builds of uma-s-1p2p1-ft-d4rev failed on the FP32
-`edge-cases` trajectory checks (1.3 times the limit) and the other three
-passed. Limits now scale the worst of three calibration runs (five for
-`edge-cases`), which makes such misses rarer but not impossible. If one happens, rerun with a new `--name`,
-because a rerun under the same name reuses the failed runs. For
+command. Verification compares independent GPU runs, so a correct baseline
+can still miss a limit by a small margin; if one does, rerun with a new
+`--name`, because a rerun under the same name reuses the failed runs. For
 `nitro`, the command stops before anything starts when the baseline would run
 on the CPU, since Nitro needs CUDA, or when UMA Nitro would not admit the
 checkpoint; the error names the fix, such as the `md5sum` command that lists
 an unlisted file, or `--profile fp32`.
 
 `--suite` also opts in a suite that the head skips by default, such as
-`elastic` or `phonon-crystal` on an omol head. On a head where all of a
-suite's cases are off-domain, expect that suite not to seal: on
-uma-s-1p2p1-ft-d4rev mapped to omol, `elastic` failed held-out verification at
-full scope (the FP64 p95 of `shear_modulus_vrh` was 2.6 times its limit), so
-the finalize failed and the baseline kept only its other suites. That
-measurement is why these suites are skipped by default. Later launches under
-that name keep re-adding the failed suite, so start over with a new `--name`.
+`elastic` or `phonon-crystal` on an omol head. They are skipped by default
+because their off-domain cases can be ill-conditioned and fail held-out
+verification. If one fails, the baseline keeps only its other suites, and
+later launches under that name keep re-adding the failed suite, so start over
+with a new `--name`.
 
 #### What the two steps do
 
@@ -443,9 +426,10 @@ omat-only head), while the suite's cases name the tasks of uma-s-1p2p1, so
 `--map-tasks-to DATASET` runs every case on one of the checkpoint's heads.
 `baseline` and `quick` stop before anything starts if the requested dataset
 has no head in the checkpoint, and the error lists the checkpoint's datasets.
-Pass the flag once, to the first `baseline` launch: later launches under the same name, `fast`, and `full` take the mapping from
-the baseline, and a later launch with another `--map-tasks-to` stops with an
-error that names the recorded mapping. `quick` accepts the flag too. A
+Pass the flag once, to the first `baseline` launch: later launches under the
+same name, `fast`, and `full` take the mapping from the baseline, and a later
+launch with another `--map-tasks-to` stops with an error that names the
+recorded mapping. `quick` accepts the flag too. A
 private checkpoint file needs `--checkpoint-id`; a registered fine-tune, such
 as `uma-s-1p2p1-ft-d4rev`, needs only `--checkpoint`.
 
@@ -578,10 +562,8 @@ is floored at 1e-10 times the observable's denominator floor instead, and a
 factor, and calibrate on its own number of runs. `nve_md` grades each gate as
 one value per system with a factor of 4, from one calibration run per profile.
 `edge-cases` calibrates on five runs per profile, because its trajectory
-volume and temperature have three graded clusters each, so their p95 is about
-the largest of three values, and in resampled GPU runs limits from the worst
-of three calibration runs failed FP32 verification 2.7% of the time and
-those from the worst of five never did.
+volume and temperature have only three graded clusters each, so their p95 is
+about the largest of three values.
 Where a precision's worst calibration run stays within the limit of the next
 stricter precision, the gate cannot tell the two apart, so the stricter one
 takes the looser limit and the gate only passes or fails there. Verification
@@ -913,7 +895,7 @@ its structures from a file.
         packages/fairchem-core/tests/regression_suite/test_end_to_end.py
     ```
 
-    `test_end_to_end.py` takes about 21 minutes on 32 cores. It seals a
+    `test_end_to_end.py` takes about 20 minutes on 96 cores. It seals a
     baseline of every standard suite on the CPU and requires `OK` from every
     standard suite in a quick check and `SMOKE_PASS@FP32` in a fast check
     against it, so keep every case cheap on the CPU.
@@ -1012,23 +994,12 @@ CI runs these tests on their own CPU runners, the `regression` shard of the
 calculator and mock the model, SLURM, and W&B.
 `packages/fairchem-core/tests/regression_suite/test_end_to_end.py` (marked
 `serial`) also runs the real command line end to end on the CPU with a seeded
-random-weight UMA of about 4,000 parameters (`tiny_model.py`), in about 21
-minutes on 32 cores:
-
-- `quick fp32 --reference fp64` must report `OK` for every standard suite;
-- `baseline` must seal a baseline of every standard suite on the CPU with its
-  verification reports, `full fp32` and `fast fp32` must pass against it, and
-  `full fp32` with a checkpoint written from another seed must fail;
-- `finetune --suite autograd-frequencies --profile fp32` must seal a baseline
-  of an omat-only checkpoint mapped to its head and pass its `full fp32`
-  step, a rerun must reuse that baseline, and `quick` and `fast fp32` must
-  pass on that head, `fast` and `full` taking the mapping from the baseline;
-- on an omol-only checkpoint, `quick` with `--map-tasks-to omol` must skip
-  `elastic` and `phonon-crystal`, `baseline` with
-  `--suite autograd-frequencies`, then with `--suite elastic` under the same
-  name and without `--map-tasks-to`, must grow one baseline, and `fast fp32`
-  and `full fp32` must pass on both suites, the off-domain `elastic`
-  included, without `--suite`.
+random-weight UMA of about 4,000 parameters (`tiny_model.py`), in about
+20 minutes on 96 cores. `quick` must report `OK` on every standard suite, and
+`fast` and `full` must pass against a sealed baseline of every standard suite,
+which a checkpoint with other weights must fail; a `finetune` baseline of a
+single-task checkpoint mapped to its head must grow by one suite, with `fast`
+and `full` passing on every suite it holds.
 
 Launches export a snapshot of the working tree instead of a commit, so the
 tests also cover uncommitted changes. NVE MD stays out of these tests; even
