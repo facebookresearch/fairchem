@@ -5,8 +5,8 @@ This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
 GPU tests for UMA Nitro running through MLIPPredictUnit and FAIRChemCalculator
-on the pinned uma-s-1p2p1 checkpoint and on a fine-tune the user lists.
-Fallbacks are in test_uma_nitro_fallbacks.py.
+on the pinned uma-s-1p2p1 checkpoint. Fallbacks are in
+test_uma_nitro_fallbacks.py.
 """
 
 from __future__ import annotations
@@ -17,6 +17,10 @@ import pytest
 import torch
 from ase import Atoms
 from ase.build import bulk, molecule
+
+from fairchem.core import FAIRChemCalculator
+from fairchem.core.units.mlip_unit import MLIPPredictUnit
+from fairchem.core.units.mlip_unit.predict import _REDUCED_PRECISION_WARNING
 from tests.models.uma.uma_nitro.nitro_test_utils import (
     assert_close,
     batch,
@@ -27,10 +31,6 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     requires_nitro_gpu,
     task_names,
 )
-
-from fairchem.core import FAIRChemCalculator
-from fairchem.core.units.mlip_unit import MLIPPredictUnit
-from fairchem.core.units.mlip_unit.predict import _REDUCED_PRECISION_WARNING
 
 # These check Nitro's own results, so they need a GPU Nitro runs on; on other
 # GPUs (CI's T4s) Nitro falls back, which test_uma_nitro_fallbacks.py covers.

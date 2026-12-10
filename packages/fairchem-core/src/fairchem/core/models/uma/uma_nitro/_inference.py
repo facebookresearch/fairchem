@@ -9,13 +9,13 @@ UMA Nitro: a standalone UMA-small model for energy, force, and stress inference.
 ``UMANitroModel`` is built directly from an inference checkpoint
 (``model_config``, ``ema_state_dict`` and ``tasks_config``) without constructing
 the composable ``HydraModel``. The architecture is fixed to uma-s-1p2p1's, and
-``_checkpoints.admit`` accepts only checkpoints whose config matches it and whose
-MD5 is listed. It owns everything between the checkpoint and the kernels:
-the mixture-of-linear-experts (MOLE) merge for the system being simulated, the
-SO(2) block-diagonal weight layout, and the unified radial MLP layout. It
-implements the subset of the ``HydraModel`` interface that ``MLIPPredictUnit``
-uses, so the predict unit's task handling and its fast-path fallback
-(``MergeMoleConsistencyError``) apply unchanged.
+``_checkpoints.admit`` accepts only listed checkpoints with that architecture
+(uma-s-1p2p1 and fine-tunes of it). It owns everything between the checkpoint
+and the kernels: the mixture-of-linear-experts (MOLE) merge for the system being
+simulated, the SO(2) block-diagonal weight layout, and the unified radial MLP
+layout. It implements the subset of the ``HydraModel`` interface that
+``MLIPPredictUnit`` uses, so the predict unit's task handling and its fast-path
+fallback (``MergeMoleConsistencyError``) apply unchanged.
 
 The forward combines a fixed-capacity padded radius graph, fused Triton/CuTe
 kernels, architecture-specific kernel selection, and optional CUDA graph
@@ -80,7 +80,6 @@ from torch.library import triton_op, wrap_triton
 
 from fairchem.core.models.uma.escn_md import GradRegressConfig
 from fairchem.core.models.uma.uma_nitro._checkpoints import (
-    _REFERENCE_CONFIG,
     SUPPORTED_PROPERTIES,
     admit,
 )
@@ -15238,19 +15237,16 @@ def set_force_precision(force_fp32: bool) -> None:
 # they have no forward of their own. Their attribute names are the ones the
 # kernels address (``blocks[i].edge_wise.so2_conv_1.fc_m0`` and so on).
 
-_REFERENCE_BACKBONE = _REFERENCE_CONFIG["backbone"]
-_LMAX_MMAX = _REFERENCE_BACKBONE["lmax"]
-_SPHERE_CHANNELS = _REFERENCE_BACKBONE["sphere_channels"]
-_HIDDEN_CHANNELS = _REFERENCE_BACKBONE["hidden_channels"]
-_EDGE_CHANNELS = _REFERENCE_BACKBONE["edge_channels"]
-_NUM_LAYERS = _REFERENCE_BACKBONE["num_layers"]
-_CUTOFF = float(_REFERENCE_BACKBONE["cutoff"])
-_NUM_DISTANCE_BASIS = _REFERENCE_BACKBONE["num_distance_basis"]
-_MAX_NUM_ELEMENTS = _REFERENCE_BACKBONE["max_num_elements"]
-_CHARGE_CHANNELS = (
-    _REFERENCE_BACKBONE["charge_balanced_channels"][0],
-    _REFERENCE_BACKBONE["charge_balanced_channels"][-1] + 1,
-)
+# uma-s-1p2p1's architecture, baked into the kernels above.
+_LMAX_MMAX = 2
+_SPHERE_CHANNELS = 128
+_HIDDEN_CHANNELS = 128
+_EDGE_CHANNELS = 128
+_NUM_LAYERS = 4
+_CUTOFF = 6.0
+_NUM_DISTANCE_BASIS = 32
+_MAX_NUM_ELEMENTS = 100
+_CHARGE_CHANNELS = (0, 3)  # charge_balanced_channels [0, 1, 2]
 # UMA-S 1.2.1 averages the composition embedding without the zero self value.
 _COMPOSITION_INCLUDE_SELF = False
 
@@ -15717,6 +15713,8 @@ class UMANitroModel(nn.Module):
 
     def __init__(self, model_config: dict, state_dict: dict[str, torch.Tensor]):
         super().__init__()
+        # The architecture is fixed (see _checkpoints.admit); the config only
+        # supplies data: the task datasets and single-atom support.
         dataset_mapping = model_config["backbone"]["dataset_mapping"]
         ((head_name, head_config),) = model_config["heads"].items()
         self.supports_single_atoms = bool(model_config.get("supports_single_atoms"))

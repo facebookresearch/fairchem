@@ -20,16 +20,16 @@ import pytest
 import torch
 from ase import Atoms
 from ase.build import bulk, molecule
-from tests.models.uma.uma_nitro.nitro_test_utils import (
-    UNSUPPORTED_SETTINGS,
-    batch,
-    nitro_settings,
-)
 
 from fairchem.core.units.mlip_unit.api.inference import (
     InferenceSettings,
     MergeMoleConsistencyError,
     UMANitroNotSupportedError,
+)
+from tests.models.uma.uma_nitro.nitro_test_utils import (
+    UNSUPPORTED_SETTINGS,
+    batch,
+    nitro_settings,
 )
 
 pytest.importorskip("triton")

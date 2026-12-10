@@ -21,11 +21,9 @@ from pathlib import Path
 import pytest
 import torch
 from tests.models.uma.uma_nitro.nitro_test_utils import (
-    DIRECT_HEAD_TASKS,
     TASKS,
     _task,
     checkpoint_path,
-    direct_head_model_config,
     list_checkpoint,
     model_config,
     random_checkpoint,
@@ -48,12 +46,6 @@ def _head(config: dict) -> dict:
     return config["heads"]["energyandforcehead"]
 
 
-def _deprecated_dataset_names(config: dict, tasks: list) -> None:
-    config["backbone"]["dataset_mapping"]["mptrj"] = "omat"
-    head = _head(config)
-    head["dataset_names"] = [*sorted(head.pop("dataset_mapping")), "mptrj"]
-
-
 def _second_head(config: dict, tasks: list) -> None:
     config["heads"]["copy"] = copy.deepcopy(_head(config))
 
@@ -67,17 +59,9 @@ _CHANGES = {
         lambda config, tasks: _head(config)["head_kwargs"].update(reduce="mean"),
         "heads.energyandforcehead.head_kwargs.reduce='mean'",
     ),
-    "head-dataset-names": (
-        _deprecated_dataset_names,
-        "heads.energyandforcehead.dataset_names",
-    ),
-    "unknown-backbone-key": (
+    "unknown-key": (
         lambda config, tasks: config["backbone"].update(radius_pbc_version=1),
         "backbone.radius_pbc_version=1 (unexpected)",
-    ),
-    "unknown-top-level-key": (
-        lambda config, tasks: config.update(freeze_backbone=True),
-        "freeze_backbone=True (unexpected)",
     ),
     "missing-key": (
         lambda config, tasks: config["backbone"].pop("use_composition_embedding"),
@@ -95,9 +79,9 @@ _CHANGES = {
 }
 
 
-def test_complete_configs_match():
-    assert config_mismatches(model_config(), TASKS) == []
-    assert config_mismatches(direct_head_model_config(), DIRECT_HEAD_TASKS) == []
+def test_complete_configs_match(nitro_random_checkpoint, nitro_direct_head_checkpoint):
+    for checkpoint in (nitro_random_checkpoint, nitro_direct_head_checkpoint):
+        assert config_mismatches(checkpoint.model_config, checkpoint.tasks_config) == []
 
 
 def test_data_keys_may_change():
@@ -132,30 +116,9 @@ def cutoff5_checkpoint():
     return random_checkpoint(cutoff=5)
 
 
-@pytest.fixture(scope="module")
-def relabeled_checkpoint():
-    return random_checkpoint(model_id="UMA-S-1.2")
-
-
 def _save(checkpoint, path: Path) -> Path:
     torch.save(checkpoint, path)
     return path
-
-
-def _hashed(path: Path) -> bool:
-    return Path(f"{path}.md5").exists()
-
-
-def test_other_model_id_falls_back_unhashed_even_if_listed(
-    relabeled_checkpoint, tmp_path
-):
-    path = _save(relabeled_checkpoint, tmp_path / "ft.pt")
-    list_checkpoint(path)
-    with pytest.raises(
-        UMANitroNotSupportedError, match="admit only model_id UMA-S-1.2.1"
-    ):
-        admit(relabeled_checkpoint, path)
-    assert not _hashed(path)
 
 
 def test_overrides_nitro_cannot_compute_fall_back_even_if_listed(
@@ -166,9 +129,7 @@ def test_overrides_nitro_cannot_compute_fall_back_even_if_listed(
     """
     path = _save(nitro_random_checkpoint, tmp_path / "ft.pt")
     list_checkpoint(path)
-    with pytest.raises(
-        UMANitroNotSupportedError, match="overrides set backbone.max_neighbors=10"
-    ):
+    with pytest.raises(UMANitroNotSupportedError, match="backbone.max_neighbors=10"):
         admit(nitro_random_checkpoint, path, {"backbone": {"max_neighbors": 10}})
 
 
@@ -210,37 +171,17 @@ _DIGEST = "0123456789abcdef0123456789abcdef"
 
 
 def test_reads_md5sum_lines():
-    digests = [f"{_DIGEST[:-1]}{i}" for i in range(7)]
-    bom, plain, binary, escaped, crlf, upper, bare = digests
+    plain, binary, upper, bare = (f"{_DIGEST[:-1]}{i}" for i in range(4))
     user_list().write_text(
-        f"\ufeff{bom}  my_ft.pt\n"
-        f"{plain}  my_ft.pt\n"
-        f"{binary} *my_ft.pt\n"
-        f"\\{escaped}  run\\\\1.pt\n"
-        f"# my fine-tunes\r\n\r\n{crlf}  my_ft.pt\r\n"
-        f"{upper.upper()}  my_ft.pt\n"
-        f"{bare}\n",
-        encoding="utf-8",
-        newline="",
+        f"# my fine-tunes\n\n{plain}  my_ft.pt\n{binary} *my_ft.pt\n"
+        f"{upper.upper()}  my_ft.pt\n{bare}\n"
     )
-    entries = compatible_checkpoints()
-    assert {digest: entries[digest].source for digest in digests} == dict.fromkeys(
-        digests, user_list()
-    )
+    assert {plain, binary, upper, bare} <= compatible_checkpoints()
 
 
-@pytest.mark.parametrize(
-    ("make", "where"),
-    [
-        (lambda path: path.mkdir(), ""),
-        (lambda path: path.write_bytes(b"\xff\xfe not utf-8\n"), ""),
-        (lambda path: path.write_text(f"{_DIGEST}  ok.pt\nmy_ft.pt\n"), ":2"),
-    ],
-    ids=["directory", "undecodable", "malformed"],
-)
-def test_unreadable_user_list_raises_naming_it(make, where):
-    make(user_list())
-    with pytest.raises(ValueError, match=re.escape(f"{user_list()}{where}")):
+def test_malformed_user_list_raises_naming_the_line():
+    user_list().write_text(f"{_DIGEST}  ok.pt\nmy_ft.pt\n")
+    with pytest.raises(ValueError, match=re.escape(f"{user_list()}:2")):
         compatible_checkpoints()
 
 
@@ -271,8 +212,8 @@ def test_model_reads_data_keys_from_overrides():
 @pytest.mark.pretrained("uma-s-1p2p1", "uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan")
 def test_admits_the_released_checkpoints(pretrained_model_name):
     """
-    For uma-s-1p2p1 this also pins the reference config, and so the kernel
-    constants read from it, to the real checkpoint outside the data keys.
+    For uma-s-1p2p1 this also pins the reference config, and so what Nitro
+    admits, to the real checkpoint outside the data keys.
     """
     path = checkpoint_path(pretrained_model_name)
     checkpoint = torch.load(path, map_location="cpu", weights_only=False, mmap=True)

@@ -19,7 +19,6 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
 
 from fairchem.core._config import config_dir
 from fairchem.core.common.checksums import cached_file_md5
@@ -34,7 +33,7 @@ LIST_NAME = "nitro_compatible_checkpoints.txt"
 SHIPPED_LIST = Path(__file__).with_name(LIST_NAME)
 
 # An md5sum output line; md5sum prefixes a backslash when it escapes the name.
-_LIST_LINE = re.compile(r"\\?(?P<digest>[0-9a-fA-F]{32})(?:\s+\*?(?P<label>.*))?")
+_LIST_LINE = re.compile(r"\\?(?P<digest>[0-9a-fA-F]{32})(?:\s+\*?.*)?")
 
 SUPPORTED_PROPERTIES = frozenset({"energy", "forces", "stress"})
 
@@ -94,15 +93,8 @@ _HEAD_SHAPES = {head["module"]: head for head in (_WRAPPED_HEAD, _BARE_HEAD)}
 
 def _differences(config: Mapping, reference: Mapping, prefix: str = "") -> list[str]:
     """
-    Describe every key of ``config`` that differs from ``reference``.
-
-    Args:
-        config: A checkpoint config, or a section of one.
-        reference: The matching section of a reference config.
-        prefix: The dotted path of ``config`` in the checkpoint config.
-
-    Returns:
-        One readable entry per differing, missing or unexpected key.
+    Describe each key of ``config`` that differs from ``reference``, is missing,
+    or is unexpected; ``prefix`` is ``config``'s dotted path.
     """
     differences = []
     for key in sorted(set(config) | set(reference), key=str):
@@ -158,15 +150,6 @@ def config_mismatches(model_config: Mapping, tasks_config: Sequence) -> list[str
     return mismatches
 
 
-class ListEntry(NamedTuple):
-    """
-    A listed checkpoint: the label its line gives and the list file it is in.
-    """
-
-    label: str
-    source: Path
-
-
 def user_list() -> Path:
     """
     The user's list of Nitro-compatible checkpoints, which may not exist.
@@ -174,31 +157,19 @@ def user_list() -> Path:
     return Path(config_dir()) / LIST_NAME
 
 
-def _read_list(path: Path) -> dict[str, ListEntry]:
+def _read_list(path: Path) -> set[str]:
     """
-    Parse an md5sum-format checkpoint list.
-
-    Blank lines and ``#`` comments are skipped. Each other line is an MD5
-    digest, optionally followed by whitespace, md5sum's binary-mode ``*`` and a
-    label.
-
-    Args:
-        path: The list file.
-
-    Returns:
-        A mapping from lowercase MD5 digest to its entry; empty if the file
-        does not exist.
+    Read the lowercase MD5 digests of an md5sum-format list, skipping blank
+    lines and ``#`` comments; empty if the file does not exist.
 
     Raises:
-        ValueError: If the file cannot be read or has a malformed line.
+        ValueError: If a line is not an md5sum line.
     """
     try:
         text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
-        return {}
-    except (OSError, UnicodeDecodeError) as error:
-        raise ValueError(f"cannot read the checkpoint list {path}: {error}") from error
-    entries = {}
+        return set()
+    digests = set()
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -209,74 +180,52 @@ def _read_list(path: Path) -> dict[str, ListEntry]:
                 f"{path}:{number}: expected an md5sum line, '<md5 digest>  <label>', "
                 f"got {line!r}"
             )
-        entries[match["digest"].lower()] = ListEntry(match["label"] or "", path)
-    return entries
+        digests.add(match["digest"].lower())
+    return digests
 
 
-def compatible_checkpoints() -> dict[str, ListEntry]:
+def compatible_checkpoints() -> set[str]:
     """
-    Read the shipped and user lists; the shipped entry wins on a shared digest.
-
-    Returns:
-        A mapping from MD5 digest to its entry.
-
-    Raises:
-        ValueError: If a list cannot be read or has a malformed line.
+    The MD5 digests in the shipped and the user's checkpoint lists.
     """
-    return {**_read_list(user_list()), **_read_list(SHIPPED_LIST)}
+    return _read_list(SHIPPED_LIST) | _read_list(user_list())
 
 
 def admit(checkpoint, path, overrides: dict | None = None) -> None:
     """
-    Decide whether Nitro runs this checkpoint.
-
-    The checks run in order: the model_id, the config HydraModel would build
-    (overrides included), then the lists. The config is compared before the
-    file is hashed, since the comparison is free and the hash reads the whole
-    file; a mismatched file is hashed only to tell a wrong list entry from an
-    unlisted file. The MD5 sum is cached in a ``<path>.md5`` sidecar
-    (``cached_file_md5``).
+    Decide whether Nitro runs this checkpoint: its config, with ``overrides``
+    applied, must match uma-s-1p2p1's architecture and its MD5 must be listed.
 
     Args:
         checkpoint: The loaded ``MLIPInferenceCheckpoint``.
-        path: The checkpoint file.
+        path: The checkpoint file; its MD5 is cached in a ``<path>.md5`` sidecar.
         overrides: Config overrides the predictor applies to HydraModel.
 
     Raises:
         UMANitroNotSupportedError: If Nitro should not run this checkpoint, so
             the predictor falls back.
-        ValueError: If the checkpoint is listed but Nitro cannot compute it, or
-            the user's list cannot be read.
+        ValueError: If the file is listed but its own config is one Nitro
+            cannot compute, or a list has a malformed line.
     """
     model_config, tasks = checkpoint.model_config, checkpoint.tasks_config
-    model_id = model_config.get("model_id")
-    if model_id != NITRO_MODEL_ID:
-        raise UMANitroNotSupportedError(
-            f"its model_id is {model_id!r}, and Nitro's checkpoint lists admit "
-            f"only model_id {NITRO_MODEL_ID}"
-        )
-    effective = update_configs(model_config, overrides) if overrides else model_config
-    mismatches = config_mismatches(effective, tasks)
-    if mismatches and overrides and not config_mismatches(model_config, tasks):
-        raise UMANitroNotSupportedError(
-            f"overrides set {'; '.join(mismatches)}, which UMA Nitro's kernels "
-            f"cannot compute (they hard-code {NITRO_CHECKPOINT}'s architecture)"
-        )
+    architecture = (
+        f"{NITRO_CHECKPOINT}'s architecture, which UMA Nitro's kernels hard-code"
+    )
     digest = cached_file_md5(path)
-    entry = compatible_checkpoints().get(digest)
-    if mismatches and entry is not None:
+    listed = digest in compatible_checkpoints()
+    mismatches = config_mismatches(model_config, tasks)
+    if listed and mismatches:
         raise ValueError(
-            f"{path} is listed as {entry.label!r} in {entry.source}, but UMA "
-            f"Nitro cannot compute it: it differs from {NITRO_CHECKPOINT}'s "
-            f"architecture, which Nitro's kernels hard-code: "
-            f"{'; '.join(mismatches)}. Remove its line from {entry.source}"
+            f"{path} is listed for UMA Nitro, but it differs from {architecture}: "
+            f"{'; '.join(mismatches)}. Remove its line from {user_list()}"
         )
+    if overrides:
+        mismatches = config_mismatches(update_configs(model_config, overrides), tasks)
     if mismatches:
         raise UMANitroNotSupportedError(
-            f"{path} differs from {NITRO_CHECKPOINT}'s architecture, which UMA "
-            f"Nitro's kernels hard-code: {'; '.join(mismatches)}"
+            f"{path} differs from {architecture}: {'; '.join(mismatches)}"
         )
-    if entry is None:
+    if not listed:
         listing = user_list()
         command = (
             f"mkdir -p {shlex.quote(str(listing.parent))} && md5sum "

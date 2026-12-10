@@ -120,22 +120,14 @@ predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda")
 print(predictor.inference_settings.nitro)  # True when Nitro runs
 ```
 
-Nitro also runs your own fine-tunes of `uma-s-1p2p1`. To run one, list its MD5 in `~/.fairchem/nitro_compatible_checkpoints.txt` (`$FAIRCHEM_CONFIG_DIR` replaces `~/.fairchem` if set). The file holds `md5sum` output:
+Nitro also runs your own fine-tunes of `uma-s-1p2p1`: list each checkpoint's MD5 in `~/.fairchem/nitro_compatible_checkpoints.txt` (`$FAIRCHEM_CONFIG_DIR` replaces `~/.fairchem` if set).
 
 ```bash
 mkdir -p ~/.fairchem
 md5sum /runs/my_ft/inference_ckpt.pt >> ~/.fairchem/nitro_compatible_checkpoints.txt
 ```
 
-Nitro compares every checkpoint's config with the architecture of `uma-s-1p2p1`. An unlisted fine-tune falls back to `multigpu`, and the warning prints the command above. A listed checkpoint whose config Nitro cannot compute fails to load with a `ValueError` that names the keys that differ. The check cannot see the weights themselves. So after listing a fine-tune, validate Nitro on it with the regression suite. Run this command from the root of a fairchem clone in which `fairchem-core` is installed in editable mode, as in [Install and log in](./regression_suite.md#install-and-log-in).
-
-```bash
-python -m regression_suite finetune /runs/my_ft/inference_ckpt.pt
-```
-
-The command builds an FP64 baseline on your checkpoint's head and then grades Nitro against it. A pass means Nitro matches FP64 within the calibrated TF32 tier on your own checkpoint. It measures numerical fidelity, not accuracy versus DFT. See [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command) for its options.
-
-When you create the fine-tuning config, pass `--base-model uma-s-1p2p1` to `create_uma_finetune_dataset.py`, since its default is `uma-s-1p1`, and keep `max_neighbors: 300`. Nitro does not run fine-tunes of other base models or with another `max_neighbors`.
+The checkpoint's config must also match the architecture of `uma-s-1p2p1`: create the fine-tuning config with `create_uma_finetune_dataset.py --base-model uma-s-1p2p1` and keep `max_neighbors: 300`. An unlisted fine-tune falls back to `multigpu` with a warning that prints the command above, and a listed one whose config differs fails to load. To check Nitro's numbers on your checkpoint, run `python -m regression_suite finetune /runs/my_ft/inference_ckpt.pt` from a fairchem clone; see [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
 
 On Hopper and Blackwell GPUs, Nitro computes with TF32 matrix multiplies (multigpu does so on every GPU), so the predictor warns once that higher-order derivatives such as phonons are less accurate. Use `inference_settings="high-precision"` for standard FP32 precision.
 

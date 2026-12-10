@@ -71,7 +71,7 @@ TASKS = [
 
 def model_config(model_id: str | None = "UMA-S-1.2.1", **backbone_changes) -> dict:
     """
-    A complete UMA-S configuration (Nitro's architecture) with few experts.
+    A UMA-S configuration (Nitro's architecture) with few experts.
 
     Args:
         model_id: The UMA generation tag; ``None`` omits it, as UMA 1.1 does.
@@ -140,39 +140,26 @@ def direct_head_model_config() -> dict:
     return config
 
 
-def checkpoint_from_config(
-    config: dict, tasks: list[dict] = TASKS
-) -> MLIPInferenceCheckpoint:
-    """
-    A randomly initialized checkpoint, as ``torch.load`` would return it.
-
-    Args:
-        config: The model config.
-        tasks: The task configs.
-    """
-    torch.manual_seed(0)
-    model = hydra.utils.instantiate(_loadable(config))
-    state = model.state_dict()
-    return MLIPInferenceCheckpoint(
-        model_config=copy.deepcopy(config),
-        model_state_dict=state,
-        ema_state_dict={
-            **{f"module.{k}": v for k, v in state.items()},
-            "n_averaged": torch.tensor(1),
-        },
-        tasks_config=copy.deepcopy(tasks),
-    )
-
-
 def random_checkpoint(**config_changes) -> MLIPInferenceCheckpoint:
     """
-    A randomly initialized UMA-S checkpoint.
+    A randomly initialized UMA-S checkpoint, as ``torch.load`` would return it.
 
     Args:
         config_changes: Passed to :func:`model_config`, e.g. ``model_id=None,
             model_version=1.1`` for a UMA 1.1 checkpoint.
     """
-    return checkpoint_from_config(model_config(**config_changes))
+    torch.manual_seed(0)
+    model = hydra.utils.instantiate(_loadable(model_config(**config_changes)))
+    state = model.state_dict()
+    return MLIPInferenceCheckpoint(
+        model_config=model_config(**config_changes),
+        model_state_dict=state,
+        ema_state_dict={
+            **{f"module.{k}": v for k, v in state.items()},
+            "n_averaged": torch.tensor(1),
+        },
+        tasks_config=copy.deepcopy(TASKS),
+    )
 
 
 def _loadable(config: dict) -> dict:
@@ -185,18 +172,27 @@ def _loadable(config: dict) -> dict:
     return config
 
 
-DIRECT_HEAD_TASKS = [
-    {**_task("omat", "energy", "system", True), "name": "energy"},
-    {**_task("omat", "forces", "atom", False), "name": "forces"},
-    {**_task("omat", "stress", "system", False), "name": "stress"},
-]
-
-
 def direct_head_random_checkpoint() -> MLIPInferenceCheckpoint:
     """
     A random single-dataset checkpoint with an unwrapped EFS head.
     """
-    return checkpoint_from_config(direct_head_model_config(), DIRECT_HEAD_TASKS)
+    torch.manual_seed(0)
+    config = direct_head_model_config()
+    model = hydra.utils.instantiate(config)
+    state = model.state_dict()
+    return MLIPInferenceCheckpoint(
+        model_config=config,
+        model_state_dict=state,
+        ema_state_dict={
+            **{f"module.{key}": value for key, value in state.items()},
+            "n_averaged": torch.tensor(1),
+        },
+        tasks_config=[
+            {**_task("omat", "energy", "system", True), "name": "energy"},
+            {**_task("omat", "forces", "atom", False), "name": "forces"},
+            {**_task("omat", "stress", "system", False), "name": "stress"},
+        ],
+    )
 
 
 def list_checkpoint(path) -> None:
