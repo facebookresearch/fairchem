@@ -37,6 +37,24 @@ _LOCAL = ["--device", "cpu", "--run-on", "local", "--no-wandb"]
 _NITRO_CHECKPOINTS = "fairchem.core.models.uma.uma_nitro._checkpoints"
 
 
+def _admit(monkeypatch, error: Exception | None = None) -> list:
+    """
+    Stand in for UMA Nitro's admission check, raising ``error``; return the
+    (datasets, path) of each admitted checkpoint.
+    """
+    admitted = []
+
+    def admit(loaded, path):
+        admitted.append((loaded.tasks_config[0]["datasets"], path))
+        if error is not None:
+            raise error
+
+    module = types.ModuleType(_NITRO_CHECKPOINTS)
+    module.admit = admit
+    monkeypatch.setitem(sys.modules, _NITRO_CHECKPOINTS, module)
+    return admitted
+
+
 @pytest.fixture()
 def root(tmp_path, monkeypatch):
     """
@@ -140,14 +158,15 @@ def test_the_dry_run_prints_the_head_and_the_two_steps(
         shutil, "which", lambda name: "/bin/sbatch" if name == "sbatch" else which(name)
     )
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    admitted = _admit(monkeypatch)
     checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
     identity = f"omat-{file_md5(checkpoint)[:8]}"
     name = f"{identity}-omat-abc12345"
 
     assert cli.main(["finetune", str(checkpoint), *options, "--dry-run"]) == 0
 
-    printed = capsys.readouterr()
-    lines = printed.out.splitlines()
+    assert admitted == ([(["omat"], str(checkpoint))] if profile == "nitro" else [])
+    lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "Head: omat"
     baseline, full = _steps(lines)
     for step in (baseline, full):
@@ -171,7 +190,6 @@ def test_the_dry_run_prints_the_head_and_the_two_steps(
         "summary",
     )
     assert f"Suites: {', '.join(STANDARD_SUITES)}" in lines
-    assert ("Warning" in printed.err) == (profile == "nitro")
     (launch,) = root.glob(f"baselines/{name}/launches/*/launch.json")
     manifest = load_json(launch)
     assert (manifest["status"], manifest["map_tasks_to"]) == ("planned", "omat")
@@ -235,33 +253,22 @@ def test_a_failing_full_step_fails_finetune(root, tmp_path, monkeypatch):
     assert graded == [name]
 
 
-@pytest.mark.parametrize("listed", [True, False])
-def test_nitro_on_an_unlisted_checkpoint_or_without_a_gpu_warns_up_front(
-    root, tmp_path, monkeypatch, capsys, listed
+@pytest.mark.parametrize("run_on", ["local", "slurm"])
+def test_nitro_on_the_cpu_or_an_unlisted_checkpoint_starts_nothing(
+    root, tmp_path, monkeypatch, capsys, run_on
 ):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     checkpoint = write_tiny_checkpoint(tmp_path / "omat.pt", datasets=("omat",))
     hint = f"{checkpoint} is unlisted; list it: `md5sum {checkpoint} >> list.txt`"
-    admitted = []
+    _admit(monkeypatch, UMANitroNotSupportedError(hint))
+    command = ["finetune", str(checkpoint), "--run-on", run_on, "--no-wandb"]
 
-    def admit(loaded, path):
-        admitted.append((loaded.tasks_config[0]["datasets"], path))
-        if not listed:
-            raise UMANitroNotSupportedError(hint)
+    assert cli.main([*command, "--dry-run"]) == 1
 
-    module = types.ModuleType(_NITRO_CHECKPOINTS)
-    module.admit = admit
-    monkeypatch.setitem(sys.modules, _NITRO_CHECKPOINTS, module)
-    command = ["finetune", str(checkpoint), "--run-on", "local", "--no-wandb"]
-
-    assert cli.main([*command, "--dry-run"]) == 0
-
-    assert admitted == [(["omat"], str(checkpoint))]
-    cpu, *nitro = capsys.readouterr().err.splitlines()
-    assert cpu.startswith("Warning: UMA Nitro needs CUDA")
-    if listed:
-        assert nitro == []
+    error = capsys.readouterr().err
+    if run_on == "local":
+        assert error.startswith("Error: nitro needs CUDA")
     else:
-        assert nitro[0].startswith("Warning: UMA Nitro would not admit")
-        assert nitro[0].endswith(hint)
-        assert "run it to list the checkpoint" in nitro[1]
+        assert error.startswith("Error: UMA Nitro would not admit this checkpoint")
+        assert error.endswith(f"{hint}\n")
+    assert not root.exists()

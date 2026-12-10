@@ -611,11 +611,16 @@ def _head(checkpoint: str, head: str | None) -> str:
     return head
 
 
-def _nitro_warning(checkpoint: str) -> str | None:
+def _refuse_nitro(checkpoint: str, *, cpu: bool) -> None:
     """
-    Return a warning when UMA Nitro would not admit ``checkpoint``, whose
-    ``nitro`` runs would then fall back and fail.
+    Refuse to grade ``nitro`` on the CPU or on a checkpoint UMA Nitro would not
+    admit, since its runs would then fail.
     """
+    if cpu:
+        raise CommandError(
+            "nitro needs CUDA, but this baseline would run on the CPU; build it on "
+            "a GPU with --device cuda, or grade with --profile fp32"
+        )
     # Importing the uma_nitro package loads its kernel modules, so only finetune
     # runs with the nitro profile pay for it.
     from fairchem.core.models.uma.uma_nitro._checkpoints import admit
@@ -625,13 +630,10 @@ def _nitro_warning(checkpoint: str) -> str | None:
     try:
         admit(loaded, path)
     except (UMANitroNotSupportedError, ValueError) as error:
-        return (
-            "UMA Nitro would not admit this checkpoint, so its nitro runs fail: "
-            f"{error}\nThe baseline still builds, and the nitro check then fails. "
-            "If the message above ends with an md5sum command, run it to list the "
-            "checkpoint and rerun; otherwise grade with --profile fp32."
-        )
-    return None
+        raise CommandError(
+            "UMA Nitro would not admit this checkpoint; fix the cause, or grade "
+            f"with --profile fp32: {error}"
+        ) from error
 
 
 def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
@@ -645,6 +647,9 @@ def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
     # Refuse suites the profile cannot grade before building their baseline.
     selected_suites(args.suite, profile)
     head = _head(args.checkpoint, args.head)
+    run_on = resolve_run_on(args.run_on)
+    if profile == "nitro":
+        _refuse_nitro(args.checkpoint, cpu=resolve_device(args.device, run_on) == "cpu")
     model = ["--checkpoint", args.checkpoint]
     checkpoint_id = args.checkpoint
     if args.checkpoint not in pretrained_mlip.available_models:
@@ -655,8 +660,6 @@ def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
         model += ["--checkpoint-id", checkpoint_id]
     # A baseline keeps one head, so each head of a checkpoint gets its own.
     name = args.name or f"{checkpoint_id}-{head}-{_short_commit(checkout_root())}"
-    run_on = resolve_run_on(args.run_on)
-    cpu = resolve_device(args.device, run_on) == "cpu"
     options = [option for suite in args.suite or () for option in ("--suite", suite)]
     options += ["--run-on", run_on, *(["--wait"] if run_on == "slurm" else [])]
     if args.wandb is not None:
@@ -667,15 +670,6 @@ def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
     full = ["full", args.profile, "--baseline", name, *model, *options]
     full += ["--format", "summary"]
     print(f"Head: {head}", flush=True)
-    if profile == "nitro" and cpu:
-        print(
-            "Warning: UMA Nitro needs CUDA, and this baseline and its nitro check "
-            "run on the CPU, so the check fails. The baseline still builds; build "
-            "it on a GPU with --device cuda, or grade with --profile fp32.",
-            file=sys.stderr,
-        )
-    if profile == "nitro" and (warning := _nitro_warning(args.checkpoint)):
-        print(f"Warning: {warning}", file=sys.stderr)
     for step, command in enumerate((baseline, full), start=1):
         print(f"Step {step}: {COMMAND} {shlex.join(command)}", flush=True)
     parser = _parser()

@@ -422,12 +422,10 @@ of four full-scope builds of uma-s-1p2p1-ft-d4rev failed on the FP32
 passed. Limits now scale the worst of three calibration runs (five for
 `edge-cases`), which makes such misses rarer but not impossible. If one happens, rerun with a new `--name`,
 because a rerun under the same name reuses the failed runs. For
-`nitro`, the command warns before anything starts when UMA Nitro
-would not admit the checkpoint, or when the baseline runs on the CPU, since
-Nitro needs CUDA. The baseline still builds, and the nitro check then fails.
-For an unlisted checkpoint, run the `md5sum` command that the warning prints,
-then rerun. When the baseline would run on the CPU, rerun on a GPU host with
-`--device cuda`. Otherwise grade with `--profile fp32`.
+`nitro`, the command stops before anything starts when the baseline would run
+on the CPU, since Nitro needs CUDA, or when UMA Nitro would not admit the
+checkpoint; the error names the fix, such as the `md5sum` command that lists
+an unlisted file, or `--profile fp32`.
 
 `--suite` also opts in a suite that the head skips by default, such as
 `elastic` or `phonon-crystal` on an omol head. On a head where all of a
@@ -464,8 +462,9 @@ uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
 list (see [Default mode (nitro)](./ase_calculator.md#default-mode-nitro)). To
 list a private file, append its `md5sum` line to
 `~/.fairchem/nitro_compatible_checkpoints.txt`. `finetune` then grades `nitro`
-on it. An unlisted file falls back from Nitro, so its `nitro` runs fail, and
-`finetune` warns with the `md5sum` command before anything starts.
+on it. An unlisted file falls back from Nitro, so its `nitro` runs would
+fail, and `finetune` refuses it with the `md5sum` command before anything
+starts.
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`. Case IDs and
