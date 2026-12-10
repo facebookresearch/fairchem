@@ -15,13 +15,17 @@ from regression_suite.artifacts.storage import (
     write_json_atomic,
 )
 from regression_suite.spec.hashing import stable_hash
-from regression_suite.spec.schema import BASELINE_SCHEMA_VERSION
+from regression_suite.spec.schema import (
+    BASELINE_SCHEMA_VERSION,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-def sealed_baseline(directory: Path, name: str, device: str = "cpu") -> Path:
+def sealed_baseline(
+    directory: Path, name: str, device: str = "cpu", scope: str = "full"
+) -> Path:
     """
     Seal a valid baseline without suites and return its file.
     """
@@ -32,8 +36,9 @@ def sealed_baseline(directory: Path, name: str, device: str = "cpu") -> Path:
         "checkpoint": "uma-s-1p2p1",
         "campaign": "standard",
         "created_at": "2026-11-05T03:25:37+00:00",
+        "seed": 42,
         "device": device,
-        "scope": "full",
+        "scope": scope,
         "suites": {},
     }
     write_json_atomic(

@@ -100,6 +100,7 @@ def _quick_suite(
     checkpoint: str,
     checkpoint_id: str | None,
     device: str,
+    map_tasks_to: str | None,
 ) -> SuiteCheck:
     """
     Run the reference and the candidate on one suite's smoke cases and
@@ -107,7 +108,12 @@ def _quick_suite(
     """
     started = time.perf_counter()
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
-    model = {"checkpoint": checkpoint, "checkpoint_id": checkpoint_id, "device": device}
+    model = {
+        "checkpoint": checkpoint,
+        "checkpoint_id": checkpoint_id,
+        "device": device,
+        "map_tasks_to": map_tasks_to,
+    }
     # Separate directories keep the two runs apart when both use one profile.
     reference_path, reference_label = _run_smoke_cases(
         suite, reference_profile, output_dir / "reference", **model
@@ -165,6 +171,7 @@ def _fast_suite(
     started = time.perf_counter()
     root = open_artifact(baseline_dir)
     baseline = load_baseline(root / "baseline.json")
+    map_tasks_to = baseline.get("map_tasks_to")
     records_path, label = _run_smoke_cases(
         suite,
         profile,
@@ -173,6 +180,7 @@ def _fast_suite(
         checkpoint_id=checkpoint_id,
         seed=int(baseline["seed"]),
         device=device,
+        map_tasks_to=map_tasks_to,
     )
     baseline_suite = baseline["suites"][suite]
     reference_path = (root / baseline_suite["reference"]["manifest"]).parent
@@ -232,10 +240,11 @@ def run_quick(
     checkpoint: str,
     checkpoint_id: str | None = None,
     device: str = "cuda",
+    map_tasks_to: str | None = None,
 ) -> list[SuiteCheck]:
     """
     Compare a profile with a reference profile on each suite's smoke cases,
-    without a baseline.
+    without a baseline, on the ``map_tasks_to`` head when given.
     """
     return _check_suites(
         suites,
@@ -247,6 +256,7 @@ def run_quick(
             checkpoint=checkpoint,
             checkpoint_id=checkpoint_id,
             device=device,
+            map_tasks_to=map_tasks_to,
         ),
     )
 
@@ -266,7 +276,8 @@ def run_fast(
     ``device``, which should be the baseline's.
 
     The checkpoint is the baseline's unless given; a checkpoint path needs
-    ``checkpoint_id``, and either must have the baseline's identity.
+    ``checkpoint_id``, and either must have the baseline's identity. Cases run
+    on the head the baseline mapped its tasks to, if any.
     """
     baseline_root = Path(baseline_dir).expanduser().resolve()
     baseline = check_baseline(baseline_root)

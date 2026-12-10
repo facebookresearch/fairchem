@@ -19,14 +19,19 @@ from regression_suite.artifacts.storage import (
     open_artifact,
 )
 from regression_suite.spec.schema import (
-    BASELINE_SCHEMA_VERSION,
+    SUPPORTED_BASELINE_SCHEMA_VERSIONS,
     RegressionSchemaError,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-_OPTIONAL_PROVENANCE = ("fairchem_version", "torch_version", "device_name")
+_OPTIONAL_PROVENANCE = (
+    "fairchem_version",
+    "torch_version",
+    "device_name",
+    "map_tasks_to",
+)
 
 
 def point_current_baseline(baseline: str | Path, link: str | Path) -> None:
@@ -40,6 +45,16 @@ def point_current_baseline(baseline: str | Path, link: str | Path) -> None:
     temporary = link.with_name(f".{link.name}.{uuid.uuid4().hex}")
     temporary.symlink_to(relative)
     os.replace(temporary, link)
+
+
+def smoke_scope_error(path: str | Path) -> RegressionSchemaError:
+    """
+    Return the one-line refusal of a smoke-scope baseline at ``path``.
+    """
+    return RegressionSchemaError(
+        f"{path} is a smoke-scope baseline, and smoke-scope baselines were "
+        "removed; build a full-scope one with `python -m regression_suite baseline`"
+    )
 
 
 class BaselineUnavailableError(RuntimeError):
@@ -56,6 +71,7 @@ def check_baseline(
 
     Given ``checkpoint``, the baseline must have been built from it. Names and
     paths compare by stem, and the baseline's file name is never trusted.
+    Smoke-scope baselines, which calibrated on too few cases, are refused.
     """
     try:
         baseline = load_baseline(open_artifact(path) / "baseline.json")
@@ -63,6 +79,8 @@ def check_baseline(
         raise BaselineUnavailableError(
             f"baseline {path} is not available on {socket.gethostname()}: {error}"
         ) from error
+    if baseline["scope"] == "smoke":
+        raise smoke_scope_error(path)
     if baseline_id is not None and baseline["baseline_id"] != baseline_id:
         raise BaselineUnavailableError(
             f"baseline {path} on {socket.gethostname()} is "
@@ -86,7 +104,7 @@ def load_baseline(path: str | Path) -> dict[str, Any]:
     case on CUDA.
     """
     payload = load_sealed(path, "baseline_id", "baseline identity")
-    if payload["schema_version"] != BASELINE_SCHEMA_VERSION:
+    if payload["schema_version"] not in SUPPORTED_BASELINE_SCHEMA_VERSIONS:
         raise RegressionSchemaError(
             "baseline schema version is unsupported; re-run finalization "
             "(existing numerical fragments are reusable)"
@@ -105,8 +123,8 @@ def baseline_provenance(
     Describe where a baseline came from, for every place that shows it.
 
     ``commits`` maps each source commit to the suites built from it, over
-    ``suites`` or every suite. Versions and the device name appear only for
-    baselines sealed with them.
+    ``suites`` or every suite. Versions, the device name, and the task
+    mapping appear only for baselines sealed with them.
     """
     commits: dict[str, list[str]] = {}
     for suite in sorted(baseline["suites"] if suites is None else suites):

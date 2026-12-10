@@ -12,12 +12,17 @@ import contextlib
 import datetime
 import functools
 import json
+import shlex
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
+import torch
+
 from fairchem.core.calculate import pretrained_mlip
+from fairchem.core.common.checksums import cached_file_md5
+from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
 from regression_suite.artifacts.baselines import (
     BaselineUnavailableError,
     baseline_provenance,
@@ -50,15 +55,20 @@ from regression_suite.execution.campaign import (
     launch_candidate,
     load_candidate_launch_manifest,
     manifest_job_ids,
+    recorded_suites,
 )
 from regression_suite.execution.executors import create_slurm_executor
 from regression_suite.execution.runner import (
+    check_task_map,
+    checkpoint_datasets,
     compose_run_config,
+    resolve_checkpoint,
     run_suite,
 )
 from regression_suite.execution.settings import (
     DeviceUnavailableError,
     load_settings,
+    off_domain_skips,
     resolve_device,
     resolve_run_on,
     selected_suites,
@@ -93,7 +103,11 @@ from regression_suite.spec.schema import (
     CommandError,
     RegressionSchemaError,
 )
-from regression_suite.suites import STANDARD_SUITES, SUITES
+from regression_suite.suites import (
+    CAMPAIGN_SUITES,
+    STANDARD_SUITES,
+    SUITES,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -234,6 +248,13 @@ def _publication(report_dir: Path) -> str:
 def _print_launch(kind: str, directory: Path, manifest: Mapping[str, Any]) -> None:
     print(f"{kind.capitalize()}: {directory}")
     print(f"Status: {manifest.get('status')}")
+    if manifest.get("map_tasks_to"):
+        print(f"Tasks mapped to {manifest['map_tasks_to']}")
+    suites = manifest.get("suites") or manifest.get("selected_suites")
+    if suites:
+        print(f"Suites: {', '.join(suites)}")
+    for suite, reason in manifest.get("skipped_suites", {}).items():
+        print(f"{suite} {reason}")
     jobs = sorted(manifest_job_ids(manifest))
     if jobs:
         print(f"Jobs: {', '.join(jobs)}")
@@ -242,37 +263,38 @@ def _print_launch(kind: str, directory: Path, manifest: Mapping[str, Any]) -> No
         print(f"Blocked suites (pinned to other commits): {dict(blocked)}")
 
 
+def _seals(directory: Path, suites: Sequence[str]) -> bool:
+    """
+    Return whether the baseline sealed beside ``directory`` holds ``suites``.
+    """
+    sealed = sealed_baseline_path(directory)
+    if not sealed.is_file():
+        return False
+    baseline = load_baseline(open_artifact(sealed) / "baseline.json")
+    return set(suites) <= set(baseline["suites"])
+
+
 def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     repo_dir = checkout_root()
     checkpoint = args.checkpoint or str(settings.checkpoint)
     name = args.name or f"{Path(checkpoint).stem}-{_short_commit(repo_dir)}"
-    smoke = args.scope == "smoke"
-    if smoke and not name.endswith("-smoke"):
-        name += "-smoke"
     baselines = artifact_root() / "baselines"
     artifact_dir = baselines / name
     sealed = sealed_baseline_path(artifact_dir)
-    # Smoke baselines cover too few cases to be any check's default.
-    current = None if smoke else baselines / "current"
-    sealed_status = "is sealed" if smoke else "is now the current baseline"
+    current = baselines / "current"
     campaign = "full" if args.full else "standard"
     if args.finalize:
-        # Re-finalizing must not drop suites that an earlier --full launch ran.
-        if any(
-            load_json(manifest)["campaign"] == "full"
-            for manifest in artifact_dir.glob("launches/*/launch.json")
-        ):
-            campaign = "full"
+        # Re-finalizing must not drop suites the baseline or a launch holds.
         finalize_baseline(
-            artifact_dir, campaign=campaign, overwrite=True, sealed=sealed
+            artifact_dir,
+            suites=recorded_suites(artifact_dir) or STANDARD_SUITES,
+            overwrite=True,
+            sealed=sealed,
         )
-        if current is not None:
-            point_current_baseline(sealed, current)
-        print(f"Finalized; {sealed} {sealed_status}.")
+        point_current_baseline(sealed, current)
+        print(f"Finalized; {sealed} is now the current baseline.")
         return 0
     if args.publish:
-        if smoke:
-            raise CommandError("smoke baselines are never published")
         if not sealed.is_file():
             pack_baseline(artifact_dir, sealed)
         add_no_proxy_hosts(tuple(settings.wandb.no_proxy_hosts))
@@ -293,16 +315,13 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         submit=not args.dry_run,
         executor=args.run_on,
         device=resolve_device(args.device, args.run_on),
-        scope=args.scope,
-        current_link=None if current is None else str(current),
+        current_link=str(current),
         parallelism=int(settings.slurm.parallelism),
         resources=slurm_resources(settings, gpu=True),
         finalize_resources=slurm_resources(settings, gpu=False),
-        wandb=_wandb_settings(
-            settings,
-            group=name,
-            enabled=_publishes(args, settings) and not smoke,
-        ),
+        wandb=_wandb_settings(settings, group=name, enabled=_publishes(args, settings)),
+        map_tasks_to=args.map_tasks_to,
+        suites=args.suite,
     )
     _print_launch("baseline", artifact_dir, manifest)
     if args.dry_run:
@@ -311,17 +330,17 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
         # Baselines finalized before sealing are packed on first use.
         if not sealed.is_file():
             pack_baseline(artifact_dir, sealed)
-        if current is not None:
-            point_current_baseline(sealed, current)
-        print(f"Already finalized; {sealed} {sealed_status}.")
+        point_current_baseline(sealed, current)
+        print(f"Already finalized; {sealed} is now the current baseline.")
         return 0
     if args.run_on == "slurm":
         if not args.wait:
             print(f"Next: {COMMAND} status")
             return 0
         _wait_for_jobs(manifest_job_ids(manifest))
-    if sealed.is_file():
-        print(f"Finalized; {sealed} {sealed_status}.")
+    # A baseline sealed by an earlier launch outlives this launch's failure.
+    if _seals(artifact_dir, manifest["suites"]):
+        print(f"Finalized; {sealed} is now the current baseline.")
         for report_dir in sorted((artifact_dir / "reports").glob("verification-*")):
             print(f"  {report_dir.name}: {_publication(report_dir)}")
         return 0
@@ -364,11 +383,13 @@ def _check(
     device: str,
     group: str,
     baseline: Mapping[str, Any] | None = None,
+    skipped: Mapping[str, str] | None = None,
     **kwargs: Any,
 ) -> int:
     """
     Run a quick or fast check on ``device`` here or in one blocking SLURM job,
-    print each suite's result, and write the check's JSON and HTML reports.
+    print each suite's result, and write the check's JSON and HTML reports,
+    which list the ``skipped`` suites with their reasons.
 
     With W&B publication on, the reports are published as a run in ``group``;
     a failed publication keeps them and is reported.
@@ -400,7 +421,7 @@ def _check(
         )
         print(f"Submitted {kind} job {job.job_id}; waiting.", flush=True)
         results = job.result()
-    report = build_check_report(results, baseline)
+    report = build_check_report(results, baseline, skipped)
     if args.format == "table":
         for result in results:
             print(render_smoke_result(result), end="\n\n")
@@ -435,9 +456,12 @@ def _check(
 def _quick(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int:
     profile = resolve_profile(args.profile)
     reference = resolve_profile(args.reference)
-    suites = selected_suites(
-        args.suite, profile, SUITES if args.suite else STANDARD_SUITES
-    )
+    default = SUITES if args.suite else STANDARD_SUITES
+    suites = selected_suites(args.suite, profile, default, args.map_tasks_to)
+    suites = selected_suites(args.suite, reference, suites)
+    checkpoint = args.checkpoint or str(settings.checkpoint)
+    resolved = resolve_checkpoint(checkpoint, args.checkpoint_id)[0]
+    check_task_map(resolved, args.map_tasks_to)
     run_on = resolve_run_on(args.run_on)
     return _check(
         "quick",
@@ -448,11 +472,13 @@ def _quick(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> in
         run_on=run_on,
         device=resolve_device(args.device, run_on),
         group="quick",
+        skipped=off_domain_skips(args.suite, default, args.map_tasks_to),
         profile=profile,
         reference_profile=reference,
-        suites=selected_suites(args.suite, reference, suites),
-        checkpoint=args.checkpoint or str(settings.checkpoint),
+        suites=suites,
+        checkpoint=checkpoint,
         checkpoint_id=args.checkpoint_id,
+        map_tasks_to=args.map_tasks_to,
     )
 
 
@@ -467,6 +493,12 @@ def _fast(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
     suites = selected_suites(
         args.suite, profile, [suite for suite in default if suite in baseline["suites"]]
     )
+    if not suites:
+        raise CommandError(
+            f"baseline {baseline_run_directory(resolved.path).name} holds no suite "
+            f"fast runs by default ({', '.join(baseline['suites']) or 'none'}); "
+            "name one with --suite, or use full"
+        )
     run_on = resolve_run_on(args.run_on)
     return _check(
         "fast",
@@ -550,6 +582,93 @@ def _full(args: argparse.Namespace, settings: DictConfig, output: TextIO) -> int
     if args.format == "json":
         print(json.dumps(report, indent=2, sort_keys=True), file=output)
     return candidate_report_exit_code(report)
+
+
+def _head(checkpoint: str, head: str | None) -> str:
+    """
+    Return the dataset whose head checks a fine-tune: ``head``, or else the
+    checkpoint's only dataset.
+    """
+    if head is not None:
+        return head
+    datasets = checkpoint_datasets(checkpoint)
+    if len(datasets) != 1:
+        raise CommandError(
+            f"the checkpoint has datasets {', '.join(datasets)}; choose the "
+            "fine-tuned one with --head"
+        )
+    return datasets[0]
+
+
+def _refuse_nitro(checkpoint: str, *, cpu: bool) -> None:
+    """
+    Refuse to grade ``nitro`` on the CPU or on a checkpoint UMA Nitro would not
+    admit, since its runs would then fail.
+    """
+    if cpu:
+        raise CommandError(
+            "nitro needs CUDA, but this baseline would run on the CPU; build it on "
+            "a GPU with --device cuda, or grade with --profile fp32"
+        )
+    # Importing the uma_nitro package loads its kernel modules, so only finetune
+    # runs with the nitro profile pay for it.
+    from fairchem.core.models.uma.uma_nitro._checkpoints import admit
+
+    path = pretrained_mlip.resolve_checkpoint(checkpoint).path
+    loaded = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+    try:
+        admit(loaded, path)
+    except (UMANitroNotSupportedError, ValueError) as error:
+        raise CommandError(
+            "UMA Nitro would not admit this checkpoint; fix the cause, or grade "
+            f"with --profile fp32: {error}"
+        ) from error
+
+
+def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
+    """
+    Baseline a fine-tune on one head, then grade ``--profile`` against it.
+
+    The two steps are the printed ``baseline`` and ``full`` commands, so a
+    rerun resumes the baseline and reuses it once sealed.
+    """
+    profile = resolve_profile(args.profile)
+    # Refuse suites the profile cannot grade before building their baseline.
+    selected_suites(args.suite, profile)
+    head = _head(args.checkpoint, args.head)
+    run_on = resolve_run_on(args.run_on)
+    if profile == "nitro":
+        _refuse_nitro(args.checkpoint, cpu=resolve_device(args.device, run_on) == "cpu")
+    model = ["--checkpoint", args.checkpoint]
+    checkpoint_id = args.checkpoint
+    if args.checkpoint not in pretrained_mlip.available_models:
+        # Fine-tunes share file names such as inference_ckpt.pt, so the identity
+        # names the contents and a retrained file gets its own baseline.
+        digest = cached_file_md5(args.checkpoint)
+        checkpoint_id = f"{args.checkpoint_name}-{digest[:8]}"
+        model += ["--checkpoint-id", checkpoint_id]
+    # A baseline keeps one head, so each head of a checkpoint gets its own.
+    name = args.name or f"{checkpoint_id}-{head}-{_short_commit(checkout_root())}"
+    options = [option for suite in args.suite or () for option in ("--suite", suite)]
+    options += ["--run-on", run_on, *(["--wait"] if run_on == "slurm" else [])]
+    if args.wandb is not None:
+        options.append("--wandb" if args.wandb else "--no-wandb")
+    device = [] if args.device == "auto" else ["--device", args.device]
+    baseline = ["baseline", *model, "--map-tasks-to", head, "--name", name]
+    baseline += [*device, *options]
+    full = ["full", args.profile, "--baseline", name, *model, *options]
+    full += ["--format", "summary"]
+    print(f"Head: {head}", flush=True)
+    for step, command in enumerate((baseline, full), start=1):
+        print(f"Step {step}: {COMMAND} {shlex.join(command)}", flush=True)
+    parser = _parser()
+    code = _baseline(
+        parser.parse_args([*baseline, *(["--dry-run"] if args.dry_run else [])]),
+        settings,
+    )
+    if code or args.dry_run:
+        return code
+    return _full(parser.parse_args(full), settings)
 
 
 def _candidate_dir(configured: str | None) -> Path:
@@ -677,8 +796,9 @@ def _status(_args: argparse.Namespace, settings: DictConfig) -> int:
             print(f"  W&B baseline: {published.get('version') or published}")
     baselines = list(_launched_runs(root / "baselines").items())
     for path, launch in baselines[-3:]:
+        suites = recorded_suites(path) or CAMPAIGN_SUITES[launch["campaign"]]
         # Launches recorded before scopes existed were full.
-        status = baseline_status(path, launch["campaign"], launch.get("scope", "full"))
+        status = baseline_status(path, suites, launch.get("scope", "full"))
         counts = {
             role: f"{sum(item['state'] == 'complete' for item in states.values())}"
             f"/{len(states)}"
@@ -728,6 +848,11 @@ _BASELINE_HELP = (
     "wandb:[ENTITY/PROJECT/]NAME[:ALIAS], a local name or path, or current "
     "(default: the baseline setting, the checkpoint's published baseline)"
 )
+_MAP_TASKS_HELP = (
+    "run every case on this head of the checkpoint, such as omol for an "
+    "omol-only fine-tune; elastic and phonon-crystal, which relax crystals, "
+    "are skipped unless named with --suite when none of their cases has this task"
+)
 
 
 def _add_format(parser: argparse.ArgumentParser) -> None:
@@ -755,14 +880,18 @@ def _parser() -> argparse.ArgumentParser:
     )
     baseline.add_argument("--checkpoint", help="checkpoint name or path")
     baseline.add_argument("--checkpoint-id", help="identity for a checkpoint path")
+    baseline.add_argument(
+        "--map-tasks-to",
+        metavar="DATASET",
+        help=f"{_MAP_TASKS_HELP}; later launches of the baseline and its fast and "
+        "full checks inherit it",
+    )
     baseline.add_argument("--name", help="baseline name (default: checkpoint-commit)")
     baseline.add_argument("--full", action="store_true", help="include NVE MD")
     baseline.add_argument(
-        "--scope",
-        choices=("full", "smoke"),
-        default="full",
-        help="smoke runs only each suite's smoke cases, under a -smoke name that "
-        "never becomes current or is published",
+        "--suite",
+        action="append",
+        help="build only this suite, or add it to the baseline; repeatable",
     )
     baseline.add_argument("--run-on", choices=("slurm", "local"), default="slurm")
     baseline.add_argument(
@@ -819,6 +948,9 @@ def _parser() -> argparse.ArgumentParser:
         "--checkpoint-id", help="identity for a checkpoint path"
     )
     checks["quick"].add_argument(
+        "--map-tasks-to", metavar="DATASET", help=_MAP_TASKS_HELP
+    )
+    checks["quick"].add_argument(
         "--device", choices=_DEVICES, default="auto", help=_DEVICE_HELP
     )
     for check in checks.values():
@@ -833,6 +965,42 @@ def _parser() -> argparse.ArgumentParser:
     full = checks["full"]
     full.add_argument("--wait", action="store_true", help="wait and print the report")
     full.add_argument("--dry-run", action="store_true")
+
+    finetune = commands.add_parser(
+        "finetune",
+        help="baseline a fine-tune on one head, then run full for a profile",
+    )
+    finetune.add_argument("checkpoint", help="checkpoint name or path")
+    finetune.add_argument(
+        "--head",
+        metavar="DATASET",
+        help=f"{_MAP_TASKS_HELP} (default: the checkpoint's only dataset)",
+    )
+    finetune.add_argument(
+        "--profile", default="nitro", help="profile to grade (default: nitro)"
+    )
+    finetune.add_argument(
+        "--suite",
+        action="append",
+        help="build and grade only this suite, or add it to the baseline; "
+        "repeatable",
+    )
+    finetune.add_argument(
+        "--name", help="baseline name (default: checkpoint-head-commit)"
+    )
+    finetune.add_argument(
+        "--run-on", choices=("auto", "slurm", "local"), default="auto"
+    )
+    finetune.add_argument(
+        "--device", choices=_DEVICES, default="auto", help=_DEVICE_HELP
+    )
+    finetune.add_argument(
+        "--wandb",
+        action=argparse.BooleanOptionalAction,
+        help="publish the baseline and the reports to W&B (default: the "
+        "wandb.auto_publish setting)",
+    )
+    finetune.add_argument("--dry-run", action="store_true")
 
     report = commands.add_parser("report", help="render a candidate report")
     report.add_argument(
@@ -871,6 +1039,7 @@ _COMMANDS = {
     "quick": _quick,
     "fast": _fast,
     "full": _full,
+    "finetune": _finetune,
     "report": _report,
     "status": _status,
     "run": _run,
@@ -885,6 +1054,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Jobs run in the source checkout, so a relative path must not reach them.
     checkpoint = getattr(args, "checkpoint", None)
     if checkpoint and checkpoint not in pretrained_mlip.available_models:
+        # Identities name the file typed, not a symlink's target such as an HF blob.
+        args.checkpoint_name = Path(checkpoint).stem
         args.checkpoint = str(Path(checkpoint).expanduser().resolve())
     try:
         return _COMMANDS[args.command](args, load_settings())

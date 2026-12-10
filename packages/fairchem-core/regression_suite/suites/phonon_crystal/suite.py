@@ -68,6 +68,7 @@ class PhononCrystalSuite(Suite):
     """
 
     name = "phonon-crystal"
+    runs_off_domain = False
     explanation = (
         (
             "What it checks",

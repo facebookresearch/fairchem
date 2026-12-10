@@ -30,7 +30,10 @@ from regression_suite.artifacts.storage import (
     sealed_baseline_path,
     write_json_atomic,
 )
-from regression_suite.evaluation.calibration import finalize_baseline
+from regression_suite.evaluation.calibration import (
+    baseline_calibration_runs,
+    finalize_baseline,
+)
 from regression_suite.evaluation.identity import (
     check_baseline_plans,
     run_scope,
@@ -38,13 +41,17 @@ from regression_suite.evaluation.identity import (
 from regression_suite.execution.executors import EXECUTORS, Rerunnable
 from regression_suite.execution.runner import (
     ROLES,
+    check_task_map,
     merge_suite_shards,
     resolve_baseline_checkpoint,
     resolve_checkpoint,
     run_suite,
     task_config,
 )
-from regression_suite.execution.settings import selected_suites
+from regression_suite.execution.settings import (
+    off_domain_skips,
+    selected_suites,
+)
 from regression_suite.execution.source import (
     call_in_source,
     clean_commit,
@@ -61,6 +68,7 @@ from regression_suite.reporting.wandb_report import (
 )
 from regression_suite.spec.profiles import profile_config
 from regression_suite.spec.schema import (
+    CALIBRATION_RUNS,
     PROFILE_TIERS,
     CommandError,
     RegressionSchemaError,
@@ -70,7 +78,10 @@ from regression_suite.suites import (
     SUITES,
     load_suite,
 )
-from regression_suite.suites.base import suite_contract_hash
+from regression_suite.suites.base import (
+    suite_calibration_runs,
+    suite_contract_hash,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -89,6 +100,9 @@ _BASELINE_SEED = 42
 class SuiteTask:
     """
     One suite/profile/role execution, optionally restricted to one plan case.
+
+    ``repeat`` numbers the independent calibration runs of one suite and
+    profile from 0; each writes its own records.
     """
 
     suite: str
@@ -96,18 +110,36 @@ class SuiteTask:
     role: str
     shard_index: int | None = None
     shard_count: int = 1
+    repeat: int = 0
+
+    @property
+    def key(self) -> str:
+        """
+        Name the run this task writes within its role, as status reports it.
+        """
+        run = f"/run-{self.repeat + 1}" if self.repeat else ""
+        return f"{self.suite}/{self.profile}{run}"
 
 
 def baseline_tasks(role: str, suites: Sequence[str]) -> list[SuiteTask]:
     """
     Return the FP64 reference tasks or the per-profile tasks of one role.
+
+    Calibration takes each suite's number of independent runs per profile.
     """
-    profiles = (
-        ["fp64-eager"]
-        if role == "reference"
-        else [profile for profile, _tier in PROFILE_TIERS]
-    )
-    return [SuiteTask(suite, profile, role) for profile in profiles for suite in suites]
+    if role == "reference":
+        return [SuiteTask(suite, "fp64-eager", role) for suite in suites]
+    runs = {
+        suite: suite_calibration_runs(load_suite(suite)) if role == "calibration" else 1
+        for suite in suites
+    }
+    return [
+        SuiteTask(suite, profile, role, repeat=repeat)
+        for profile, _tier in PROFILE_TIERS
+        for repeat in range(max(runs.values(), default=0))
+        for suite in suites
+        if repeat < runs[suite]
+    ]
 
 
 def _slurm_run_id(role: str) -> str:
@@ -126,29 +158,31 @@ def _run_task(
     checkpoint_id: str,
     seed: int,
     device: str,
-    scope: str,
     staging_dir: str,
     merge: bool = False,
     baseline: str | None = None,
     baseline_id: str | None = None,
+    map_tasks_to: str | None = None,
 ) -> str:
     """
     Run one task, or merge one run's case shards, and return its run ID.
 
     Candidate tasks first confirm that their baseline is readable from this
     node, so an inaccessible baseline stops the run before any GPU work.
+    With ``map_tasks_to``, every case runs on that dataset's head.
     """
     if baseline is not None:
         check_baseline(baseline, baseline_id)
-    shard_root = Path(staging_dir) / task.role / task.suite / task.profile
+    shard_root = Path(staging_dir) / task.role / task.key
     values = {
         "checkpoint": checkpoint,
         "checkpoint_id": checkpoint_id,
         "output_dir": artifact_dir,
         "run_id": _slurm_run_id(task.role),
+        "repeat": task.repeat,
         "device": device,
-        "scope": scope,
         "seed": seed,
+        "map_tasks_to": map_tasks_to,
     }
     if task.shard_index is not None:
         values |= {
@@ -167,12 +201,12 @@ def _run_task(
 def _finalize_baseline_job(
     artifact_dir: str,
     *,
-    campaign: str,
+    suites: Sequence[str],
     current_link: str | None,
     wandb: WandBReportSettings | None = None,
 ) -> str:
     sealed = sealed_baseline_path(artifact_dir)
-    baseline = finalize_baseline(artifact_dir, campaign=campaign, sealed=sealed)
+    baseline = finalize_baseline(artifact_dir, suites=suites, sealed=sealed)
     if current_link:
         point_current_baseline(sealed, current_link)
     for profile, _tier in PROFILE_TIERS:
@@ -239,15 +273,14 @@ class ArrayPhase:
     gpus_per_node: int = 1
 
 
-def _phases(role: str, tasks: Sequence[SuiteTask], scope: str) -> list[ArrayPhase]:
+def _phases(role: str, tasks: Sequence[SuiteTask]) -> list[ArrayPhase]:
     """
-    Split opted-in suites into one GPU task per plan case plus a CPU merge;
-    smoke-scoped runs are never split.
+    Split opted-in suites into one GPU task per plan case plus a CPU merge.
     """
     sharded, regular, merges = [], [], []
     for task in tasks:
         suite = load_suite(task.suite)
-        if scope == "smoke" or not suite.slurm_case_parallel:
+        if not suite.slurm_case_parallel:
             regular.append(task)
             continue
         count = len(suite.plan().cases)
@@ -276,11 +309,16 @@ def _fragment_state(path: Path, task: SuiteTask, scope: str) -> dict[str, Any]:
             "suite": task.suite,
             "profile": task.profile,
             "role": task.role,
+            "repeat": task.repeat,
             "plan_hash": suite.plan().plan_hash,
             "suite_contract_hash": suite_contract_hash(suite),
             "scope": scope,
         }
-        actual = {**identity, "scope": run_scope(identity)}
+        actual = {
+            **identity,
+            "scope": run_scope(identity),
+            "repeat": identity.get("repeat", 0),
+        }
         differing = sorted(
             key for key, value in expected.items() if actual.get(key) != value
         )
@@ -293,18 +331,81 @@ def _fragment_state(path: Path, task: SuiteTask, scope: str) -> dict[str, Any]:
     return {"state": "complete", "identity": identity}
 
 
+def _launched_manifests(artifact_dir: str | Path) -> list[dict[str, Any]]:
+    """
+    Return the manifests of a baseline's submitted launches, oldest first.
+
+    Dry runs and submissions that failed before starting a job do not count.
+    A local launch whose task or finalizer failed counts, since its jobs ran.
+    """
+    paths = sorted(Path(artifact_dir).expanduser().glob("launches/*/launch.json"))
+    manifests = [load_json(path) for path in paths]
+    return [
+        manifest
+        for manifest in manifests
+        if manifest.get("status") == "submitted" or manifest_job_ids(manifest)
+    ]
+
+
+def _readable_baseline(artifact_dir: str | Path) -> dict[str, Any] | None:
+    """
+    Return a baseline's ``baseline.json``, or None when it is missing or
+    unreadable, which ``baseline_status`` reports.
+    """
+    try:
+        return load_baseline(Path(artifact_dir).expanduser() / "baseline.json")
+    except (KeyError, OSError, ValueError):
+        return None
+
+
+def recorded_suites(artifact_dir: str | Path) -> tuple[str, ...]:
+    """
+    Return the suites of a baseline's submitted launches and of its
+    ``baseline.json``, in suite order.
+
+    Launches recorded before baselines could select suites ran their whole
+    campaign.
+    """
+    recorded = set((_readable_baseline(artifact_dir) or {}).get("suites", ()))
+    for manifest in _launched_manifests(artifact_dir):
+        recorded.update(manifest.get("suites") or CAMPAIGN_SUITES[manifest["campaign"]])
+    return tuple(suite for suite in SUITES if suite in recorded)
+
+
+def _recorded_task_map(root: Path, map_tasks_to: str | None) -> str | None:
+    """
+    Return the task mapping of a launch into ``root``: the one its baseline or
+    earlier submitted launches recorded, or else ``map_tasks_to``.
+
+    Raises:
+        CommandError: If ``map_tasks_to`` differs from the recorded mapping.
+    """
+    baseline = _readable_baseline(root)
+    records = [*_launched_manifests(root), *([baseline] if baseline else [])]
+    if not records:
+        return map_tasks_to
+    recorded = records[-1].get("map_tasks_to")
+    if map_tasks_to is not None and map_tasks_to != recorded:
+        state = f"is mapped to {recorded}" if recorded else "has no task mapping"
+        raise CommandError(
+            f"--map-tasks-to {map_tasks_to}: baseline {root.name} {state}; drop "
+            "the flag to extend it, or pass another --name"
+        )
+    return recorded
+
+
 def baseline_status(
-    artifact_dir: str | Path, campaign: str, scope: str = "full"
+    artifact_dir: str | Path, suites: Sequence[str], scope: str = "full"
 ) -> dict[str, Any]:
     """
-    Inspect a baseline's saved runs without submitting or running inference.
+    Inspect a baseline's saved runs of ``suites`` without submitting or
+    running inference.
     """
     root = Path(artifact_dir).expanduser().resolve()
-    suites = CAMPAIGN_SUITES[campaign]
     fragments = {
         role: {
-            f"{task.suite}/{task.profile}": _fragment_state(
-                fragment_path(root, task.suite, task.profile, task.role),
+            task.key: _fragment_state(
+                fragment_path(root, task.suite, task.profile, task.role, task.repeat),
                 task,
                 scope,
             )
@@ -325,6 +426,8 @@ def baseline_status(
                 "seed": payload["seed"],
                 "device": payload["device"],
                 "scope": payload["scope"],
+                "map_tasks_to": payload.get("map_tasks_to"),
+                "calibration_runs": baseline_calibration_runs(payload),
             }
         except (KeyError, OSError, ValueError) as error:
             baseline = {"state": "invalid", "error": str(error)}
@@ -424,7 +527,7 @@ def _launch(
         checkpoint_id=fields["checkpoint_id"],
         seed=int(fields["seed"]),
         device=fields["device"],
-        scope=fields["scope"],
+        map_tasks_to=fields["map_tasks_to"],
         staging_dir=str(launch_dir / "staging"),
         **(
             {"baseline": fields["baseline_dir"], "baseline_id": fields["baseline_id"]}
@@ -464,6 +567,9 @@ def _launch(
             )
             write_json_atomic(manifest_path, manifest)
         if finalize is not None:
+            # A local finalizer runs at once and reads the manifest, which a
+            # failed first phase has not written yet.
+            write_json_atomic(manifest_path, manifest)
             dependency = ":".join(job_ids.values()) or None
             finalize_executor = create_executor(
                 launch_dir / "finalize",
@@ -502,11 +608,12 @@ def launch_baseline(
     checkpoint_id: str | None = None,
     executor: str = "slurm",
     device: str = "cuda",
-    scope: str = "full",
     parallelism: int = 64,
     submit: bool = True,
     current_link: str | None = None,
     wandb: WandBReportSettings | None = None,
+    map_tasks_to: str | None = None,
+    suites: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """
     Submit or dry-run every missing task of a resumable baseline campaign.
@@ -516,21 +623,40 @@ def launch_baseline(
     finalizer is withheld while a pinned suite still has missing work. The
     finalizer writes the verification reports and, given ``wandb``, publishes
     them. With ``executor="local"`` every phase runs on this machine before
-    returning. Every task runs on ``device``, and a ``smoke`` scope runs
-    only each suite's smoke cases.
+    returning. Every task runs on ``device``, and together the tasks run
+    every case. With ``map_tasks_to``, one of the checkpoint's datasets,
+    every case runs on that dataset's head, and the baseline's checks
+    inherit the mapping; campaign suites that the mapping moves off-domain
+    are skipped. Named ``suites`` replace the campaign's and always run. A
+    baseline keeps its sealed suites and those of its earlier submitted
+    launches, so a later launch can add suites to it; that launch takes the
+    recorded task mapping when ``map_tasks_to`` is None and refuses another.
     """
     commit = clean_commit(repo_dir, "baseline")
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
     root = Path(artifact_dir).expanduser().resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    status = baseline_status(root, campaign, scope)
+    map_tasks_to = _recorded_task_map(root, map_tasks_to)
+    chosen = SUITES if suites else CAMPAIGN_SUITES[campaign]
+    for profile, _tier in PROFILE_TIERS:
+        chosen = selected_suites(suites, profile, chosen, map_tasks_to)
+    recorded = recorded_suites(root)
+    selected = tuple(suite for suite in SUITES if suite in chosen or suite in recorded)
+    skipped = {
+        suite: reason
+        for suite, reason in off_domain_skips(
+            suites, CAMPAIGN_SUITES[campaign], map_tasks_to
+        ).items()
+        if suite not in selected
+    }
+    status = baseline_status(root, selected)
     baseline = status["baseline"]
     if baseline["state"] in {"complete", "partial"}:
         requested = {
             "checkpoint": checkpoint_id,
             "seed": _BASELINE_SEED,
             "device": device,
-            "scope": scope,
+            "scope": "full",
+            "map_tasks_to": map_tasks_to,
         }
         mismatches = [key for key, value in requested.items() if baseline[key] != value]
         if mismatches:
@@ -543,7 +669,20 @@ def launch_baseline(
                 "status": "already_complete",
                 "artifact_dir": str(root),
                 "baseline_id": baseline["baseline_id"],
+                "map_tasks_to": map_tasks_to,
+                "suites": list(selected),
+                "skipped_suites": skipped,
             }
+        # One baseline cannot mix limits calibrated on different run counts.
+        if baseline["calibration_runs"] != CALIBRATION_RUNS:
+            raise RegressionSchemaError(
+                f"baseline {root.name} calibrated its limits on "
+                f"{baseline['calibration_runs']} run(s) per profile, but this version "
+                f"of the suite calibrates on {CALIBRATION_RUNS}; build the suites "
+                "into a new baseline with another --name"
+            )
+    check_task_map(checkpoint, map_tasks_to)
+    root.mkdir(parents=True, exist_ok=True)
     fragments = {
         f"{role}/{key}": state
         for role, states in status["fragments"].items()
@@ -567,6 +706,7 @@ def launch_baseline(
             or identity.get("checkpoint") != checkpoint_id
             or identity.get("seed") != _BASELINE_SEED
             or identity.get("device") != device
+            or identity.get("map_tasks_to") != map_tasks_to
         ):
             mismatched.append(key)
         suite_commits.setdefault(key.split("/")[1], set()).add(identity["git_commit"])
@@ -597,11 +737,9 @@ def launch_baseline(
             role,
             [
                 task
-                for task in baseline_tasks(role, CAMPAIGN_SUITES[campaign])
-                if f"{role}/{task.suite}/{task.profile}" in missing
-                and task.suite not in pinned_suites
+                for task in baseline_tasks(role, selected)
+                if f"{role}/{task.key}" in missing and task.suite not in pinned_suites
             ],
-            scope,
         )
     ]
     if submit:
@@ -627,7 +765,7 @@ def launch_baseline(
             "status": "planned" if has_work else "blocked",
             "executor": executor,
             "device": device,
-            "scope": scope,
+            "scope": "full",
             "git_commit": commit,
             "pinned_suites": pinned_suites,
             "blocked_suites": blocked_suites,
@@ -635,6 +773,9 @@ def launch_baseline(
             "checkpoint": checkpoint,
             "checkpoint_id": checkpoint_id,
             "seed": _BASELINE_SEED,
+            "map_tasks_to": map_tasks_to,
+            "suites": list(selected),
+            "skipped_suites": skipped,
         },
         submit=submit and has_work,
         repo_dir=repo_dir,
@@ -644,7 +785,7 @@ def launch_baseline(
             functools.partial(
                 _finalize_baseline_job,
                 str(root),
-                campaign=campaign,
+                suites=selected,
                 current_link=current_link,
                 wandb=wandb,
             )
@@ -689,8 +830,9 @@ def launch_candidate(
 
     A finalizer writes the report to ``report_dir`` after every task, failed
     ones included, and, given ``wandb``, publishes it. With ``executor="local"`` every task runs on this machine
-    before returning. Tasks run on the baseline's device and cases. The
-    manifest records ``baseline_source``, the pinned reference of the baseline.
+    before returning. Tasks run on the baseline's device, cases, and task
+    mapping. The manifest records ``baseline_source``, the pinned reference of
+    the baseline.
     """
     commit = clean_commit(repo_dir, "candidate")
     baseline_root = Path(baseline_dir).expanduser().resolve()
@@ -710,14 +852,12 @@ def launch_candidate(
         _phases(
             "comparison",
             [SuiteTask(suite, label, "comparison") for suite in selected],
-            baseline["scope"],
         ),
         {
             "run_name": run_name,
             "status": "planned",
             "executor": executor,
             "device": baseline["device"],
-            "scope": baseline["scope"],
             "git_commit": commit,
             "baseline_dir": str(baseline_root),
             "baseline_id": baseline["baseline_id"],
@@ -727,6 +867,7 @@ def launch_candidate(
             "checkpoint": checkpoint,
             "checkpoint_id": checkpoint_id,
             "seed": baseline["seed"],
+            "map_tasks_to": baseline.get("map_tasks_to"),
             "profile": label,
             "profile_config": profile,
             "selected_suites": list(selected),

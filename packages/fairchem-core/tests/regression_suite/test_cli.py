@@ -84,7 +84,7 @@ def test_checks_default_to_the_checkpoints_published_baseline(
 ):
     if settings is not None:
         _settings_file(monkeypatch, tmp_path, settings)
-    filename = "regression_baselines/uma-s-1p2p1.baseline"
+    filename = "regression_baselines/v9/uma-s-1p2p1.baseline"
 
     assert cli.main(["full", "multigpu", "--run-on", "slurm", *checkpoint]) == 0
 
@@ -119,7 +119,7 @@ def test_baselines_of_another_checkpoint_stop_before_anything_starts(
     arguments = [command, "tf32", "--run-on", "slurm", "--checkpoint", "uma-m-1p1"]
     assert cli.main(arguments) == 1
 
-    assert hub == [("facebook/UMA", "regression_baselines/uma-m-1p1.baseline", None)]
+    assert hub == [("facebook/UMA", "regression_baselines/v9/uma-m-1p1.baseline", None)]
     assert started == []
     error = capsys.readouterr().err
     assert "built from checkpoint uma-s-1p2p1, not the requested uma-m-1p1" in error
@@ -143,16 +143,40 @@ def test_full_publishes_to_wandb_only_when_asked(monkeypatch, tmp_path, hub, lau
     assert declined is None
 
 
-def test_smoke_baselines_are_never_published(root, monkeypatch, capsys):
-    (root / "baselines" / "v12-smoke").mkdir(parents=True)
-    published = []
-    monkeypatch.setattr(cli, "publish_baseline", lambda *args: published.append(args))
+@pytest.mark.parametrize("command", ["fast", "full"])
+def test_smoke_scope_baselines_are_refused_before_anything_starts(
+    root, monkeypatch, capsys, tmp_path, command
+):
+    smoke = sealed_baseline(tmp_path, "uma-s-1p2p1-abc12345-smoke", scope="smoke")
+    started = []
+    for name in ("launch_candidate", "run_fast", "create_slurm_executor"):
+        monkeypatch.setattr(cli, name, lambda *args, **kwargs: started.append(args))
 
-    command = ["baseline", "--name", "v12", "--scope", "smoke", "--publish"]
-    assert cli.main(command) == 1
+    assert cli.main([command, "fp32", "--baseline", str(smoke)]) == 1
 
-    assert published == []
-    assert "smoke baselines are never published" in capsys.readouterr().err
+    assert started == []
+    assert capsys.readouterr().err.splitlines() == [
+        f"Error: {smoke.resolve()} is a smoke-scope baseline, and smoke-scope "
+        "baselines were removed; build a full-scope one with "
+        "`python -m regression_suite baseline`"
+    ]
+
+
+def test_fast_on_a_baseline_without_suites_it_runs_by_default_starts_nothing(
+    root, monkeypatch, capsys, tmp_path
+):
+    # As a baseline built with only --suite nve-md would be.
+    sealed = sealed_baseline(tmp_path, "uma-s-1p2p1-nve")
+    monkeypatch.setattr(cli, "run_fast", lambda **_: pytest.fail("fast started"))
+
+    assert (
+        cli.main(["fast", "fp32", "--baseline", str(sealed), "--run-on", "local"]) == 1
+    )
+
+    assert capsys.readouterr().err == (
+        "Error: baseline uma-s-1p2p1-nve holds no suite fast runs by default "
+        "(none); name one with --suite, or use full\n"
+    )
 
 
 @pytest.mark.parametrize(

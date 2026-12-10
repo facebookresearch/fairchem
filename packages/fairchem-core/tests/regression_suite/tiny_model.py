@@ -17,6 +17,7 @@ from fairchem.core.units.mlip_unit.api.inference import MLIPInferenceCheckpoint
 from regression_suite.suites.prediction_fidelity.suite import TASKS
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 _PROPERTIES = (("energy", "system"), ("forces", "atom"), ("stress", "system"))
@@ -95,15 +96,19 @@ def _task(dataset: str, prop: str, level: str) -> dict:
     }
 
 
-def write_tiny_checkpoint(path: Path, seed: int = 0) -> Path:
+def write_tiny_checkpoint(
+    path: Path, seed: int = 0, datasets: Sequence[str] = TASKS
+) -> Path:
     """
-    Save a random-weight UMA inference checkpoint for every suite task.
+    Save a random-weight UMA inference checkpoint for every suite task, or for
+    the given datasets only, as a single-task fine-tune has.
 
     The same seed gives identical weights; the global RNG is left untouched.
 
     Args:
         path: File to write.
         seed: Seed of the random weights.
+        datasets: Datasets the checkpoint's tasks cover.
 
     Returns:
         The written file.
@@ -123,7 +128,7 @@ def write_tiny_checkpoint(path: Path, seed: int = 0) -> Path:
             },
             tasks_config=[
                 _task(dataset, prop, level)
-                for dataset in TASKS
+                for dataset in datasets
                 for prop, level in _PROPERTIES
             ],
         ),

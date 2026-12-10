@@ -39,7 +39,9 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     batch,
     checkpoint_path,
     general_predictor,
+    list_checkpoint,
     load_time_reason,
+    nitro_gpu,
     nitro_settings,
     random_checkpoint,
     requires_nitro_gpu,
@@ -209,14 +211,35 @@ def test_falls_back_on_a_gpu_other_than_the_kernels_were_chosen_for(
 @pytest.mark.gpu()
 def test_falls_back_for_a_modified_uma_1p2p1_file(nitro_random_checkpoint_path, caplog):
     """
-    A file tagged UMA-S-1.2.1 that is not on the MD5 allowlist.
+    A file tagged UMA-S-1.2.1 that is in neither checkpoint list.
     """
     with caplog.at_level(logging.WARNING):
         predictor = MLIPPredictUnit(
             nitro_random_checkpoint_path, "cuda", inference_settings=nitro_settings()
         )
     _assert_on_multigpu(
-        predictor, caplog, load_time_reason("is not supported in nitro mode (md5 ")
+        predictor, caplog, load_time_reason("is not in Nitro's checkpoint lists")
+    )
+    if nitro_gpu():
+        assert "nitro_compatible_checkpoints.txt`" in caplog.text
+
+
+@pytest.mark.gpu()
+def test_falls_back_for_overrides_nitro_cannot_compute(
+    nitro_random_checkpoint_path, caplog
+):
+    list_checkpoint(nitro_random_checkpoint_path)
+    with caplog.at_level(logging.WARNING):
+        predictor = MLIPPredictUnit(
+            nitro_random_checkpoint_path,
+            "cuda",
+            inference_settings=nitro_settings(),
+            overrides={"backbone": {"max_neighbors": 10}},
+        )
+    _assert_on_multigpu(
+        predictor,
+        caplog,
+        load_time_reason("backbone.max_neighbors=10 (expected 300)"),
     )
 
 

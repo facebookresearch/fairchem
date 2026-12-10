@@ -20,6 +20,35 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 
+def calibration_summaries(
+    entry: Mapping[str, Any], profile: str
+) -> list[Mapping[str, Any]]:
+    """
+    Return every calibration run of one profile, the first run's first, from
+    a baseline observable's summaries or a baseline suite's run entries.
+
+    Baselines of schema version 8 calibrated on one run and hold no
+    ``calibration_repeats``.
+    """
+    repeats = entry.get("calibration_repeats", {}).get(profile, ())
+    return [entry["profiles"][profile], *repeats]
+
+
+def worst_statistics(
+    summaries: Sequence[Mapping[str, Any]], statistics_key: str
+) -> dict[str, float]:
+    """
+    Return each of a channel's summary statistics at its largest over
+    ``summaries``.
+    """
+    return {
+        statistic: max(
+            float(summary[statistics_key][statistic]) for summary in summaries
+        )
+        for statistic in summaries[0][statistics_key]
+    }
+
+
 def _channel_ratios(
     candidate: Mapping[str, Any],
     limits: Mapping[str, float],

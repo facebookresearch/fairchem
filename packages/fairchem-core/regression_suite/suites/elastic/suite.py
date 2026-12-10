@@ -36,6 +36,7 @@ class ElasticSuite(Suite):
     """
 
     name = "elastic"
+    runs_off_domain = False
     explanation = (
         (
             "What it checks",

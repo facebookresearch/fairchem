@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from submitit.core.job_environment import SignalHandler
 from submitit.core.utils import DelayedSubmission, JobPaths, UncompletedJobError
+from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 from fairchem.core.launchers.api import SlurmConfig
 from regression_suite.artifacts.storage import SUITE_DIR
@@ -22,12 +23,11 @@ from regression_suite.execution.campaign import (
     launch_baseline,
     launch_candidate,
 )
-from regression_suite.spec.schema import CommandError
+from regression_suite.spec.schema import CommandError, RegressionSchemaError
 from regression_suite.suites import SUITES
 
 _CAMPAIGN = "regression_suite.execution.campaign"
 _REPO = Path(__file__).resolve().parents[4]
-_NVE_SHARDS = 200
 
 
 class FakeExecutor:
@@ -132,8 +132,23 @@ def test_baseline_phases_chain_and_seal_only_after_every_phase_succeeds(
     assert {executor.submitted.args[0] for executor in slurm.executors} == {source}
 
 
+def test_mapped_baseline_runs_every_task_and_nve_shard_on_the_mapped_head(
+    tmp_path, slurm
+):
+    write_tiny_checkpoint(tmp_path / "checkpoint.pt", datasets=("omol",))
+
+    manifest = _launch(tmp_path, map_tasks_to="omol")
+
+    assert manifest["map_tasks_to"] == "omol"
+    *phases, _finalizer = slurm.executors
+    assert {phase.submitted.keywords["map_tasks_to"] for phase in phases} == {"omol"}
+    shards, merges = phases[0].tasks, phases[1].tasks
+    assert any(task.suite == "nve-md" and task.shard_index == 0 for task in shards)
+    assert [task.suite for task in merges] == ["nve-md"]
+
+
 def test_resume_submits_only_missing_runs(tmp_path, slurm, monkeypatch):
-    status = baseline_status(tmp_path / "artifacts", "full")
+    status = baseline_status(tmp_path / "artifacts", SUITES)
     complete = {
         "state": "complete",
         "identity": {
@@ -153,11 +168,31 @@ def test_resume_submits_only_missing_runs(tmp_path, slurm, monkeypatch):
 
     assert manifest["phases"]["reference"]["array_job_id"] is None
     tasks = manifest["phases"]["calibration"]["tasks"]
-    assert len(tasks) == 3 * (len(SUITES) + _NVE_SHARDS - 1) - 1
-    assert ("elastic", "fp32-eager") not in {
-        (task["suite"], task["profile"]) for task in tasks
+    assert ("elastic", "fp32-eager", 0) not in {
+        (task["suite"], task["profile"], task["repeat"]) for task in tasks
     }
     assert manifest["phases"]["finalize"]["dependency"] == "100:200:300:400"
+
+
+def test_launch_refuses_to_extend_a_baseline_calibrated_on_one_run(
+    tmp_path, slurm, monkeypatch
+):
+    status = baseline_status(tmp_path / "artifacts", SUITES)
+    status["baseline"] = {
+        "state": "partial",
+        "baseline_id": "old",
+        "checkpoint": "checkpoint-id",
+        "seed": 42,
+        "device": "cuda",
+        "scope": "full",
+        "map_tasks_to": None,
+        "calibration_runs": 1,
+    }
+    monkeypatch.setattr(f"{_CAMPAIGN}.baseline_status", lambda *_args: status)
+
+    with pytest.raises(RegressionSchemaError, match="calibrated its limits on 1 run"):
+        _launch(tmp_path)
+    assert slurm.calls == []
 
 
 def test_overlapping_launch_is_refused(tmp_path, slurm, monkeypatch):

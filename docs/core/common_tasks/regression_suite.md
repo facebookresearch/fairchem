@@ -85,7 +85,8 @@ if any suite is not `OK` or a run crashes.
 [Where jobs run](#where-jobs-run)). The output ends with an overview table, one
 row per suite and observable with the suite's status, and the total wall time.
 `--format summary` prints only that table and `--format json` only the JSON
-report (see [Outputs](#outputs)).
+report (see [Outputs](#outputs)). A fine-tune that lacks the suite's tasks
+needs `--map-tasks-to` (see [Fine-tuned checkpoints](#fine-tuned-checkpoints)).
 
 ### Fast check against the baseline
 
@@ -162,11 +163,12 @@ see [Add a profile](#add-a-profile).
 
 ### Where jobs run
 
-`quick`, `fast`, and `full` accept `--run-on auto|slurm|local`; `baseline`
-accepts `slurm` (the default) or `local`.
+`quick`, `fast`, `full`, and `finetune` accept `--run-on auto|slurm|local`;
+`baseline` accepts `slurm` (the default) or `local`.
 
 - `slurm` submits SLURM job arrays and returns; `quick` and `fast` submit one
-  job and wait for it.
+  job and wait for it. `finetune` passes `--wait` to both of its steps, so it
+  blocks until the baseline is finalized and the `full` check has finished.
 - `local` runs on this machine and blocks until done: one task per visible GPU,
   or for CPU runs one task per four CPU cores with `OMP_NUM_THREADS=4` unless
   it is set.
@@ -176,7 +178,7 @@ accepts `slurm` (the default) or `local`.
 Both produce identical artifacts. A local baseline takes many hours on one GPU,
 so run it only deliberately.
 
-`quick` and `baseline` also accept `--device auto|cpu|cuda`. `auto`, the
+`quick`, `baseline`, and `finetune` also accept `--device auto|cpu|cuda`. `auto`, the
 default, is `cuda` for SLURM runs and, for local runs, `cuda` when a GPU is
 visible and `cpu` otherwise. A baseline records its device in `baseline.json`
 (baselines without one ran on CUDA), and `fast` and `full` always run on their
@@ -222,9 +224,11 @@ A quick or fast `report.json` has the keys `mode` (`quick` or `fast`),
 `profile`, `reference` (the reference profile, or the baseline ID),
 `checkpoint`, `created_at` (UTC), `baseline` (the baseline's provenance for a
 fast check, null for a quick one), `suites` (each suite's result, with
-non-finite statistics as null), and `exit_code`. Its `index.html` shows the
-same header, a suite table, and each suite's observable statistics. Each
-suite's result is also kept in `SUITE/result.json` beside the report.
+non-finite statistics as null), and `exit_code`, plus `map_tasks_to` when the
+cases ran on one mapped head and, for a quick check, `skipped_suites` (each
+suite skipped by default and why) when suites were skipped. Its `index.html`
+shows the same header, a suite table, and each suite's observable statistics.
+Each suite's result is also kept in `SUITE/result.json` beside the report.
 
 ### Full reports
 
@@ -272,10 +276,12 @@ reports read only this file.
 
 `fast`, `full`, and `report --verification` use the baseline that `--baseline`
 names, or else the `baseline` setting,
-`hf:facebook/UMA/regression_baselines/{checkpoint}.baseline`, where
+`hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline`, where
 `{checkpoint}` is the name of the checkpoint (`--checkpoint-id`,
 `--checkpoint`, or the `checkpoint` setting). A reference takes one of three
-forms:
+forms. Baselines calibrated on several runs per profile (schema version 9)
+are published under `v9/`, because earlier versions of the suite read only
+version 8 baselines, which stay at `regression_baselines/{checkpoint}.baseline`.
 
 | Reference | Source |
 | --- | --- |
@@ -294,8 +300,8 @@ candidate's launch manifest records the pinned source in `baseline_source`: the
 Hugging Face commit that was downloaded, the concrete W&B version (`:vN`), or
 the local path. Passing that value back as `--baseline` selects the same file.
 Releases pin the revision that holds their baseline, for example
-`baseline: hf:facebook/UMA/regression_baselines/{checkpoint}.baseline@1f43bb7f`
-(the commit that published `uma-s-1p2p1-c7730ed6`) in a `FAIRCHEM_REGRESSION_CONFIG` file, because `main` moves when a new
+`baseline: hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline@ce70b06e`
+(the commit that published `uma-s-1p2p1-k3-7fdf4a77`) in a `FAIRCHEM_REGRESSION_CONFIG` file, because `main` moves when a new
 baseline is uploaded. If nothing is published at the path, the check stops
 with `no baseline is published at ...`; pass `--baseline <local file>`.
 
@@ -319,18 +325,28 @@ python -m regression_suite baseline             # submit to SLURM
 python -m regression_suite status
 ```
 
-The standard campaign submits 8 FP64 reference tasks, 24 FP64/FP32/TF32
-calibration tasks, 24 held-out verification tasks, and a CPU finalizer, and
-takes about 50 minutes with enough GPUs. The finalizer seals the baseline into
+The standard campaign submits 110 GPU tasks and a CPU finalizer: 8 FP64
+reference tasks, 78 calibration tasks (three independent FP64, FP32, and TF32
+runs of each suite, five of `edge-cases`), and 24 held-out verification tasks;
+it takes about 50 minutes with enough GPUs. The finalizer seals the baseline into
 one file, makes it the current local baseline, publishes the three verification
 reports, and, when W&B publication is on, uploads the sealed file to W&B as a
 new version of the `<checkpoint>-baseline` artifact, aliased `latest` and with
 the baseline name.
-`--wait` blocks until finalization, `--full` adds the NVE suite
-(about 45 times the GPU time and a few hours of wall time with enough GPUs),
+`--wait` blocks until finalization and exits non-zero unless the finalize
+sealed every suite of the launch. `--full` adds the NVE suite (a few hours
+of wall time with enough GPUs),
 `--wandb` publishes to W&B, `--finalize` recomputes limits from existing
-runs (CPU only; NVE stays in if any launch used `--full`), and `--publish` uploads an existing sealed baseline. Rerunning
-the command resumes: completed work is never resubmitted.
+runs (CPU only; every suite the baseline holds or an earlier launch ran stays in), and `--publish` uploads an existing sealed baseline. Rerunning
+the command resumes: completed work is never resubmitted. `--suite NAME`,
+repeatable, builds only the named suites (name `nve-md` instead of passing
+`--full`); a later launch under the same name adds suites, since a baseline
+keeps its sealed suites and those of its earlier submitted launches. A
+baseline sealed before calibration took three runs (one calibration run per
+profile, schema version 8) still grades candidates, but it cannot take more
+suites: `baseline` refuses to extend it before anything starts, so build the
+added suites into a new baseline under another `--name`. To drop a suite,
+start over under a new `--name`.
 
 Baselines are named after the checkpoint and commit, so a new commit starts a
 new baseline and the same commit resumes; `--name` selects another name.
@@ -339,12 +355,129 @@ creation time, each suite's commit, and, for baselines sealed from now on, the
 fairchem and torch versions and the device name of the reference runs. Older
 baselines without these fields still load.
 
-`--scope smoke` builds the same campaign on each suite's smoke cases only,
-without per-case shards. It is for testing the suite itself, not for
-qualifying candidates: its name gets a `-smoke` suffix, it never becomes the
-current baseline, and it is never published to W&B. `fast` and `full` against
-a smoke baseline run its smoke cases, and saved runs are reused only by
-launches of their own scope.
+A baseline always calibrates on every case, with three independent
+calibration runs per profile (five for `edge-cases` and one for `nve-md`)
+from the same commit and seed. Each limit scales the worst of those runs,
+because GPU nondeterminism alone moves some statistics between identical runs,
+so a limit scaled from one quiet run could fail a correct candidate by chance.
+For the same reason a baseline of a few cases often fails its own held-out
+verification on the GPU, so `fast`, `full`, and `report --verification` refuse
+smoke-scope baselines built by earlier versions of the suite, and
+`baseline --finalize` refuses to seal one.
+
+### Fine-tuned checkpoints
+
+A fine-tune of uma-s-1p2p1 has no published baseline, so build one for it and
+grade against that.
+
+#### Check a fine-tune with one command
+
+`finetune` is the recommended way to check a fine-tune. It builds the
+fine-tune's baseline on one head and runs `full` for a profile, `nitro` by
+default, against it:
+
+```bash
+# Print the head, the planned suites, and the two commands; start nothing:
+python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --dry-run
+# Build the baseline, then grade nitro against it:
+python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
+# Choose the head of a checkpoint file with several datasets:
+python -m regression_suite finetune /path/to/ft.pt --head omat
+```
+
+The head is the checkpoint's only dataset or the one `--head` names; a
+checkpoint with several datasets and no `--head` stops with their list. The
+command prints the head and its two steps, a `baseline` launch with
+`--map-tasks-to` set to the head and a `full` check against that baseline, then
+runs them in order. The `full` step prints the report's overviews, with one
+verdict per suite, and the report paths. `--suite`, `--name`, `--device`,
+`--wandb`, and `--dry-run` work as for `baseline`, and `--suite` also limits
+the `full` check. `--profile` selects the graded profile, and `--run-on`
+defaults to `auto`, as for checks. A checkpoint file's identity is the file
+name as typed, so a Hugging Face snapshot link keeps its own name, and the first
+eight hex digits of its MD5, such as `ft-01e296c3`, so a retrained file gets
+its own baseline. The default baseline name is the identity, the head, and the
+commit, such as `ft-01e296c3-omat-f5facda5`, so each head gets its own
+baseline. A rerun from the same commit, or with the same `--name`, resumes the
+baseline and, once it is sealed, reuses it; a rerun from another commit builds
+a new baseline.
+
+The command exits non-zero when either step fails. If the baseline does not
+seal, it does not run `full`; a failing suite in `full` also fails the
+command. Verification compares independent GPU runs, so a correct baseline
+can still miss a limit by a small margin; if one does, rerun with a new
+`--name`, because a rerun under the same name reuses the failed runs. For
+`nitro`, the command stops before anything starts when the baseline would run
+on the CPU, since Nitro needs CUDA, or when UMA Nitro would not admit the
+checkpoint; the error names the fix, such as the `md5sum` command that lists
+an unlisted file, or `--profile fp32`.
+
+`--suite` also opts in a suite that the head skips by default, such as
+`elastic` or `phonon-crystal` on an omol head. They are skipped by default
+because their off-domain cases can be ill-conditioned and fail held-out
+verification. If one fails, the baseline keeps only its other suites, and
+later launches under that name keep re-adding the failed suite, so start over
+with a new `--name`.
+
+#### What the two steps do
+
+Fine-tunes usually keep one task (an omol-only or
+omat-only head), while the suite's cases name the tasks of uma-s-1p2p1, so
+`--map-tasks-to DATASET` runs every case on one of the checkpoint's heads.
+`baseline` and `quick` stop before anything starts if the requested dataset
+has no head in the checkpoint, and the error lists the checkpoint's datasets.
+Pass the flag once, to the first `baseline` launch: later launches under the
+same name, `fast`, and `full` take the mapping from the baseline, and a later
+launch with another `--map-tasks-to` stops with an error that names the
+recorded mapping. `quick` accepts the flag too. A
+private checkpoint file needs `--checkpoint-id`; a registered fine-tune, such
+as `uma-s-1p2p1-ft-d4rev`, needs only `--checkpoint`.
+
+```bash
+python -m regression_suite baseline --checkpoint /path/to/ft.pt \
+    --checkpoint-id my-ft --map-tasks-to omol
+python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
+    --checkpoint-id my-ft --baseline current
+```
+
+UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
+uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
+list (see [Default mode (nitro)](./ase_calculator.md#default-mode-nitro)). To
+list a private file, append its `md5sum` line to
+`~/.fairchem/nitro_compatible_checkpoints.txt`. `finetune` then grades `nitro`
+on it. An unlisted file falls back from Nitro, so its `nitro` runs would
+fail, and `finetune` refuses it with the `md5sum` command before anything
+starts.
+
+`baseline.json` and every run record the mapping as `map_tasks_to`, and the
+baseline header and reports show it as `tasks mapped to omol`. Case IDs and
+plans keep their original tasks, as do choices tied to a case's task, such as
+predicting stress for omat cases. The suite compares each profile with FP64
+eager on the same checkpoint, never with DFT, so a crystal evaluated on an
+omol head is a numerical input, not physics. Such off-domain cases can be
+ill-conditioned, for example with near-zero phonon modes.
+
+`elastic` and `phonon-crystal` relax crystals and take second derivatives,
+and all of their cases are omat. When the mapped task is another one,
+`baseline` and `quick` skip these two suites by default and list each as
+`skipped: off-domain for omol (use --suite to run it)`, which never fails a
+command. Name a skipped suite with `--suite` to run it anyway. A baseline
+whose suites match neither the standard nor the full campaign records
+`campaign: partial`, and its header reads `partial campaign`. A default
+omol-mapped baseline, without these two suites, is one; the label names only
+its set of suites, each of which is complete.
+
+`fast` and `full` apply no default skip. `full` grades every suite of the
+baseline that its profile supports, and `fast` does the same except `nve-md`,
+which it runs only when named with `--suite`. So a suite the baseline opted
+into needs no `--suite` there, and `--suite` on a check still narrows it to
+some of the baseline's suites. For example, `nitro` does not support
+`autograd-frequencies`, so it grades five of the six suites of a default
+omol-mapped baseline. To add `elastic` to a baseline, rerun `baseline` under
+the same name with `--suite elastic`, without repeating `--map-tasks-to`. If
+held-out verification fails on a suite, the baseline does not seal. The
+finalize log, under the baseline's `launches/` directory and printed by local
+runs, lists each failing check.
 
 ### Publish a baseline to Hugging Face (maintainers)
 
@@ -359,7 +492,7 @@ commit:
 ```bash
 hf upload facebook/UMA \
     regression-artifacts/baselines/uma-s-1p2p1-ffea40cf.baseline \
-    regression_baselines/uma-s-1p2p1.baseline \
+    regression_baselines/v9/uma-s-1p2p1.baseline \
     --commit-message "Add the uma-s-1p2p1 regression baseline"
 ```
 
@@ -367,9 +500,10 @@ hf upload facebook/UMA \
 upload's commit is the revision to pin. Each published baseline is listed
 below.
 
-| Checkpoint | Baseline | Revision |
-| --- | --- | --- |
-| `uma-s-1p2p1` | `uma-s-1p2p1-c7730ed6` (id `e205a498`) | `1f43bb7f` |
+| Checkpoint | Path | Baseline | Revision |
+| --- | --- | --- | --- |
+| `uma-s-1p2p1` | `regression_baselines/v9/uma-s-1p2p1.baseline` | `uma-s-1p2p1-k3-7fdf4a77` (id `6986b273`), schema 9 | `ce70b06e` |
+| `uma-s-1p2p1` | `regression_baselines/uma-s-1p2p1.baseline` | `uma-s-1p2p1-c7730ed6` (id `e205a498`), schema 8, for earlier versions | `1f43bb7f` |
 
 ## How grading works
 
@@ -420,13 +554,17 @@ after truncation to 1e-7, so plans agree across CPU architectures.
 
 Each structure in each orientation is one decision cluster. Only the median and
 p95 of the per-cluster errors decide qualification; mean, IQR, and p99 are
-diagnostic. Each limit is twice the calibrated statistic of its profile, never
-less than twice the FP64-equivalence floor of 1e-10, and limits only loosen from
-FP64 to TF32. The absolute-error channel of a `relative_with_floor` observable
+diagnostic. Each limit is twice the largest value of the statistic over its
+profile's calibration runs, never less than twice the FP64-equivalence floor
+of 1e-10, and limits only loosen from FP64 to TF32. The absolute-error channel of a `relative_with_floor` observable
 is floored at 1e-10 times the observable's denominator floor instead, and a
 `log_ratio` observable at its own floor when that is larger. A suite can decide on other statistics with its own safety
-factor. `nve_md` grades each gate as one value per system with a factor of 4.
-Where a precision's calibration run stays within the limit of the next
+factor, and calibrate on its own number of runs. `nve_md` grades each gate as
+one value per system with a factor of 4, from one calibration run per profile.
+`edge-cases` calibrates on five runs per profile, because its trajectory
+volume and temperature have only three graded clusters each, so their p95 is
+about the largest of three values.
+Where a precision's worst calibration run stays within the limit of the next
 stricter precision, the gate cannot tell the two apart, so the stricter one
 takes the looser limit and the gate only passes or fails there. Verification
 runs are held out from limit construction and must pass their own tier before
@@ -696,8 +834,8 @@ its structures from a file.
    rotate vectors and tensors back, and `static_predictions` already does
    this. Every value must be finite.
 6. Pick `smoke_case_ids`. Each ID must name exactly one case in its identity
-   orientation. Quick and fast checks, smoke baselines, and CI run only these
-   cases, so choose a few cheap ones that still exercise the suite.
+   orientation. Quick and fast checks run only these cases, so choose a few
+   cheap ones that still exercise the suite.
 7. Write `explanation` and `observable_descriptions`. The full HTML report
    opens the suite's section with the `(heading, paragraph)` pairs of
    `explanation`, and builds each plot's caption from the observable's
@@ -707,6 +845,7 @@ its structures from a file.
    | Attribute | Effect |
    | --- | --- |
    | `decision_statistics`, `safety_factor` | grade on other statistics or with another factor than the campaign's |
+   | `calibration_runs` | calibrate each profile on another number of independent runs than the campaign's three |
    | `merge_unresolved_tiers` | let a tier take its looser neighbour's limit where the two cannot be told apart |
    | `inference_settings_overrides` | settings applied over every profile's, such as `{"hessian_vmap": False}` |
    | `structures_directory` | read structure files from another suite's directory |
@@ -756,9 +895,10 @@ its structures from a file.
         packages/fairchem-core/tests/regression_suite/test_end_to_end.py
     ```
 
-    `test_end_to_end.py` takes a few minutes. It requires `OK` from every
+    `test_end_to_end.py` takes about 20 minutes on 96 cores. It seals a
+    baseline of every standard suite on the CPU and requires `OK` from every
     standard suite in a quick check and `SMOKE_PASS@FP32` in a fast check
-    against a smoke baseline, so keep the smoke cases cheap on the CPU.
+    against it, so keep every case cheap on the CPU.
 14. Seal a new baseline after the change merges. A published baseline has no
     entry for a new suite. Until a maintainer seals one at a commit that
     contains the suite (see
@@ -831,8 +971,12 @@ and `packages/fairchem-core/tests/regression_suite/test_settings.py`.
   each such suite with the commit its baseline entry was built at. Pin an
   older baseline revision built from matching code
   (`--baseline hf:...@<revision>`), or seal a new baseline at this commit.
-- **`the baseline does not contain suites: [...]`.** The baseline predates a
-  suite named with `--suite`. Drop the option, or seal a new baseline.
+- **`the baseline does not contain suites: [...]`.** A suite named with
+  `--suite` is not in the baseline. Most often a mapped baseline skipped it by
+  default, such as `elastic` on an omol-mapped baseline. Rerun
+  `baseline --name <the baseline's name> --suite <suite>`, which builds only
+  that suite and adds it. Otherwise the baseline predates the suite; drop the
+  option, or seal a new baseline.
 - **`declarative plan ... no longer matches its audited hash`.** Run
   `python -m regression_suite.suites.plan_digest` on both machines and
   compare the output; it reports the structure and rotation digests that plan
@@ -850,12 +994,12 @@ CI runs these tests on their own CPU runners, the `regression` shard of the
 calculator and mock the model, SLURM, and W&B.
 `packages/fairchem-core/tests/regression_suite/test_end_to_end.py` (marked
 `serial`) also runs the real command line end to end on the CPU with a seeded
-random-weight UMA of about 4,000 parameters (`tiny_model.py`), in a few minutes:
-
-- `quick fp32 --reference fp64` must report `OK` for every standard suite;
-- `baseline --scope smoke` must seal a smoke baseline on the CPU with its
-  verification reports, `full fp32` and `fast fp32` must pass against it, and
-  `full fp32` with a checkpoint written from another seed must fail.
+random-weight UMA of about 4,000 parameters (`tiny_model.py`), in about
+20 minutes on 96 cores. `quick` must report `OK` on every standard suite, and
+`fast` and `full` must pass against a sealed baseline of every standard suite,
+which a checkpoint with other weights must fail; a `finetune` baseline of a
+single-task checkpoint mapped to its head must grow by one suite, with `fast`
+and `full` passing on every suite it holds.
 
 Launches export a snapshot of the working tree instead of a commit, so the
 tests also cover uncommitted changes. NVE MD stays out of these tests; even

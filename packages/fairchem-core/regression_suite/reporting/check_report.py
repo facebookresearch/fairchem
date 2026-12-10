@@ -60,6 +60,7 @@ def finite_or_none(value: Any) -> Any:
 def build_check_report(
     results: Sequence[Mapping[str, Any]],
     baseline: Mapping[str, Any] | None = None,
+    skipped: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """
     Combine one quick or fast check's suite results into one JSON document.
@@ -67,14 +68,17 @@ def build_check_report(
     Args:
         results: Each checked suite's result, in the order checked.
         baseline: A fast check's baseline provenance; None for a quick check.
+        skipped: Suites the check skipped by default, each with its reason.
 
     Returns:
         The check report: its mode, profile, reference, checkpoint, creation
         time, baseline provenance, suite results with non-finite statistics as
-        null, and the command's exit code.
+        null, and the command's exit code, plus ``map_tasks_to`` when the
+        cases ran on one mapped head and ``skipped_suites`` when suites were
+        skipped. Skipped suites do not affect the exit code.
     """
     first = results[0]
-    return {
+    report = {
         "mode": first["mode"],
         "profile": first["profile"],
         "reference": first["reference"],
@@ -84,6 +88,30 @@ def build_check_report(
         "suites": finite_or_none(list(results)),
         "exit_code": int(not all(result["passed"] for result in results)),
     }
+    map_tasks_to = first["summary"]["identity"].get("map_tasks_to")
+    if map_tasks_to:
+        report["map_tasks_to"] = map_tasks_to
+    if skipped:
+        report["skipped_suites"] = dict(skipped)
+    return report
+
+
+def _mapping_lines(report: Mapping[str, Any]) -> list[str]:
+    """
+    Return a quick check's task-mapping line; a fast check's baseline
+    provenance shows the mapping instead.
+    """
+    if report["baseline"] is None and report.get("map_tasks_to"):
+        return [f"Tasks mapped to {report['map_tasks_to']}"]
+    return []
+
+
+def _skipped_lines(report: Mapping[str, Any]) -> list[str]:
+    """
+    Return one line per suite the check skipped, with its reason.
+    """
+    skipped = report.get("skipped_suites", {})
+    return [f"{suite} {reason}" for suite, reason in skipped.items()]
 
 
 def _statistics(result: Mapping[str, Any]) -> tuple[list[str], list[list[Any]]]:
@@ -185,6 +213,8 @@ def render_check_summary(report: Mapping[str, Any]) -> str:
     return "\n".join(
         [
             format_table(["Suite", "Status", *headers], rows),
+            *_mapping_lines(report),
+            *_skipped_lines(report),
             f"Total wall time: {total:.1f} s",
         ]
     )
@@ -204,6 +234,7 @@ def render_check_html(report: Mapping[str, Any]) -> str:
         f"Profile: {report['profile']}",
         f"{reference_label}: {report['reference']}",
         f"Checkpoint: {report['checkpoint']}",
+        *_mapping_lines(report),
         f"Created: {report['created_at']}",
     ]
     if report["baseline"] is not None:
@@ -220,6 +251,10 @@ def render_check_html(report: Mapping[str, Any]) -> str:
             for suite in suites
         ],
         container="table-scroll compact",
+    )
+    summary += "".join(
+        f'<p class="suite-note">{html.escape(line)}</p>'
+        for line in _skipped_lines(report)
     )
     sections = []
     for suite in suites:

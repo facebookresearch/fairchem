@@ -10,12 +10,15 @@ Shared helpers for the UMA Nitro tests.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
+from pathlib import Path
 
 import hydra
 import pytest
 import torch
 
+from fairchem.core._config import config_dir
 from fairchem.core.calculate.pretrained_mlip import (
     pretrained_checkpoint_path_from_name,
 )
@@ -81,7 +84,10 @@ def model_config(model_id: str | None = "UMA-S-1.2.1", **backbone_changes) -> di
         "lmax": 2,
         "mmax": 2,
         "otf_graph": False,
+        "use_pbc": True,
+        "use_pbc_single": True,
         "cutoff": 6,
+        "max_neighbors": 300,
         "num_distance_basis": 32,
         "num_layers": 4,
         "ff_type": "spectral",
@@ -96,6 +102,7 @@ def model_config(model_id: str | None = "UMA-S-1.2.1", **backbone_changes) -> di
         "dataset_mapping": dict(_DATASETS),
         "moe_layer_type": "pytorch",
         "use_composition_embedding": True,
+        "use_global_embedding": False,
         "sphere_channels": 128,
         "edge_channels": 128,
         "norm_type": "rms_norm_sh",
@@ -186,6 +193,17 @@ def direct_head_random_checkpoint() -> MLIPInferenceCheckpoint:
             {**_task("omat", "stress", "system", False), "name": "stress"},
         ],
     )
+
+
+def list_checkpoint(path) -> None:
+    """
+    Add ``path`` to the user's Nitro list, as ``md5sum path >> list`` would.
+    """
+    listing = Path(config_dir()) / "nitro_compatible_checkpoints.txt"
+    listing.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.md5(Path(path).read_bytes(), usedforsecurity=False)
+    with open(listing, "a") as f:
+        f.write(f"{digest.hexdigest()}  {path}\n")
 
 
 def batch(*systems):
