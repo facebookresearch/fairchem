@@ -14,17 +14,13 @@ import pytest
 
 from regression_suite.artifacts.storage import (
     fragment_path,
-    write_json_atomic,
     write_reference,
 )
-from regression_suite.evaluation.calibration import _limits, finalize_baseline
+from regression_suite.evaluation.calibration import _limits
 from regression_suite.execution.campaign import baseline_status, baseline_tasks
-from regression_suite.spec.hashing import stable_hash
 from regression_suite.spec.schema import (
-    CALIBRATION_RUNS,
     PROFILE_TIERS,
     MeasurementRecord,
-    RegressionSchemaError,
 )
 from regression_suite.suites import load_suite
 from regression_suite.suites.base import (
@@ -173,27 +169,3 @@ def test_status_resumes_a_single_run_campaign_with_only_its_later_runs(tmp_path)
     assert states["elastic/fp32-eager/run-3"] == "missing"
     assert states["elastic/tf32-eager/run-3"] == "invalid"
     assert len(states) == 3 * len(PROFILE_TIERS)
-
-
-def test_finalize_refuses_to_extend_a_baseline_calibrated_on_one_run(tmp_path):
-    # As finalized before repeated calibration, at schema version 8.
-    payload = {
-        "schema_version": 8,
-        "checkpoint": "uma-s-1p2p1",
-        "campaign": "partial",
-        "seed": 42,
-        "device": "cuda",
-        "scope": "full",
-        "calibration_policy": {"safety_factor": 2.0},
-        "suites": {"inference": {}},
-    }
-    write_json_atomic(
-        tmp_path / "baseline.json", {**payload, "baseline_id": stable_hash(payload)}
-    )
-
-    with pytest.raises(
-        RegressionSchemaError,
-        match=f"calibrated its limits on 1 run\\(s\\) per profile, but this "
-        f"version of the suite calibrates on {CALIBRATION_RUNS}",
-    ):
-        finalize_baseline(tmp_path, suites=["inference", "elastic"])

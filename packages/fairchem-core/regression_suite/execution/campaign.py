@@ -32,7 +32,6 @@ from regression_suite.artifacts.storage import (
 )
 from regression_suite.evaluation.calibration import (
     baseline_calibration_runs,
-    calibration_policy_error,
     finalize_baseline,
 )
 from regression_suite.evaluation.identity import (
@@ -674,9 +673,14 @@ def launch_baseline(
                 "suites": list(selected),
                 "skipped_suites": skipped,
             }
-        # Refused before any GPU work, since finalization would refuse it.
+        # One baseline cannot mix limits calibrated on different run counts.
         if baseline["calibration_runs"] != CALIBRATION_RUNS:
-            raise calibration_policy_error(root.name, baseline["calibration_runs"])
+            raise RegressionSchemaError(
+                f"baseline {root.name} calibrated its limits on "
+                f"{baseline['calibration_runs']} run(s) per profile, but this version "
+                f"of the suite calibrates on {CALIBRATION_RUNS}; build the suites "
+                "into a new baseline with another --name"
+            )
     check_task_map(checkpoint, map_tasks_to)
     root.mkdir(parents=True, exist_ok=True)
     fragments = {

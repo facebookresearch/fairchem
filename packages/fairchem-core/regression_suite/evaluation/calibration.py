@@ -54,6 +54,7 @@ from regression_suite.suites import (
     STANDARD_SUITES,
     load_suite,
 )
+from regression_suite.suites.base import suite_calibration_runs
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -212,21 +213,6 @@ def baseline_calibration_runs(baseline: Mapping[str, Any]) -> int:
     return int(baseline.get("calibration_policy", {}).get("calibration_runs", 1))
 
 
-def calibration_policy_error(
-    name: str, recorded: int, expected: int = CALIBRATION_RUNS
-) -> RegressionSchemaError:
-    """
-    Explain why a baseline calibrated on ``recorded`` runs per profile cannot
-    take suites calibrated on ``expected``.
-    """
-    return RegressionSchemaError(
-        f"baseline {name} calibrated its limits on {recorded} run(s) per "
-        f"profile, but this version of the suite calibrates on {expected}; one "
-        "baseline cannot mix the two, so build the suites into a new baseline "
-        "with another --name"
-    )
-
-
 def _limits(
     profiles: Mapping[str, Sequence[Mapping[str, Any]]],
     *,
@@ -316,7 +302,6 @@ def finalize_baseline(
     *,
     suites: Sequence[str] = STANDARD_SUITES,
     safety_factor: float = 2.0,
-    calibration_runs: int = CALIBRATION_RUNS,
     overwrite: bool = False,
     output: str = "baseline.json",
     sealed: str | Path | None = None,
@@ -325,7 +310,7 @@ def finalize_baseline(
     Validate the calibration and independent verification runs of ``suites``
     and write a baseline.
 
-    Each profile of a suite has ``calibration_runs`` independent calibration
+    Each profile of a suite has ``CALIBRATION_RUNS`` independent calibration
     runs, unless the suite sets its own number, and one verification run. An
     existing baseline is only extended with more suites, for example from
     the standard to the full campaign, unless ``overwrite`` is set. Given
@@ -340,11 +325,6 @@ def finalize_baseline(
         existing_baseline = load_baseline(output_path)
         if not set(existing_baseline["suites"]) < set(suites):
             raise FileExistsError(f"baseline already exists: {output_path}")
-        recorded = baseline_calibration_runs(existing_baseline)
-        if recorded != calibration_runs:
-            raise calibration_policy_error(
-                artifact_root.name, recorded, calibration_runs
-            )
 
     suite_entries = {}
     verification_failures = []
@@ -379,7 +359,7 @@ def finalize_baseline(
                 "device, scope, and task mapping"
             )
 
-        suite_calibration = definition.calibration_runs or calibration_runs
+        suite_calibration = suite_calibration_runs(definition)
         # Summaries and baseline entries of each profile's runs by role, the
         # calibration runs in order.
         runs: dict[str, dict[str, list[dict[str, Any]]]] = {
@@ -563,7 +543,7 @@ def finalize_baseline(
         # Extending a baseline requires the same default policy.
         "calibration_policy": {
             "safety_factor": safety_factor,
-            "calibration_runs": calibration_runs,
+            "calibration_runs": CALIBRATION_RUNS,
         },
         "suites": suite_entries,
     }
