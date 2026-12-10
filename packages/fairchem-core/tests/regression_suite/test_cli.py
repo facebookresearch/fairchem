@@ -202,24 +202,11 @@ def test_old_smoke_campaigns_are_refused_without_changing_a_file(root, capsys):
     ]
 
 
-_RECORDED = (
-    "Error: --finalize and --publish take the task mapping and suites from the "
-    "recorded runs; drop --map-tasks-to and --suite"
-)
-
-
 @pytest.mark.parametrize(
     ("arguments", "headline", "cause"),
     [
         (["quick", "tf32", "--suite", "bogus"], "Error: unknown suites", None),
         (["quick", "bf16"], "Error: unknown profile 'bf16'", None),
-        (["baseline", "--finalize", "--map-tasks-to", "omol"], _RECORDED, None),
-        (["baseline", "--publish", "--suite", "elastic"], _RECORDED, None),
-        (
-            ["baseline", "--full", "--suite", "inference"],
-            "Error: --full adds nve-md; name it with --suite instead",
-            None,
-        ),
         (
             ["fast", "fp32", "--baseline", "hf:facebook/UMA"],
             "Baseline unavailable; nothing was started.",

@@ -283,13 +283,6 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     sealed = sealed_baseline_path(artifact_dir)
     current = baselines / "current"
     campaign = "full" if args.full else "standard"
-    if args.full and args.suite:
-        raise CommandError("--full adds nve-md; name it with --suite instead")
-    if (args.map_tasks_to or args.suite) and (args.finalize or args.publish):
-        raise CommandError(
-            "--finalize and --publish take the task mapping and suites from the "
-            "recorded runs; drop --map-tasks-to and --suite"
-        )
     if args.finalize:
         # Re-finalizing must not drop suites the baseline or a launch holds.
         finalize_baseline(
