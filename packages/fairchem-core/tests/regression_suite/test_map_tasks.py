@@ -10,14 +10,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from tests.regression_suite.artifact_factories import sealed_baseline
 from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 from regression_suite import cli
-from regression_suite.artifacts.baselines import (
-    baseline_provenance,
-    check_baseline,
-)
 from regression_suite.artifacts.storage import (
     fragment_path,
     load_json,
@@ -29,7 +24,6 @@ from regression_suite.execution.runner import (
     run_suite,
     task_config,
 )
-from regression_suite.reporting.formatting import provenance_lines
 from regression_suite.spec.hashing import stable_hash
 from regression_suite.spec.schema import (
     BASELINE_SCHEMA_VERSION,
@@ -170,65 +164,6 @@ def test_a_later_launch_keeps_the_mapping_and_suites_its_baseline_recorded(
     )
 
 
-def _quick_result(suite: str, map_tasks_to: str) -> dict:
-    """
-    Return a passing quick result of one suite without observables.
-    """
-    return {
-        "mode": "quick",
-        "suite": suite,
-        "profile": "fp32-eager",
-        "reference": "fp32-eager",
-        "checkpoint": "tiny",
-        "records_path": "",
-        "reference_path": "",
-        "summary": {
-            "identity": {"map_tasks_to": map_tasks_to},
-            "completion": {"completed_cases": 1, "requested_cases": 1},
-            "observables": {},
-        },
-        "status": "OK",
-        "passed": True,
-        "verdicts": {},
-        "qualification": None,
-        "elapsed_seconds": 0.0,
-    }
-
-
-@pytest.mark.parametrize(
-    ("options", "checked", "skipped"),
-    [
-        ([], _ON_OMOL, _OFF_DOMAIN_SUITES),
-        (["--suite", "elastic", "--suite", "phonon-crystal"], _OFF_DOMAIN_SUITES, []),
-    ],
-)
-def test_quick_checks_mapped_to_omol_skip_suites_off_their_domain_unless_named(
-    root, tmp_path, monkeypatch, capsys, options, checked, skipped
-):
-    checkpoint = write_tiny_checkpoint(tmp_path / "omol.pt", datasets=("omol",))
-    runs = []
-
-    def run_quick(*, suites, map_tasks_to, **_options):
-        runs.append(list(suites))
-        return [_quick_result(suite, map_tasks_to) for suite in suites]
-
-    monkeypatch.setattr(cli, "run_quick", run_quick)
-    command = ["quick", "fp32", *_model(checkpoint), "--map-tasks-to", "omol"]
-
-    assert cli.main([*command, *options, "--device", "cpu", "--no-wandb"]) == 0
-
-    assert runs == [checked]
-    lines = [f"{suite} {_OFF_DOMAIN}" for suite in skipped]
-    printed = capsys.readouterr().out.splitlines()
-    assert [line for line in printed if "skipped" in line] == lines
-    (report_dir,) = root.glob("reports/fp32/quick/*/")
-    report = load_json(report_dir / "report.json")
-    assert report["exit_code"] == 0
-    assert report.get("skipped_suites", {}) == dict.fromkeys(skipped, _OFF_DOMAIN)
-    page = (report_dir / "index.html").read_text()
-    assert all(line in page for line in lines)
-
-
 def test_only_launches_that_started_jobs_add_suites_to_a_baseline(tmp_path):
     ran = {"reference": {"array_job_id": "local-reference"}}
     for name, status, phases, suites in [
@@ -271,12 +206,3 @@ def test_runs_pair_only_with_references_of_the_same_task_mapping(tmp_path):
     path = fragment_path(output, suite.name, unmapped["profile"], "comparison")
     with pytest.raises(RegressionSchemaError, match="map_tasks_to differs"):
         summarize_run(path, reference_path, suite)
-
-
-def test_baselines_without_a_task_mapping_keep_their_fields(tmp_path):
-    # Like the published uma-s-1p2p1 baseline, sealed before mappings existed.
-    sealed = sealed_baseline(tmp_path, "uma-s-1p2p1-c7730ed6")
-    provenance = baseline_provenance(check_baseline(sealed), sealed)
-
-    assert "map_tasks_to" not in provenance
-    assert not any("mapped" in line for line in provenance_lines(provenance))

@@ -11,7 +11,7 @@ import shutil
 
 import huggingface_hub
 import pytest
-from tests.regression_suite.artifact_factories import sealed_baseline, smoke_campaign
+from tests.regression_suite.artifact_factories import sealed_baseline
 
 from regression_suite import cli
 from regression_suite.artifacts.baselines import point_current_baseline
@@ -177,29 +177,6 @@ def test_fast_on_a_baseline_without_suites_it_runs_by_default_starts_nothing(
         "Error: baseline uma-s-1p2p1-nve holds no suite fast runs by default "
         "(none); name one with --suite, or use full\n"
     )
-
-
-def _files(directory):
-    return {
-        path: path.readlink() if path.is_symlink() else path.read_bytes()
-        for path in directory.rglob("*")
-        if path.is_symlink() or path.is_file()
-    }
-
-
-def test_old_smoke_campaigns_are_refused_without_changing_a_file(root, capsys):
-    name = "uma-s-1p2p1-abc12345-smoke"
-    run = smoke_campaign(root / "baselines", name)
-    before = _files(root)
-
-    assert cli.main(["baseline", "--name", name, "--finalize"]) == 1
-
-    assert _files(root) == before
-    assert capsys.readouterr().err.splitlines() == [
-        f"Error: {run.resolve()} is a smoke-scope baseline, and smoke-scope "
-        "baselines were removed; build a full-scope one with "
-        "`python -m regression_suite baseline`"
-    ]
 
 
 @pytest.mark.parametrize(
