@@ -7,7 +7,7 @@ LICENSE file in the root directory of this source tree.
 Flatten one UMA Nitro variant package into a single self-contained module, or
 extract a generated module back into its package.
 
-A variant (for example ``gb300/tf32``) is a package of Python modules plus the
+A variant (for example ``sm100/tf32``) is a package of Python modules plus the
 CUDA sources and JSON plans they read through ``Path(__file__)``. The output
 keeps every module as readable code in its own marked section of one file,
 embeds every resource as a string, and adds a small loader that executes each
@@ -19,10 +19,10 @@ The generated files are the source of record. To change one, extract its
 package, edit the package, and flatten it again::
 
     python packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py --extract \
-        packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_gb300_tf32.py /tmp/nitro/gb300/tf32
-    # edit /tmp/nitro/gb300/tf32/...
-    python packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py /tmp/nitro gb300/tf32 \
-        packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_gb300_tf32.py
+        packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_sm100_tf32.py /tmp/nitro/sm100/tf32
+    # edit /tmp/nitro/sm100/tf32/...
+    python packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py /tmp/nitro sm100/tf32 \
+        packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_sm100_tf32.py
 
 Extracting a file and flattening its package again reproduces the file byte for
 byte. Flattening refuses output that names an internal project or repository

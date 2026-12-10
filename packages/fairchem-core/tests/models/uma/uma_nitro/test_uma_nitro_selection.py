@@ -62,21 +62,21 @@ def gpu(monkeypatch):
 @pytest.mark.parametrize(
     ("name", "precision", "variant"),
     [
-        ("NVIDIA GB300", "tf32", "gb300/tf32"),
-        ("NVIDIA GB300", "fp32", "gb300/fp32"),
-        ("NVIDIA H200", "tf32", "h200/tf32"),
-        ("NVIDIA H200", "fp32", "h200/fp32"),
-        ("NVIDIA H200 NVL", "tf32", "h200/tf32"),
-        ("NVIDIA H100 80GB HBM3", "tf32", "h200/tf32"),
-        ("NVIDIA H100 80GB HBM3", "fp32", "h200/fp32"),
-        ("NVIDIA H100 NVL", "tf32", "h200/tf32"),
-        ("NVIDIA A100-SXM4-80GB", "tf32", "a100/tf32"),
-        ("NVIDIA A100 80GB PCIe", "tf32", "a100/tf32"),
-        ("NVIDIA PG509-210", "tf32", "a100/tf32"),
-        ("NVIDIA PG509-200", "tf32", "a100/tf32"),
-        ("NVIDIA A100-SXM4-80GB", "fp32", "a100/fp32"),
-        ("NVIDIA A100 80GB PCIe", "fp32", "a100/fp32"),
-        ("NVIDIA PG509-210", "fp32", "a100/fp32"),
+        ("NVIDIA GB300", "tf32", "sm100/tf32"),
+        ("NVIDIA GB300", "fp32", "sm100/fp32"),
+        ("NVIDIA H200", "tf32", "sm90/tf32"),
+        ("NVIDIA H200", "fp32", "sm90/fp32"),
+        ("NVIDIA H200 NVL", "tf32", "sm90/tf32"),
+        ("NVIDIA H100 80GB HBM3", "tf32", "sm90/tf32"),
+        ("NVIDIA H100 80GB HBM3", "fp32", "sm90/fp32"),
+        ("NVIDIA H100 NVL", "tf32", "sm90/tf32"),
+        ("NVIDIA A100-SXM4-80GB", "tf32", "sm80/tf32"),
+        ("NVIDIA A100 80GB PCIe", "tf32", "sm80/tf32"),
+        ("NVIDIA PG509-210", "tf32", "sm80/tf32"),
+        ("NVIDIA PG509-200", "tf32", "sm80/tf32"),
+        ("NVIDIA A100-SXM4-80GB", "fp32", "sm80/fp32"),
+        ("NVIDIA A100 80GB PCIe", "fp32", "sm80/fp32"),
+        ("NVIDIA PG509-210", "fp32", "sm80/fp32"),
     ],
 )
 def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
@@ -89,9 +89,9 @@ def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
 
 
 @pytest.mark.parametrize(
-    ("precision", "variant"), [("tf32", "gb300/tf32"), ("fp32", "gb300/fp32")]
+    ("precision", "variant"), [("tf32", "sm100/tf32"), ("fp32", "sm100/fp32")]
 )
-def test_gb200_runs_the_gb300_files(gpu, precision, variant):
+def test_gb200_runs_the_sm100_files(gpu, precision, variant):
     gpu(name="NVIDIA GB200", sms=152)
     settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
@@ -148,7 +148,7 @@ def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
 def test_uma_s_1p2p1_and_its_fine_tunes_are_supported(gpu, md5, name):
     gpu(md5=md5)
     module = nitro_module(inference_settings_md(), f"{name}.pt", "cuda")
-    assert module._VARIANT == "gb300/tf32"
+    assert module._VARIANT == "sm100/tf32"
 
 
 def test_other_checkpoints_are_not_supported(gpu):

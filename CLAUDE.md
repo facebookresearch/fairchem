@@ -333,10 +333,13 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
 
 - Nitro serves the `md` (TF32) and `md_high_precision` (FP32) modes for
   uma-s-1p2p1 and its two fine-tunes (`uma_nitro.NITRO_CHECKPOINTS`) on the
-  GPUs and precisions it has a variant for (`uma_nitro.NITRO_VARIANTS`: GB300,
-  H200 and A100 TF32/FP32). H100 SXM and NVL run the H200 files and GB200 the
-  GB300 files (`uma_nitro.BORROWED_SMS` requires their 132 and 152 SMs); both
-  mappings pass the regression suite on those GPUs.
+  GPUs listed in `uma_nitro.NITRO_VARIANTS` (GB300, GB200, H200, H100 and
+  A100, TF32 and FP32), each validated with the regression suite. A variant
+  file is named by the CUDA architecture it targets: `sm100` (tuned on GB300,
+  also runs GB200), `sm90` (tuned on H200, also runs H100 SXM and NVL) and
+  `sm80` (A100). `uma_nitro.BORROWED_SMS` requires H100's and GB200's 132 and
+  152 SMs, the counts their files were tuned at. Add a GPU to
+  `NITRO_VARIANTS` only after it passes the regression suite.
 - Modes: `md` is `md_multigpu` plus `nitro=True`, and `md_high_precision` is
   `inference_settings_high_precision()` plus `nitro=True`. Every other request
   (another GPU or checkpoint, a batch, another system than the first call's)
@@ -344,7 +347,7 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   modes to choose from; nothing falls back. A variant's own predictor is marked
   `_nitro_variant`, so a variant that hands a call to `MLIPPredictUnit.predict`
   raises instead of running FAIRChem.
-- The `uma_nitro/_inference_<gpu>_<precision>.py` files are the source of
+- The `uma_nitro/_inference_<arch>_<precision>.py` files are the source of
   record. Never edit or reformat them by hand: extract the package with
   `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py
   --extract`, edit it, and flatten it again. Flattening refuses internal

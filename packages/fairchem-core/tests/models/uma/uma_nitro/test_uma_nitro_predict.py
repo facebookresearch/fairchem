@@ -346,7 +346,7 @@ def test_an_input_the_fast_path_cannot_serve_raises(pretrained_model_name, tf32)
 
 
 # The variants whose first call declines a configuration they were not built for.
-DECLINING_VARIANTS = {"_inference_gb300_fp32"}
+DECLINING_VARIANTS = {"_inference_sm100_fp32"}
 
 
 def _declining_predictor(pretrained_model_name, tf32: bool):
@@ -355,7 +355,7 @@ def _declining_predictor(pretrained_model_name, tf32: bool):
     variant's predictor module.
     """
     if _variant(tf32) not in DECLINING_VARIANTS:
-        pytest.skip("only the gb300/fp32 variant declines on its first call")
+        pytest.skip("only the sm100/fp32 variant declines on its first call")
     predictor = MLIPPredictUnit(
         checkpoint_path(pretrained_model_name),
         "cuda",
