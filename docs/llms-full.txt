@@ -1245,7 +1245,7 @@ did not ask for. Choose one of these modes:
 | `md` | Fixed-system MD (and relaxations) with UMA Nitro | TF32 | UMA Nitro |
 | `md_high_precision` | Fixed-system MD with UMA Nitro at FP32-level accuracy | FP32 | UMA Nitro |
 | `single_point` | Individual structures, mixed batches, or very large systems | FP32 | The general model: MOLE unmerged, not compiled, activation checkpointing to save GPU memory |
-| `single_point_fp64` | Numerical checks | FP64 | The general model in float64 |
+| `single_point_fp64` | Numerical checks | FP64 | The general model in float64, with activation checkpointing as in `single_point` |
 | `md_multigpu` | Fixed-system MD over multiple GPUs (`workers=N`) | TF32 | Merged MOLE and `torch.compile` |
 
 Without `inference_settings`, the predictor raises with the list of modes:
@@ -1330,7 +1330,8 @@ predictor = pretrained_mlip.get_predict_unit(
 ### single_point_fp64
 
 `single_point_fp64` runs the general model in float64, for numerical checks such
-as finite-difference comparisons. It is slower than FP32.
+as finite-difference comparisons. Like `single_point` it uses activation
+checkpointing to save GPU memory. It is slower than FP32.
 
 ```{code-cell} python3
 predictor = pretrained_mlip.get_predict_unit(

@@ -107,6 +107,7 @@ def test_single_point_fp64_is_the_general_path_in_float64():
     fp64 = inference_settings_single_point_fp64()
     assert fp64.base_precision_dtype is torch.float64
     assert fp64.tf32 is False
+    assert fp64.activation_checkpointing is True
     assert fp64.merge_mole is False
     assert fp64.compile is False
     assert fp64.nitro is False

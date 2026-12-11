@@ -285,11 +285,13 @@ def inference_settings_single_point():
     )
 
 
-# single_point_fp64: the general path in float64, for numerical checks.
+# single_point_fp64: the general path in float64, for numerical checks. Like
+# single_point it recomputes activations in the backward pass instead of storing
+# them (activation checkpointing), so float64 reaches larger systems.
 def inference_settings_single_point_fp64():
     return InferenceSettings(
         tf32=False,
-        activation_checkpointing=False,
+        activation_checkpointing=True,
         merge_mole=False,
         compile=False,
         external_graph_gen=False,
