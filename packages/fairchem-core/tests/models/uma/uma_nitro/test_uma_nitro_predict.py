@@ -11,6 +11,7 @@ the GPUs it has variants for.
 
 from __future__ import annotations
 
+import importlib
 import sys
 
 import numpy as np
@@ -482,12 +483,14 @@ def test_eager_memory_matches_arena(pretrained_model_name):
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
-def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32):
+@pytest.mark.parametrize("keep", ["all", "some", "none"])
+def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, keep):
     """
-    With activation_checkpointing=True the sm100 variants run their chunked-edge
-    program: at 864 Cu atoms over several chunks of edges it gives the unchunked
-    program's energy (the folds sum each atom in one chunk, in the unchunked
-    order) and its forces and stress to the fast path's run-to-run spread.
+    With activation_checkpointing=True the sm100 variants run their chunked-edge program: at 864 Cu atoms over
+    several chunks of edges it gives the unchunked program's energy (the folds sum each atom in one chunk, in the
+    unchunked order) and its forces and stress to the fast path's run-to-run spread -- whether the chunks keep
+    their edge forward's outputs for the backward (all of them fit here), only some do (the budget capped) or none
+    (the full recompute).
     """
     name = _variant(tf32)
     if name not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
@@ -499,6 +502,10 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32):
         inference_settings=nitro_settings(tf32=tf32, activation_checkpointing=True),
     )
     ac._nitro.ac_chunk_edges = 16384
+    ac._nitro.ac_keep = keep != "none"
+    acm = importlib.import_module(
+        type(ac._nitro).__module__.rsplit(".", 1)[0] + ".activation_checkpointing"
+    )
     atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
     atoms.positions += np.random.default_rng(0).normal(
         scale=0.05, size=atoms.positions.shape
@@ -510,8 +517,23 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32):
         a.calc = FAIRChemCalculator(predictor, task_name="omat")
         return a.get_potential_energy(), a.get_forces(), a.get_stress()
 
-    (e0, f0, s0), (e1, f1, s1) = run(plain), run(ac)
+    previous = acm.KEEP_MAX
+    # "some": a 200 MB budget, two of the last block's chunks
+    acm.KEEP_MAX = 200 << 20 if keep == "some" else None
+    try:
+        (e0, f0, s0), (e1, f1, s1) = run(plain), run(ac)
+    finally:
+        acm.KEEP_MAX = previous
     assert ac._nitro.ac_chunks > 1
+    info = ac._nitro.ac_keep_info
+    if keep == "none":
+        assert info is None
+    else:
+        kept = sum(sum(block.values()) for block in info["blocks"])
+        if keep == "all":  # both parts of every chunk of every block
+            assert kept == 2 * len(info["blocks"]) * ac._nitro.ac_chunks
+        else:
+            assert 0 < kept < ac._nitro.ac_chunks
     assert abs(e1 - e0) / len(atoms) < 1e-7
     assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
     assert np.abs(s1 - s0).max() < 1e-5
