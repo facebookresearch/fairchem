@@ -174,15 +174,25 @@ def test_unsupported_settings_raise(gpu, change, reason):
         nitro_module(settings, "x.pt", "cuda")
 
 
-@pytest.mark.parametrize(("name", "sms"), [(GB300, 132), ("NVIDIA GB200", 152)])
+@pytest.mark.parametrize(
+    ("name", "sms", "arch"),
+    [
+        (GB300, 132, "sm100"),
+        ("NVIDIA GB200", 152, "sm100"),
+        ("NVIDIA A100-SXM4-80GB", 108, "sm80"),
+        ("NVIDIA PG509-210", 108, "sm80"),
+    ],
+)
 @pytest.mark.parametrize("precision", ["tf32", "fp32"])
-def test_activation_checkpointing_runs_on_the_sm100_files(gpu, name, sms, precision):
+def test_activation_checkpointing_runs_on_the_sm100_and_sm80_files(
+    gpu, name, sms, arch, precision
+):
     gpu(name=name, sms=sms)
     settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
     settings.activation_checkpointing = True
     module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
-    assert f"sm100/{precision}" == module._VARIANT
+    assert f"{arch}/{precision}" == module._VARIANT
     assert (
         module.__name__.rsplit(".", 1)[1] in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS
     )
@@ -193,7 +203,7 @@ def test_activation_checkpointing_runs_on_the_sm100_files(gpu, name, sms, precis
     [
         ("NVIDIA H200", True),
         ("NVIDIA H200", False),
-        ("NVIDIA A100-SXM4-80GB", True),
+        ("NVIDIA H100 80GB HBM3", True),
     ],
 )
 def test_activation_checkpointing_elsewhere_raises(gpu, name, tf32):

@@ -486,9 +486,10 @@ def test_eager_memory_matches_arena(pretrained_model_name):
 @pytest.mark.parametrize("keep", ["all", "some", "none"])
 def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, keep):
     """
-    With activation_checkpointing=True the sm100 variants run their chunked-edge program: at 864 Cu atoms over
-    several chunks of edges it gives the unchunked program's energy (the folds sum each atom in one chunk, in the
-    unchunked order) and its forces and stress to the fast path's run-to-run spread -- whether the chunks keep
+    With activation_checkpointing=True the sm100 and sm80 variants run their chunked-edge program: at 864 Cu atoms
+    over several chunks of edges it gives the unchunked program's energy (the folds sum each atom in one chunk, in
+    the unchunked order) and its forces and stress to the fast path's run-to-run spread (on A100, whose fast path is
+    deterministic, to the re-association of conv1's node gradient over the chunks) -- whether the chunks keep
     their edge forward's outputs for the backward (all of them fit here), only some do (the budget capped) or none
     (the full recompute).
     """
@@ -503,8 +504,9 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
     )
     ac._nitro.ac_chunk_edges = 16384
     ac._nitro.ac_keep = keep != "none"
+    # the variant's package (the predictor's module is the package itself on some GPUs)
     acm = importlib.import_module(
-        type(ac._nitro).__module__.rsplit(".", 1)[0] + ".activation_checkpointing"
+        ".activation_checkpointing", sys.modules[type(ac._nitro).__module__].__package__
     )
     atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
     atoms.positions += np.random.default_rng(0).normal(
@@ -518,8 +520,8 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
         return a.get_potential_energy(), a.get_forces(), a.get_stress()
 
     previous = acm.KEEP_MAX
-    # "some": a 200 MB budget, two of the last block's chunks
-    acm.KEEP_MAX = 200 << 20 if keep == "some" else None
+    # "some": a 100 MB budget, one or two of the last block's chunks (their first part)
+    acm.KEEP_MAX = 100 << 20 if keep == "some" else None
     try:
         (e0, f0, s0), (e1, f1, s1) = run(plain), run(ac)
     finally:
@@ -537,3 +539,31 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
     assert abs(e1 - e0) / len(atoms) < 1e-7
     assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
     assert np.abs(s1 - s0).max() < 1e-5
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_activation_checkpointing_refuses_the_deterministic_path(
+    pretrained_model_name, tf32
+):
+    """
+    Activation checkpointing runs on the fast path only: with torch's
+    deterministic algorithms on, a call raises with the reason and the fix.
+    """
+    if _variant(tf32) not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
+        pytest.skip("this variant has no activation checkpointing")
+    ac = MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, activation_checkpointing=True),
+    )
+    atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (2, 2, 2)
+    atoms.calc = FAIRChemCalculator(ac, task_name="omat")
+    atoms.get_potential_energy()  # the fast path serves it
+    atoms.positions[0, 0] += 0.01
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        with pytest.raises(UMANitroNotSupportedError, match="fast path only"):
+            atoms.get_potential_energy()
+    finally:
+        torch.use_deterministic_algorithms(deterministic)
