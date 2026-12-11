@@ -4,9 +4,10 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-UMA Nitro: fast energy, force, and stress inference for uma-s-1p2p1 and its
-fine-tunes uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, on the GPUs and
-precisions it was built and verified for.
+UMA Nitro: fast energy, force, and stress inference for uma-s-1p2p1, its
+fine-tunes uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and
+esen-sm-conserving-all-omol, on the GPUs and precisions it was built and
+verified for.
 
 Select it with ``inference_settings="md_high_precision"`` (FP32-level
 accuracy) or ``"md"`` (TF32 matrix multiplies, faster). Each variant is one
@@ -75,11 +76,14 @@ BOARD_NAMES = {"PG509": "A100"}
 BORROWED_SMS = {"H100": 132, "GB200": 152}
 
 # The checkpoints Nitro serves, by MD5: uma-s-1p2p1 and its two fine-tunes,
-# which share its backbone.
+# which share its backbone, and esen-sm-conserving-all-omol, whose backbone is
+# a merged UMA-S's with 64 radial Gaussians, no dataset embedding and no
+# charge-balanced channels.
 NITRO_CHECKPOINTS = {
     "3497615fd30a24c5b35cd3b41a682e6e": "uma-s-1p2p1",
     "eb6fed512b3f0801b27dfdd6e8c1f9ee": "uma-s-1p2p1-ft-d4rev",
     "fc041fe67c6e1501bf8b71cc490826f7": "uma-s-1p2p1-ft-r2scan",
+    "e6697a7a114c80d2809dc775ba587c33": "esen-sm-conserving-all-omol",
 }
 
 

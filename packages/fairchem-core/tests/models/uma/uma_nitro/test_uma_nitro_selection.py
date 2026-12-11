@@ -137,15 +137,8 @@ def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
         nitro_module(settings, "x.pt", "cuda")
 
 
-@pytest.mark.parametrize(
-    ("md5", "name"),
-    [
-        ("3497615fd30a24c5b35cd3b41a682e6e", "uma-s-1p2p1"),
-        ("eb6fed512b3f0801b27dfdd6e8c1f9ee", "uma-s-1p2p1-ft-d4rev"),
-        ("fc041fe67c6e1501bf8b71cc490826f7", "uma-s-1p2p1-ft-r2scan"),
-    ],
-)
-def test_uma_s_1p2p1_and_its_fine_tunes_are_supported(gpu, md5, name):
+@pytest.mark.parametrize(("md5", "name"), NITRO_CHECKPOINTS.items())
+def test_nitro_checkpoints_are_supported(gpu, md5, name):
     gpu(md5=md5)
     module = nitro_module(inference_settings_md(), f"{name}.pt", "cuda")
     assert module._VARIANT == "sm100/tf32"

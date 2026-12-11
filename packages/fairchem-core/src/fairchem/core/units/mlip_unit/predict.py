@@ -310,9 +310,13 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             UMANitroNotSupportedError: If Nitro cannot serve this request.
         """
         # Checked here, before importing Nitro, so these requests get a clear
-        # reason even where its kernels cannot be imported.
+        # reason even where its kernels cannot be imported. A checkpoint that is
+        # not UMA (eSEN-sm) has no model_id: Nitro's MD5 list decides it.
         model_name = _checkpoint_model_name(checkpoint.model_config)
-        if model_name != NITRO_MODEL_ID:
+        if (
+            model_name != NITRO_MODEL_ID
+            and get_uma_version(checkpoint.model_config) != "not_uma"
+        ):
             raise UMANitroNotSupportedError(
                 f"{model_name} is not supported in nitro mode; use UMA 1.2.1 "
                 f"({NITRO_CHECKPOINT}) for the nitro speedup"
@@ -354,6 +358,11 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
         # ordinary FAIRChem (MLIPPredictUnit.predict). Modes do not fall back,
         # so that call raises instead (predict).
         self._nitro._nitro_variant = True
+        # A model without native single atoms (eSEN-sm) answers an isolated
+        # atom from its reference energies, as _predict_collated does.
+        self._nitro_single_atoms = bool(
+            checkpoint.model_config.get("supports_single_atoms", False)
+        )
         # The variant's inner predict unit seeds the global generators with its
         # own seed.
         self.set_seed(self._seed)
@@ -673,6 +682,20 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             UMANitroNotSupportedError: For an input UMA Nitro cannot serve, or
                 a failure on its first call (its kernels compile then).
         """
+        # An isolated atom of a model without native single atoms takes its
+        # reference energy (N == B, every system one atom, is read off the host
+        # shapes before the lookup looks at pbc).
+        if not self._nitro_single_atoms and data.pos.shape[0] == len(data.natoms):
+            preds = single_atom_prediction_from_lookup(
+                data=data,
+                atom_refs=self.atom_refs,
+                tasks=self.tasks,
+                device=self.device,
+            )
+            if preds is not None:
+                return collate_predictions(lambda unit, data, undo: preds)(
+                    self, data, undo_references
+                )
         try:
             system = _merged_system(data)
             if self._nitro_system is None:
