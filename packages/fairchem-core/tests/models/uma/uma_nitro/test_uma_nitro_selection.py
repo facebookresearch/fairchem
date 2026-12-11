@@ -175,12 +175,14 @@ def test_unsupported_settings_raise(gpu, change, reason):
 
 
 @pytest.mark.parametrize(("name", "sms"), [(GB300, 132), ("NVIDIA GB200", 152)])
-def test_activation_checkpointing_runs_on_the_sm100_tf32_files(gpu, name, sms):
+@pytest.mark.parametrize("precision", ["tf32", "fp32"])
+def test_activation_checkpointing_runs_on_the_sm100_files(gpu, name, sms, precision):
     gpu(name=name, sms=sms)
     settings = inference_settings_md()
+    settings.tf32 = precision == "tf32"
     settings.activation_checkpointing = True
     module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
-    assert module._VARIANT == "sm100/tf32"
+    assert f"sm100/{precision}" == module._VARIANT
     assert (
         module.__name__.rsplit(".", 1)[1] in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS
     )
@@ -189,7 +191,6 @@ def test_activation_checkpointing_runs_on_the_sm100_tf32_files(gpu, name, sms):
 @pytest.mark.parametrize(
     ("name", "tf32"),
     [
-        (GB300, False),
         ("NVIDIA H200", True),
         ("NVIDIA H200", False),
         ("NVIDIA A100-SXM4-80GB", True),
