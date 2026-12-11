@@ -193,9 +193,6 @@ def test_activation_checkpointing_runs_on_its_files(gpu, name, sms, arch, precis
     settings.activation_checkpointing = True
     module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
     assert f"{arch}/{precision}" == module._VARIANT
-    assert (
-        module.__name__.rsplit(".", 1)[1] in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS
-    )
 
 
 def test_md_high_precision_mode():

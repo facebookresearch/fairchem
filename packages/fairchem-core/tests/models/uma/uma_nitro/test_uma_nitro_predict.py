@@ -30,7 +30,6 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
 )
 
 from fairchem.core import FAIRChemCalculator
-from fairchem.core.models.uma import uma_nitro
 from fairchem.core.models.uma.uma_nitro import NITRO_VARIANTS, nitro_gpu
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
@@ -493,9 +492,6 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
     whether the chunks keep their edge forward's outputs for the backward (all of them fit here), only some do (the
     budget capped) or none (the full recompute).
     """
-    name = _variant(tf32)
-    if name not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
-        pytest.skip("this variant has no activation checkpointing")
     plain = _predictor(pretrained_model_name, tf32=tf32)
     ac = MLIPPredictUnit(
         checkpoint_path(pretrained_model_name),
@@ -554,8 +550,6 @@ def test_activation_checkpointing_small_systems(pretrained_model_name, tf32, sys
     TF32 agreement, not bitwise; the FP32 chunked program's backward takes
     conv1's edge-parallel kernel).
     """
-    if _variant(tf32) not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
-        pytest.skip("this variant has no activation checkpointing")
     if system == "H2O":
         atoms, task = molecule("H2O"), "omol"
         atoms.info.update(charge=0, spin=1)
@@ -592,8 +586,6 @@ def test_activation_checkpointing_refuses_the_deterministic_path(
     Activation checkpointing runs on the fast path only: with torch's
     deterministic algorithms on, a call raises with the reason and the fix.
     """
-    if _variant(tf32) not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
-        pytest.skip("this variant has no activation checkpointing")
     ac = MLIPPredictUnit(
         checkpoint_path(pretrained_model_name),
         "cuda",

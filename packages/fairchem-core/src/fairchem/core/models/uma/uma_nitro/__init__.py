@@ -74,21 +74,6 @@ BOARD_NAMES = {"PG509": "A100"}
 # slices.
 BORROWED_SMS = {"H100": 132, "GB200": 152}
 
-# The variants whose predictor runs activation checkpointing
-# (InferenceSettings.activation_checkpointing: a chunked-edge program that
-# recomputes each block's edge work in the backward instead of keeping it):
-# GB300, GB200, H200, H100 and A100, at TF32 (md) and FP32 (md_high_precision).
-ACTIVATION_CHECKPOINTING_VARIANTS = frozenset(
-    {
-        "_inference_sm100_tf32",
-        "_inference_sm100_fp32",
-        "_inference_sm90_tf32",
-        "_inference_sm90_fp32",
-        "_inference_sm80_tf32",
-        "_inference_sm80_fp32",
-    }
-)
-
 # The checkpoints Nitro serves, by MD5: uma-s-1p2p1 and its two fine-tunes,
 # which share its backbone.
 NITRO_CHECKPOINTS = {
@@ -198,8 +183,7 @@ def nitro_module(settings, path, device) -> ModuleType:
     Returns:
         The imported variant module; ``build_fast(path, device)`` returns its
         predictor (``implementation().build_fast(path, device,
-        activation_checkpointing=True)`` its activation-checkpointing one, for
-        the variants ACTIVATION_CHECKPOINTING_VARIANTS lists).
+        activation_checkpointing=True)`` its activation-checkpointing one).
 
     Raises:
         UMANitroNotSupportedError: For settings Nitro cannot honor, a GPU and
@@ -222,15 +206,6 @@ def nitro_module(settings, path, device) -> ModuleType:
                 if (nitro_gpu(device), "tf32") in NITRO_VARIANTS
                 else ""
             )
-        )
-    if (
-        settings.activation_checkpointing
-        and name not in ACTIVATION_CHECKPOINTING_VARIANTS
-    ):
-        raise UMANitroNotSupportedError(
-            f"activation checkpointing on {torch.cuda.get_device_name(device)} at "
-            f"{precision} (Nitro runs it on GB300, GB200, H200, H100 and A100); use "
-            "activation_checkpointing=False"
         )
     digest = cached_file_md5(path)
     if digest not in NITRO_CHECKPOINTS:
@@ -339,7 +314,6 @@ def startup_failure(error: BaseException, when: str) -> UMANitroNotSupportedErro
 
 
 __all__ = [
-    "ACTIVATION_CHECKPOINTING_VARIANTS",
     "BORROWED_SMS",
     "NITRO_CHECKPOINTS",
     "NITRO_VARIANTS",
