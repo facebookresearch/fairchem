@@ -393,3 +393,19 @@ def test_an_unsupported_configuration_raises(
         predictor.predict(batch((molecule("H2O"), "omol", 0, 1)))
     assert reason in _assert_lists_the_modes(error, tf32)
     assert "ENGAGED" not in capsys.readouterr().err
+
+
+def test_md_arena_sized_for_running_program(pretrained_model_name):
+    """
+    The sm90 TF32 arena holds the bytes an edge row of the program that runs:
+    fast_atom_p's 31,932 at 2,048 atoms, not the deterministic program's 87,868.
+    """
+    if _variant(True) != "_inference_sm90_tf32":
+        pytest.skip("only the sm90 TF32 variant plans its arena per program")
+    predictor = _predictor(pretrained_model_name, tf32=True)
+    atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (8, 8, 8)
+    atoms.calc = FAIRChemCalculator(predictor, task_name="omat")
+    atoms.get_forces()
+    edge = predictor._nitro._arena.segments["edge"]
+    per_row = edge.nbytes / edge.ucap
+    assert per_row < 40_000, f"{per_row:,.0f} bytes an edge row"
