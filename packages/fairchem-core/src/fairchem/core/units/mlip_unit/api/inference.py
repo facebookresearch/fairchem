@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict, dataclass, field, replace
+from typing import Literal
 
 import torch  # - needed at runtime for dataclass field type resolution
 
@@ -198,8 +199,10 @@ class InferenceSettings:
     # TF32 or, with tf32=False, at FP32-level accuracy (uma_nitro.NITRO_VARIANTS).
     # execution_mode does not apply and compile only affects the HydraModel. A
     # request Nitro cannot serve raises with the reason and the modes to choose
-    # from; it does not fall back to another mode.
-    nitro: bool = False
+    # from; it does not fall back to another mode. nitro="nvalchemi" serves the
+    # same contract with NVIDIA's nvalchemi-models FastF32 kernels instead
+    # (fairchem.core.models.uma.nvalchemi_predictor; FP32 only).
+    nitro: bool | Literal["nvalchemi"] = False
 
     # Execution backend mode for the backbone.
     # Set to "general" for the default execution mode that works across all models and hardware.
@@ -232,6 +235,10 @@ class InferenceSettings:
     max_atoms: int | None = None
 
     def __post_init__(self):
+        if self.nitro not in (False, True, "nvalchemi"):
+            raise ValueError(
+                f"nitro must be False, True or 'nvalchemi', got {self.nitro!r}"
+            )
         if isinstance(self.base_precision_dtype, str):
             self.base_precision_dtype = getattr(torch, self.base_precision_dtype)
             assert (

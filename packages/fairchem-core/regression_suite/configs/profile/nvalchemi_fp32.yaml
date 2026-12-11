@@ -1,0 +1,14 @@
+# FAIRChem's md_high_precision mode served by NVIDIA's nvalchemi-models FastF32
+# kernels instead of UMA Nitro's (nitro="nvalchemi"; see
+# fairchem.core.models.uma.nvalchemi_predictor). It runs on CUDA capability 8.0
+# and 9.0 with nvalchemi-models installed and the checkpoint converted. A request
+# it cannot serve raises, so a passing run used nvalchemi throughout.
+label: nvalchemi-fp32
+preset: md_high_precision
+inference_settings:
+  nitro: nvalchemi
+# Like Nitro, it serves one system per predictor.
+predictor_scope: structure
+# FastF32 has first-order geometry derivatives only, so no autograd Hessian.
+# Finite-difference frequencies only need forces and remain supported.
+unsupported_suites: [autograd-frequencies]
