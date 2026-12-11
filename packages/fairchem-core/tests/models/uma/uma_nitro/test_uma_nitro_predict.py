@@ -29,6 +29,7 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
 )
 
 from fairchem.core import FAIRChemCalculator
+from fairchem.core.models.uma import uma_nitro
 from fairchem.core.models.uma.uma_nitro import NITRO_VARIANTS, nitro_gpu
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
@@ -478,3 +479,39 @@ def test_eager_memory_matches_arena(pretrained_model_name):
     for i, ((e_arena, f_arena), (e_eager, f_eager)) in enumerate(zip(arena, eager)):
         assert abs(e_eager - e_arena) / len(base) < 1e-7, f"structure {i}: energy"
         assert np.abs(f_eager - f_arena).max() < 1e-5, f"structure {i}: forces"
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32):
+    """
+    With activation_checkpointing=True the sm100 variants run their chunked-edge
+    program: at 864 Cu atoms over several chunks of edges it gives the unchunked
+    program's energy (the folds sum each atom in one chunk, in the unchunked
+    order) and its forces and stress to the fast path's run-to-run spread.
+    """
+    name = _variant(tf32)
+    if name not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
+        pytest.skip("this variant has no activation checkpointing")
+    plain = _predictor(pretrained_model_name, tf32=tf32)
+    ac = MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, activation_checkpointing=True),
+    )
+    ac._nitro.ac_chunk_edges = 16384
+    atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
+    atoms.positions += np.random.default_rng(0).normal(
+        scale=0.05, size=atoms.positions.shape
+    )
+
+    def run(predictor):
+        torch.cuda.manual_seed(0)  # the same roll-angle draw
+        a = atoms.copy()
+        a.calc = FAIRChemCalculator(predictor, task_name="omat")
+        return a.get_potential_energy(), a.get_forces(), a.get_stress()
+
+    (e0, f0, s0), (e1, f1, s1) = run(plain), run(ac)
+    assert ac._nitro.ac_chunks > 1
+    assert abs(e1 - e0) / len(atoms) < 1e-7
+    assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
+    assert np.abs(s1 - s0).max() < 1e-5
