@@ -409,3 +409,37 @@ def test_md_arena_sized_for_running_program(pretrained_model_name):
     edge = predictor._nitro._arena.segments["edge"]
     per_row = edge.nbytes / edge.ucap
     assert per_row < 40_000, f"{per_row:,.0f} bytes an edge row"
+
+
+def test_eager_memory_matches_arena(pretrained_model_name):
+    """
+    The sm90 FP32 variant's memory.Eager path (arena_enabled = False) computes
+    what its arena path computes, call after call.
+    """
+    if _variant(False) != "_inference_sm90_fp32":
+        pytest.skip("only the sm90 FP32 variant has a memory.Eager path")
+    predictor = _predictor(pretrained_model_name, tf32=False)
+    calc = FAIRChemCalculator(predictor, task_name="omat")
+    base = bulk("Cu", "fcc", a=3.61, cubic=True) * (10, 10, 10)
+    rng = np.random.default_rng(0)
+    structures = []
+    for _ in range(6):
+        atoms = base.copy()
+        atoms.positions += rng.normal(scale=0.05, size=atoms.positions.shape)
+        structures.append(atoms)
+
+    def run():
+        results = []
+        for structure in structures:
+            atoms = structure.copy()
+            calc.reset()
+            atoms.calc = calc
+            results.append((atoms.get_potential_energy(), atoms.get_forces()))
+        return results
+
+    arena = run()
+    predictor._nitro.arena_enabled = False
+    eager = run()
+    for i, ((e_arena, f_arena), (e_eager, f_eager)) in enumerate(zip(arena, eager)):
+        assert abs(e_eager - e_arena) / len(base) < 1e-7, f"structure {i}: energy"
+        assert np.abs(f_eager - f_arena).max() < 1e-5, f"structure {i}: forces"
