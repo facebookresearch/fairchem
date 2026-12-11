@@ -179,14 +179,14 @@ def test_unsupported_settings_raise(gpu, change, reason):
     [
         (GB300, 132, "sm100"),
         ("NVIDIA GB200", 152, "sm100"),
+        ("NVIDIA H200", 132, "sm90"),
+        ("NVIDIA H100 80GB HBM3", 132, "sm90"),
         ("NVIDIA A100-SXM4-80GB", 108, "sm80"),
         ("NVIDIA PG509-210", 108, "sm80"),
     ],
 )
 @pytest.mark.parametrize("precision", ["tf32", "fp32"])
-def test_activation_checkpointing_runs_on_the_sm100_and_sm80_files(
-    gpu, name, sms, arch, precision
-):
+def test_activation_checkpointing_runs_on_its_files(gpu, name, sms, arch, precision):
     gpu(name=name, sms=sms)
     settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
@@ -196,23 +196,6 @@ def test_activation_checkpointing_runs_on_the_sm100_and_sm80_files(
     assert (
         module.__name__.rsplit(".", 1)[1] in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS
     )
-
-
-@pytest.mark.parametrize(
-    ("name", "tf32"),
-    [
-        ("NVIDIA H200", True),
-        ("NVIDIA H200", False),
-        ("NVIDIA H100 80GB HBM3", True),
-    ],
-)
-def test_activation_checkpointing_elsewhere_raises(gpu, name, tf32):
-    gpu(name=name)
-    settings = inference_settings_md()
-    settings.tf32 = tf32
-    settings.activation_checkpointing = True
-    with pytest.raises(UMANitroNotSupportedError, match="activation checkpointing"):
-        nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
 
 
 def test_md_high_precision_mode():

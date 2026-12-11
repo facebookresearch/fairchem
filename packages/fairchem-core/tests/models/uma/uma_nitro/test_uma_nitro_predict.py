@@ -486,12 +486,12 @@ def test_eager_memory_matches_arena(pretrained_model_name):
 @pytest.mark.parametrize("keep", ["all", "some", "none"])
 def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, keep):
     """
-    With activation_checkpointing=True the sm100 and sm80 variants run their chunked-edge program: at 864 Cu atoms
-    over several chunks of edges it gives the unchunked program's energy (the folds sum each atom in one chunk, in
-    the unchunked order) and its forces and stress to the fast path's run-to-run spread (on A100, whose fast path is
-    deterministic, to the re-association of conv1's node gradient over the chunks) -- whether the chunks keep
-    their edge forward's outputs for the backward (all of them fit here), only some do (the budget capped) or none
-    (the full recompute).
+    With activation_checkpointing=True every Nitro variant (GB300, GB200, H200, H100, A100) runs its chunked-edge
+    program: at 864 Cu atoms over several chunks of edges it gives the unchunked program's energy (the folds sum each
+    atom in one chunk, in the unchunked order) and its forces and stress to the fast path's run-to-run spread (on
+    A100, whose fast path is deterministic, to the re-association of conv1's node gradient over the chunks) --
+    whether the chunks keep their edge forward's outputs for the backward (all of them fit here), only some do (the
+    budget capped) or none (the full recompute).
     """
     name = _variant(tf32)
     if name not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
@@ -544,6 +544,46 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
     assert abs(e1 - e0) / len(atoms) < 1e-7
     assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
     assert np.abs(s1 - s0).max() < 1e-5
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+@pytest.mark.parametrize("system", ["H2O", "Cu4"])
+def test_activation_checkpointing_small_systems(pretrained_model_name, tf32, system):
+    """
+    A system too small for the per-atom kernels (a molecule, a four-atom cell)
+    still gets Nitro's energy and forces with activation_checkpointing=True
+    (the sm90 TF32 predictor runs the unchunked fast program there, eagerly:
+    TF32 agreement, not bitwise; the FP32 chunked program's backward takes
+    conv1's edge-parallel kernel).
+    """
+    if _variant(tf32) not in uma_nitro.ACTIVATION_CHECKPOINTING_VARIANTS:
+        pytest.skip("this variant has no activation checkpointing")
+    if system == "H2O":
+        atoms, task = molecule("H2O"), "omol"
+        atoms.info.update(charge=0, spin=1)
+    else:
+        atoms, task = bulk("Cu", "fcc", a=3.61, cubic=True), "omat"
+        atoms.positions += np.random.default_rng(0).normal(
+            scale=0.05, size=atoms.positions.shape
+        )
+
+    def run(activation_checkpointing):
+        predictor = MLIPPredictUnit(
+            checkpoint_path(pretrained_model_name),
+            "cuda",
+            inference_settings=nitro_settings(
+                tf32=tf32, activation_checkpointing=activation_checkpointing
+            ),
+        )
+        torch.cuda.manual_seed(0)  # the same roll-angle draw
+        a = atoms.copy()
+        a.info.update(atoms.info)
+        a.calc = FAIRChemCalculator(predictor, task_name=task)
+        return a.get_potential_energy(), a.get_forces()
+
+    (e0, f0), (e1, f1) = run(False), run(True)
+    assert abs(e1 - e0) / len(atoms) < (1e-4 if tf32 else 1e-6)
+    assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
