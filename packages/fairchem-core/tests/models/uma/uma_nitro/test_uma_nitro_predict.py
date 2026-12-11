@@ -397,18 +397,53 @@ def test_an_unsupported_configuration_raises(
 
 def test_md_arena_sized_for_running_program(pretrained_model_name):
     """
-    The sm90 TF32 arena holds the bytes an edge row of the program that runs:
-    fast_atom_p's 31,932 at 2,048 atoms, not the deterministic program's 87,868.
+    md on sm90 TF32 holds GPU memory for the program that runs, not for the
+    deterministic program: a call at 2,048 Cu atoms adds under 10 GB.
     """
     if _variant(True) != "_inference_sm90_tf32":
         pytest.skip("only the sm90 TF32 variant plans its arena per program")
     predictor = _predictor(pretrained_model_name, tf32=True)
     atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (8, 8, 8)
     atoms.calc = FAIRChemCalculator(predictor, task_name="omat")
+    torch.cuda.synchronize()
+    before = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
     atoms.get_forces()
-    edge = predictor._nitro._arena.segments["edge"]
-    per_row = edge.nbytes / edge.ucap
-    assert per_row < 40_000, f"{per_row:,.0f} bytes an edge row"
+    added = (torch.cuda.max_memory_allocated() - before) / 1e9
+    assert added < 10, f"the call added {added:.1f} GB"
+
+
+def test_md_arena_keeps_its_size_across_programs(pretrained_model_name):
+    """
+    An sm90 TF32 md predictor that alternates between 108 and 2,048 Cu atoms
+    (two arena programs) reallocates its arena only while it meets each for
+    the first time, and gives each system a fresh predictor's energy to within
+    0.1 meV/atom (the fast path's sums are not bitwise reproducible).
+    """
+    if _variant(True) != "_inference_sm90_tf32":
+        pytest.skip("only the sm90 TF32 variant plans its arena per program")
+    systems = [bulk("Cu", "fcc", a=3.61, cubic=True) * (n, n, n) for n in (3, 8)]
+    predictor = _predictor(pretrained_model_name, tf32=True)
+    calc = FAIRChemCalculator(predictor, task_name="omat")
+
+    def energy(calculator, atoms):
+        atoms = atoms.copy()
+        calculator.reset()
+        atoms.calc = calculator
+        return atoms.get_potential_energy() / len(atoms)
+
+    for atoms in systems * 2:
+        energy(calc, atoms)
+    arena = predictor._nitro._arena
+    growths = arena.growths
+    energies = [energy(calc, atoms) for atoms in systems * 2]
+    assert arena.growths == growths, "the arena reallocated for a program it had run"
+    for atoms, value in zip(systems, energies):
+        fresh = _predictor(pretrained_model_name, tf32=True)
+        assert (
+            abs(energy(FAIRChemCalculator(fresh, task_name="omat"), atoms) - value)
+            < 1e-4
+        )
 
 
 def test_eager_memory_matches_arena(pretrained_model_name):
