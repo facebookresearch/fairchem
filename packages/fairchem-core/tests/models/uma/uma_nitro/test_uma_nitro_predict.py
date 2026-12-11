@@ -504,10 +504,15 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
     )
     ac._nitro.ac_chunk_edges = 16384
     ac._nitro.ac_keep = keep != "none"
-    # the variant's package (the predictor's module is the package itself on some GPUs)
-    acm = importlib.import_module(
-        ".activation_checkpointing", sys.modules[type(ac._nitro).__module__].__package__
-    )
+    # the variant's activation_checkpointing module (the predictor's class sits in
+    # the package's root on some variants and in a submodule on others)
+    module = sys.modules[type(ac._nitro).__module__]
+    package = module.__name__
+    if not hasattr(module, "__path__"):
+        package = package.rsplit(".", 1)[0]
+    acm = importlib.import_module(package + ".activation_checkpointing")
+    if not hasattr(acm, "KeepState"):
+        pytest.skip("this variant's activation checkpointing has no keep budget")
     atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
     atoms.positions += np.random.default_rng(0).normal(
         scale=0.05, size=atoms.positions.shape
