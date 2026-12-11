@@ -12,16 +12,19 @@ import logging
 import pytest
 import torch
 from ase import Atoms
+from ase.build import bulk
 from ase.build import molecule as get_molecule
 from e3nn.math import direct_sum
 from e3nn.o3 import matrix_to_angles, spherical_harmonics, wigner_D
 
 from fairchem.core.datasets.atomic_data import AtomicData, atomicdata_list_to_batch
+from fairchem.core.models.uma import escn_md
 from fairchem.core.models.uma.escn_md import (
     MLP_EFS_Head,
     eSCNMDBackbone,
     resolve_dataset_mapping,
 )
+from fairchem.core.models.uma.escn_moe import eSCNMDMoeBackbone
 
 
 @pytest.mark.parametrize(
@@ -263,3 +266,94 @@ def test_force_only_hessian_inference(hessian_vmap):
         rtol=0,
         atol=1e-9,
     )
+
+
+AC_CHUNK = 97  # edges per chunk, so every layer runs many chunks
+
+
+def _small_backbone(num_experts: int, activation_checkpointing: bool):
+    torch.manual_seed(0)
+    kwargs = dict(
+        sphere_channels=8,
+        hidden_channels=8,
+        edge_channels=8,
+        num_distance_basis=8,
+        num_layers=2,
+        otf_graph=True,
+        cutoff=5.0,
+        use_dataset_embedding=False,
+        activation_checkpointing=activation_checkpointing,
+    )
+    if num_experts:
+        return eSCNMDMoeBackbone(num_experts=num_experts, **kwargs).double()
+    return eSCNMDBackbone(**kwargs).double()
+
+
+def _two_cu_systems():
+    """
+    Rattled 32- and 8-atom Cu cells in one batch (~2,000 edges).
+    """
+    data = []
+    for repeats, seed in (((2, 2, 2), 0), ((1, 1, 2), 1)):
+        atoms = bulk("Cu", "fcc", a=3.61, cubic=True).repeat(repeats)
+        atoms.rattle(0.05, seed=seed)
+        data.append(
+            AtomicData.from_ase(
+                atoms, task_name="omat", r_edges=False, target_dtype=torch.float64
+            )
+        )
+    return atomicdata_list_to_batch(data)
+
+
+def _embedding_and_position_grad(backbone, batch):
+    batch = batch.clone()
+    batch["pos"].requires_grad_(True)
+    out = backbone(batch)["node_embedding"]
+    (grad,) = torch.autograd.grad(out.square().sum(), batch["pos"])
+    return out.detach(), grad
+
+
+@pytest.mark.parametrize("num_experts", [0, 4])
+def test_activation_checkpointing_matches_full_graph(monkeypatch, num_experts):
+    """
+    Over many small edge chunks, activation checkpointing gives the same node
+    embeddings and position gradients as the full graph. With MoLE experts, the
+    two systems' edge ranges straddle chunk boundaries.
+    """
+    monkeypatch.setattr(
+        escn_md, "ESCNMD_DEFAULT_EDGE_ACTIVATION_CHECKPOINT_CHUNK_SIZE", AC_CHUNK
+    )
+    batch = _two_cu_systems()
+    reference = _small_backbone(num_experts, activation_checkpointing=False)
+    chunked = _small_backbone(num_experts, activation_checkpointing=True)
+    chunked.load_state_dict(reference.state_dict())
+
+    ref_out, ref_grad = _embedding_and_position_grad(reference, batch)
+    out, grad = _embedding_and_position_grad(chunked, batch)
+
+    torch.testing.assert_close(out, ref_out, rtol=1e-10, atol=1e-10)
+    torch.testing.assert_close(grad, ref_grad, rtol=1e-10, atol=1e-10)
+
+
+def test_activation_checkpointing_builds_edge_features_per_chunk(monkeypatch):
+    """
+    With activation checkpointing, edge features exist only one chunk at a time:
+    each chunk rebuilds them instead of holding [E, F] features until backward.
+    """
+    monkeypatch.setattr(
+        escn_md, "ESCNMD_DEFAULT_EDGE_ACTIVATION_CHECKPOINT_CHUNK_SIZE", AC_CHUNK
+    )
+    rows = []
+    edge_features = eSCNMDBackbone.edge_features
+
+    def recording_edge_features(self, *args):
+        features = edge_features(self, *args)
+        rows.append(features.shape[0])
+        return features
+
+    monkeypatch.setattr(eSCNMDBackbone, "edge_features", recording_edge_features)
+    _embedding_and_position_grad(_small_backbone(0, True), _two_cu_systems())
+
+    # forward and backward recompute, ~20 chunks each
+    assert len(rows) > 20
+    assert max(rows) <= AC_CHUNK

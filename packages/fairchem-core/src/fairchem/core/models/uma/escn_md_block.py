@@ -24,6 +24,7 @@ from fairchem.core.models.uma.nn.activation import (
     GateActivation,
     SeparableS2Activation_M,
 )
+from fairchem.core.models.uma.nn.embedding import EdgeInputs, scatter_add_rows_
 from fairchem.core.models.uma.nn.layer_norm import (
     get_normalization_layer,
 )
@@ -164,42 +165,70 @@ class Edgewise(torch.nn.Module):
                 wigner_inv_envelope,
                 scatter_target,
             )
-        edge_index_partitions = edge_index_local.split(
-            self.activation_checkpoint_chunk_size, dim=1
+        # The edge->node sum is linear (its backward is grad[scatter_target]), so
+        # it runs outside the checkpoint into one buffer and only the messages are
+        # recomputed. split() gives one backward node for all chunks; slicing in
+        # the loop would build a full-size gradient per chunk.
+        chunk = self.activation_checkpoint_chunk_size
+        x_edge_chunks = x_edge.split(chunk)
+        wigner_inv_chunks = (
+            [None] * len(x_edge_chunks)
+            if wigner_inv_envelope is None
+            else wigner_inv_envelope.split(chunk)
         )
-        scatter_target_partitions = scatter_target.split(
-            self.activation_checkpoint_chunk_size
-        )
-        wigner_partitions = wigner.split(self.activation_checkpoint_chunk_size, dim=0)
-        wigner_inv_partitions = wigner_inv_envelope.split(
-            self.activation_checkpoint_chunk_size, dim=0
-        )
-        x_edge_partitions = x_edge.split(self.activation_checkpoint_chunk_size, dim=0)
-        new_embeddings = []
-        # when chunking, we need to keep track of the start index
-        # of the chunk and give this information to the mole layers
+        new_embedding = torch.zeros_like(x)
         ac_mole_start_idx = 0
-
-        for idx in range(len(edge_index_partitions)):
-            new_embeddings.append(
-                torch.utils.checkpoint.checkpoint(
-                    self.forward_chunk,
-                    x_full,
-                    x.shape[0],
-                    x_edge_partitions[idx],
-                    edge_index_partitions[idx],
-                    wigner_partitions[idx],
-                    wigner_inv_partitions[idx],
-                    scatter_target_partitions[idx],
-                    ac_mole_start_idx,
-                    use_reentrant=False,
-                )
+        for x_edge_c, edge_index_c, wigner_c, wigner_inv_c, target_c in zip(
+            x_edge_chunks,
+            edge_index_local.split(chunk, dim=1),
+            wigner.split(chunk),
+            wigner_inv_chunks,
+            scatter_target.split(chunk),
+        ):
+            messages = torch.utils.checkpoint.checkpoint(
+                self.chunk_messages,
+                x_full,
+                x_edge_c,
+                edge_index_c,
+                wigner_c,
+                wigner_inv_c,
+                ac_mole_start_idx,
+                use_reentrant=False,
             )
-            ac_mole_start_idx += edge_index_partitions[idx].shape[1]
+            scatter_add_rows_(new_embedding, target_c, messages)
+            ac_mole_start_idx += target_c.shape[0]
+        return new_embedding
 
-            if len(new_embeddings) > 8:
-                new_embeddings = [torch.stack(new_embeddings).sum(axis=0)]
-        return torch.stack(new_embeddings).sum(axis=0)
+    def chunk_messages(
+        self,
+        x_full,
+        x_edge,
+        edge_index,
+        wigner,
+        wigner_inv_envelope,
+        ac_mole_start_idx: int,
+    ):
+        """
+        Messages of one chunk of edges in the node frame [E, L, C].
+        """
+        if isinstance(x_edge, EdgeInputs):
+            x_edge, wigner_inv_envelope = (
+                x_edge.features(),
+                x_edge.wigner_inv_envelope(),
+            )
+        # MoLE layers pick per-system weights by edge row, so offset them to the
+        # first edge of this chunk.
+        set_mole_ac_start_index(self, ac_mole_start_idx)
+        with record_function("SO2Conv"):
+            x_message = self.backend.node_to_edge_wigner_permute(
+                x_full, edge_index, wigner
+            )
+            x_message, x_0_gating = self.so2_conv_1(x_message, x_edge)
+            x_message = self.act(x_0_gating, x_message)
+            x_message = self.so2_conv_2(x_message)
+        set_mole_ac_start_index(self, 0)
+        # Activation checkpointing runs on the general backend only
+        return torch.bmm(wigner_inv_envelope, x_message)
 
     def forward_chunk(
         self,

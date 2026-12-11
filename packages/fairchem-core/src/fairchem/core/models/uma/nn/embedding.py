@@ -8,6 +8,7 @@ LICENSE file in the root directory of this source tree.
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import torch
@@ -16,7 +17,56 @@ import torch.nn as nn
 from .radial import RadialMLP
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .execution_backends import ExecutionBackend
+
+
+def scatter_add_rows_(
+    out: torch.Tensor, index: torch.Tensor, src: torch.Tensor
+) -> torch.Tensor:
+    """
+    Add each row of src into the row of out selected by index, in place.
+
+    Same result as ``out.index_add_(0, index, src)``. The backward of index_add
+    keeps ``src`` alive only to read its shape. The backward of scatter_add is
+    ``grad.gather(0, index)``, so autograd keeps only a stride-0 view of index.
+    """
+    expanded = index.view(-1, *([1] * (src.dim() - 1))).expand_as(src)
+    return out.scatter_add_(0, expanded, src)
+
+
+@dataclass
+class EdgeInputs:
+    """
+    Per-edge state that activation-checkpointed edge chunks rebuild inputs from.
+
+    A checkpoint keeps every chunk's inputs alive until backward, and each input
+    later gets a same-sized gradient. The invariant edge features
+    [E, num_distance_basis + 2 * edge_channels] and the enveloped inverse Wigner
+    [E, L, M] are cheap functions of this state, so each chunk rebuilds them.
+    """
+
+    distance: torch.Tensor  # [E]
+    envelope: torch.Tensor  # [E, 1]
+    z_source: torch.Tensor  # [E]
+    z_target: torch.Tensor  # [E]
+    wigner: torch.Tensor  # [E, M, L]
+    featurize: Callable[[torch.Tensor, torch.Tensor, torch.Tensor], torch.Tensor]
+
+    def split(self, chunk: int) -> list[EdgeInputs]:
+        tensors = (self.distance, self.envelope, self.z_source, self.z_target)
+        return [
+            EdgeInputs(*parts, self.featurize)
+            for parts in zip(*(t.split(chunk) for t in (*tensors, self.wigner)))
+        ]
+
+    def features(self) -> torch.Tensor:
+        return self.featurize(self.distance, self.z_source, self.z_target)
+
+    def wigner_inv_envelope(self) -> torch.Tensor:
+        # Wigner blocks are orthogonal, so the inverse rotation is the transpose
+        return self.wigner.transpose(1, 2) * self.envelope.unsqueeze(-1)
 
 
 class EdgeDegreeEmbedding(torch.nn.Module):
@@ -108,30 +158,43 @@ class EdgeDegreeEmbedding(torch.nn.Module):
                 wigner_inv_envelope,
             )
 
-        scatter_target_partitions = scatter_target.split(
-            self.activation_checkpoint_chunk_size
+        # The edge->node sum is linear, so it runs outside the checkpoint and each
+        # chunk recomputes only its own messages during backward.
+        chunk = self.activation_checkpoint_chunk_size
+        x_edge_chunks = x_edge.split(chunk)
+        wigner_inv_chunks = (
+            [None] * len(x_edge_chunks)
+            if wigner_inv_envelope is None
+            else wigner_inv_envelope.split(chunk)
         )
-        wigner_inv_partitions = wigner_inv_envelope.split(
-            self.activation_checkpoint_chunk_size, dim=0
-        )
-        x_edge_partitions = x_edge.split(self.activation_checkpoint_chunk_size, dim=0)
-
-        # Each checkpointed chunk scatters onto the same zero tensor, and its
-        # contribution is added to x outside the checkpoint. Passing x itself
-        # into each chunk would keep one copy of the node features per chunk
-        # alive until backward.
-        zeros = torch.zeros_like(x)
-        for idx in range(len(scatter_target_partitions)):
-            x = x + torch.utils.checkpoint.checkpoint(
-                self.forward_chunk,
-                zeros,
-                x_edge_partitions[idx],
-                scatter_target_partitions[idx],
-                wigner_inv_partitions[idx],
+        x = x.clone()
+        for x_edge_c, wigner_inv_c, target_c in zip(
+            x_edge_chunks, wigner_inv_chunks, scatter_target.split(chunk)
+        ):
+            messages = torch.utils.checkpoint.checkpoint(
+                self.chunk_messages,
+                x_edge_c,
+                wigner_inv_c,
+                x.dtype,
                 use_reentrant=False,
             )
-
+            scatter_add_rows_(x, target_c, messages)
         return x
+
+    def chunk_messages(self, x_edge, wigner_inv_envelope, dtype):
+        """
+        Edge embeddings of one chunk of edges in the node frame [E, L, C].
+        """
+        if isinstance(x_edge, EdgeInputs):
+            x_edge, wigner_inv_envelope = (
+                x_edge.features(),
+                x_edge.wigner_inv_envelope(),
+            )
+        m0 = self.m_0_num_coefficients
+        radial = self.rad_func(x_edge).reshape(-1, m0, self.sphere_channels)
+        # Activation checkpointing runs on the general backend only
+        messages = torch.bmm(wigner_inv_envelope[:, :, :m0], radial)
+        return messages.to(dtype) / self.rescale_factor
 
 
 class ChgSpinEmbedding(nn.Module):
