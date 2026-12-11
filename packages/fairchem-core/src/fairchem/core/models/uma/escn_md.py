@@ -45,6 +45,7 @@ from fairchem.core.models.uma.nn.embedding import (
     ChgSpinEmbedding,
     DatasetEmbedding,
     EdgeDegreeEmbedding,
+    EdgeInputs,
 )
 from fairchem.core.models.uma.nn.execution_backends import (
     get_execution_backend,
@@ -376,6 +377,7 @@ class eSCNMDBackbone(nn.Module, MOLEInterface):
             activation_checkpoint_chunk_size = (
                 ESCNMD_DEFAULT_EDGE_ACTIVATION_CHECKPOINT_CHUNK_SIZE
             )
+        self.activation_checkpoint_chunk_size = activation_checkpoint_chunk_size
         self.edge_chunk_size = edge_chunk_size
 
         self.backend = get_execution_backend(execution_mode)
@@ -584,6 +586,19 @@ class eSCNMDBackbone(nn.Module, MOLEInterface):
 
         # Both Wigner implementations return contiguous matrices or blocks.
         return wigner, wigner_inv
+
+    def edge_features(self, edge_distance, z_source, z_target):
+        """
+        Invariant edge features [E, num_distance_basis + 2 * edge_channels].
+        """
+        return torch.cat(
+            (
+                self.distance_expansion(edge_distance),
+                self.source_embedding(z_source),
+                self.target_embedding(z_target),
+            ),
+            dim=1,
+        )
 
     def csd_embedding(self, charge, spin, dataset):
         with record_function("charge spin dataset embeddings"):
@@ -838,24 +853,29 @@ class eSCNMDBackbone(nn.Module, MOLEInterface):
         with record_function("edge embedding"):
             dist_scaled = graph_dict["edge_distance"] / self.cutoff
             edge_envelope = self.envelope(dist_scaled).reshape(-1, 1)
-            edge_distance_embedding = self.distance_expansion(
-                graph_dict["edge_distance"]
-            )
-            source_embedding = self.source_embedding(
-                data_dict["atomic_numbers_full"][graph_dict["edge_index"][0]]
-            )
-            target_embedding = self.target_embedding(
-                data_dict["atomic_numbers_full"][graph_dict["edge_index"][1]]
-            )
-            x_edge = torch.cat(
-                (edge_distance_embedding, source_embedding, target_embedding),
-                dim=1,
-            )
-
-            # Pre-fuse envelope into wigner_inv
-            if wigner_inv.ndim == 3:
-                edge_envelope = edge_envelope.unsqueeze(-1)
-            wigner_inv_envelope = wigner_inv * edge_envelope
+            z_source = data_dict["atomic_numbers_full"][graph_dict["edge_index"][0]]
+            z_target = data_dict["atomic_numbers_full"][graph_dict["edge_index"][1]]
+            if self.activation_checkpoint_chunk_size is not None:
+                # Checkpointed chunks rebuild the edge features and the enveloped
+                # inverse Wigner (= W^T) per chunk, so neither stays alive.
+                del wigner_inv
+                x_edge = EdgeInputs(
+                    graph_dict["edge_distance"],
+                    edge_envelope,
+                    z_source,
+                    z_target,
+                    wigner,
+                    self.edge_features,
+                )
+                wigner_inv_envelope = None
+            else:
+                x_edge = self.edge_features(
+                    graph_dict["edge_distance"], z_source, z_target
+                )
+                # Pre-fuse envelope into wigner_inv
+                if wigner_inv.ndim == 3:
+                    edge_envelope = edge_envelope.unsqueeze(-1)
+                wigner_inv_envelope = wigner_inv * edge_envelope
 
             x_message = self.edge_degree_embedding(
                 x_message,
