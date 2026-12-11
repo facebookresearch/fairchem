@@ -511,8 +511,6 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
     if not hasattr(module, "__path__"):
         package = package.rsplit(".", 1)[0]
     acm = importlib.import_module(package + ".activation_checkpointing")
-    if not hasattr(acm, "KeepState"):
-        pytest.skip("this variant's activation checkpointing has no keep budget")
     atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
     atoms.positions += np.random.default_rng(0).normal(
         scale=0.05, size=atoms.positions.shape
