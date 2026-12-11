@@ -77,12 +77,13 @@ BORROWED_SMS = {"H100": 132, "GB200": 152}
 # The variants whose predictor runs activation checkpointing
 # (InferenceSettings.activation_checkpointing: a chunked-edge program that
 # recomputes each block's edge work in the backward instead of keeping it):
-# GB300 and GB200, at TF32 (md) and FP32 (md_high_precision), and A100 at TF32.
+# GB300, GB200 and A100, at TF32 (md) and FP32 (md_high_precision).
 ACTIVATION_CHECKPOINTING_VARIANTS = frozenset(
     {
         "_inference_sm100_tf32",
         "_inference_sm100_fp32",
         "_inference_sm80_tf32",
+        "_inference_sm80_fp32",
     }
 )
 
@@ -226,7 +227,7 @@ def nitro_module(settings, path, device) -> ModuleType:
     ):
         raise UMANitroNotSupportedError(
             f"activation checkpointing on {torch.cuda.get_device_name(device)} at "
-            f"{precision} (Nitro runs it on GB300 and GB200, and on A100 at TF32); use "
+            f"{precision} (Nitro runs it on GB300, GB200 and A100); use "
             "activation_checkpointing=False"
         )
     digest = cached_file_md5(path)
