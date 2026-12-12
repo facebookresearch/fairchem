@@ -22,11 +22,11 @@ from fairchem.core.datasets.atomic_data import AtomicData
 try:
     import torch_sim as ts
     from torch_sim.models.interface import ModelInterface
-    from torch_sim.transforms import pbc_wrap_batched
+    from torch_sim.transforms import pbc_wrap_batched_and_get_lattice_shifts
 except ImportError:
     ts = None  # type: ignore[assignment]
     ModelInterface = None  # type: ignore[assignment]
-    pbc_wrap_batched = None  # type: ignore[assignment]
+    pbc_wrap_batched_and_get_lattice_shifts = None  # type: ignore[assignment]
 
 
 if typing.TYPE_CHECKING:
@@ -68,14 +68,22 @@ def _simstate_to_atomicdata_batch(
             .expand(n_systems, -1, -1)
         )
 
-    pbc = sim_state.pbc.bool()  # Already a tensor, shape (3,)
-    pbc = pbc.unsqueeze(0).expand(n_systems, 3)  # (n_systems, 3)
+    # torch-sim < 0.7 holds one pbc row (3,) shared by every system; torch-sim
+    # >= 0.7 holds one row per system, (n_systems, 3). Broadcast either to
+    # (n_systems, 3), copying so the batch never aliases the state's tensor.
+    pbc = (
+        torch.as_tensor(sim_state.pbc, dtype=torch.bool, device=positions.device)
+        .expand(n_systems, 3)
+        .clone()
+    )
 
     if torch.any(pbc):
-        cell_col = cell.transpose(-2, -1)  # (n_systems, 3, 3) column vectors
-        pbc_single = pbc[0] if pbc.ndim > 0 else pbc  # (3,) or bool
-        positions = pbc_wrap_batched(
-            positions, cell_col, sim_state.system_idx, pbc_single
+        # pbc_wrap_batched takes only a shared (3,) pbc before torch-sim 0.7 and
+        # only a per-system (n_systems, 3) pbc from 0.7 on. The helper it wraps
+        # takes per-system pbc and row-vector cells in every supported release,
+        # so each system is wrapped along its own periodic axes only.
+        positions, _ = pbc_wrap_batched_and_get_lattice_shifts(
+            positions, cell, sim_state.system_idx, pbc
         )
 
     natoms = n_atoms_per_system  # (n_systems,)

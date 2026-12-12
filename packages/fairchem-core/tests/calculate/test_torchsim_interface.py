@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 import torch
-from ase.build import bulk, molecule
+from ase.build import bulk, fcc111, molecule
+from ase.geometry import wrap_positions
 
 pytest.importorskip(
     "torch_sim",
@@ -332,6 +333,123 @@ def test_multiple_systems_molecules() -> None:
     assert torch.all(atomic_data.spin == 1)
     assert len(atomic_data.sid) == 3
     assert atomic_data.dataset == ["omol"] * 3
+
+
+class _StateWithPbc:
+    """
+    Stand-in for a SimState whose pbc is replaced by a given tensor.
+
+    torch-sim < 0.7 stores one (3,) pbc row shared by every system, torch-sim
+    >= 0.7 one (n_systems, 3) row per system, and each release's SimState holds
+    only its own layout. Wrapping a real state lets the conversion be tested
+    with either layout whichever torch-sim release is installed.
+    """
+
+    def __init__(self, state: ts.SimState, pbc: torch.Tensor) -> None:
+        self._state = state
+        self.pbc = pbc
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._state, name)
+
+
+def _shifted_state(systems: list, shift: list[float]) -> ts.SimState:
+    """
+    Build a float64 state of fully periodic copies of systems, then shift atoms.
+
+    torch-sim < 0.7 only builds states whose systems share one pbc, so the
+    copies are made periodic here and each test sets the pbc it needs through
+    _StateWithPbc.
+
+    Args:
+        systems: ASE Atoms to put in the state.
+        shift: Cartesian shift added to every position, to move atoms out of
+            their cells.
+
+    Returns:
+        The shifted state.
+    """
+    periodic = [atoms.copy() for atoms in systems]
+    for atoms in periodic:
+        atoms.pbc = True
+    state = ts.io.atoms_to_state(periodic, device=DEVICE, dtype=torch.float64)
+    state.positions += torch.tensor(shift, device=DEVICE, dtype=torch.float64)
+    return state
+
+
+def _ase_wrapped_positions(systems: list, shift: list[float]) -> torch.Tensor:
+    """
+    Wrap the shifted positions of each system with ASE, along its own pbc.
+
+    Args:
+        systems: ASE Atoms, each with its own cell and pbc.
+        shift: Cartesian shift added to every position before wrapping.
+
+    Returns:
+        The wrapped positions of all systems, concatenated.
+    """
+    return torch.cat(
+        [
+            torch.as_tensor(
+                wrap_positions(
+                    atoms.positions + shift, atoms.cell, pbc=atoms.pbc, eps=0
+                )
+            )
+            for atoms in systems
+        ]
+    )
+
+
+@pytest.mark.parametrize("pbc_layout", ["shared_row", "per_system"])
+def test_pbc_layouts_convert_alike(pbc_layout: str) -> None:
+    """
+    Test that a shared (3,) and a per-system (n_systems, 3) pbc give one batch.
+    """
+    systems = [
+        bulk("Si", "diamond", a=5.43),
+        bulk("Al", "fcc", a=4.05),
+        bulk("Fe", "bcc", a=2.87),
+    ]
+    shift = [3.0, 3.0, 7.0]
+    state = _shifted_state(systems, shift)
+    pbc = torch.ones(3, dtype=torch.bool, device=DEVICE)
+    if pbc_layout == "per_system":
+        pbc = pbc.expand(len(systems), 3).clone()
+
+    atomic_data = _simstate_to_atomicdata_batch(
+        _StateWithPbc(state, pbc), task_name="oc20", target_dtype=torch.float64
+    )
+
+    assert atomic_data.pbc.shape == (len(systems), 3)
+    assert torch.all(atomic_data.pbc)
+    expected = _ase_wrapped_positions(systems, shift)
+    torch.testing.assert_close(atomic_data.pos, expected.to(atomic_data.pos))
+
+
+def test_mixed_per_system_pbc() -> None:
+    """
+    Test that each system of a batch is wrapped along its own periodic axes.
+    """
+    slab = fcc111("Cu", size=(2, 2, 3), vacuum=5.0)  # pbc (T, T, F)
+    water = molecule("H2O")
+    water.center(vacuum=5.0)  # has a cell, but pbc (F, F, F)
+    systems = [bulk("Si", "diamond", a=5.43), slab, water]
+    pbc = torch.tensor(
+        [atoms.pbc.tolist() for atoms in systems], dtype=torch.bool, device=DEVICE
+    )
+    assert pbc.tolist() == [[True] * 3, [True, True, False], [False] * 3]
+    # the z shift moves slab and water atoms past their cells' top faces, so
+    # wrapping them with the first system's pbc would move them
+    shift = [3.0, 3.0, 7.0]
+    state = _shifted_state(systems, shift)
+
+    atomic_data = _simstate_to_atomicdata_batch(
+        _StateWithPbc(state, pbc), task_name="oc20", target_dtype=torch.float64
+    )
+
+    assert atomic_data.pbc.tolist() == pbc.tolist()
+    expected = _ase_wrapped_positions(systems, shift)
+    torch.testing.assert_close(atomic_data.pos, expected.to(atomic_data.pos))
 
 
 def test_batch_statistics() -> None:
