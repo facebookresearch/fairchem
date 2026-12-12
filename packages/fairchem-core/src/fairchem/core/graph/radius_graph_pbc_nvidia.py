@@ -25,17 +25,18 @@ def nvalchemiops_installed() -> bool:
     return find_spec("nvalchemiops") is not None
 
 
-# Fork safety. Observed with nvalchemi-toolkit-ops 0.4.1, warp-lang 1.17.0 and
-# torch 2.13.0+cu130 on H200 nodes (fork start method); recheck when they change.
+# Fork safety. Observed on H200 nodes with torch 2.13.0+cu130, the fork start
+# method, and nvalchemi-toolkit-ops/warp-lang 0.4.1/1.17.0, 0.5.0/1.19.0 and
+# 0.6.0/1.20.1; recheck these notes when the versions change.
 #
 # Importing nvalchemiops initializes Warp, which initializes the CUDA driver.
 # torch initializes it at its first CUDA query (torch.cuda.is_available()). CUDA
 # is not fork-safe. In a process forked from a parent with no visible GPU
-# (CUDA_VISIBLE_DEVICES="", as for CPU DataLoader workers), whichever of the two
-# libraries initializes CUDA there segfaults if only the other one did in the
-# parent: in warp.init when torch did (the first neighbor list imports
-# nvalchemiops), in dynamo while compiling the neighbor list when Warp did. With
-# both initialized in the parent, or neither, the child works. With a GPU
+# (CUDA_VISIBLE_DEVICES="", as for CPU DataLoader workers) after torch
+# initialized CUDA there, importing nvalchemiops segfaults in warp.init, with
+# every version above. The reverse order (Warp initialized in the parent, torch's
+# first CUDA query in the child) segfaulted in dynamo only with warp-lang 1.17.0.
+# With both initialized in the parent, or neither, the child works. With a GPU
 # visible to the parent, torch instead raises "Cannot re-initialize CUDA in
 # forked subprocess" in the child once it initialized CUDA in the parent.
 #
@@ -52,7 +53,7 @@ _FORK_AFTER_TORCH_CUDA = (
     "fairchem.core.graph.radius_graph_pbc_nvidia.load_nvalchemiops() in the parent, "
     "with no GPU visible to it, before it forks workers (for example from a "
     "forkserver preload), or start workers with the 'spawn' method. Observed with "
-    "nvalchemi-toolkit-ops 0.4.1, warp-lang 1.17.0 and torch 2.13."
+    "torch 2.13 and nvalchemi-toolkit-ops 0.4.1 to 0.6.0 (warp-lang 1.17.0 to 1.20.1)."
 )
 # Processes (by pid) where check_nvalchemiops_fork_safety already passed.
 _FORK_SAFE_PIDS: set[int] = set()
@@ -109,10 +110,10 @@ def load_nvalchemiops():
     forkserver for CPU DataLoader workers (preload a module that calls it): the
     workers then inherit both libraries initialized, and neither initializes CUDA
     in them, which segfaults (see the fork-safety notes in this module).
-    ``PYTORCH_NVML_BASED_CUDA_CHECK`` is ignored here, because with it torch would
-    answer from NVML without initializing CUDA, and the workers would segfault in
-    torch's first CUDA query instead. Observed with nvalchemi-toolkit-ops 0.4.1,
-    warp-lang 1.17.0 and torch 2.13.
+    ``PYTORCH_NVML_BASED_CUDA_CHECK`` is ignored here: with it torch answers from
+    NVML without initializing CUDA, which left the workers to initialize it first,
+    and with warp-lang 1.17.0 they segfaulted in torch's first CUDA query
+    (not with 1.19.0 or 1.20.1; torch 2.13).
 
     Returns:
         ``(neighbor_list, estimate_max_neighbors)`` from nvalchemiops.

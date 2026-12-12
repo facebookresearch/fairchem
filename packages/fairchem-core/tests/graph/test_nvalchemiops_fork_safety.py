@@ -136,7 +136,7 @@ def test_dftd3_imports_nvalchemiops_through_the_check(monkeypatch):
 @requires_nvalchemiops
 def test_load_nvalchemiops_initializes_torch_cuda_without_nvml_check(monkeypatch):
     # With the NVML-based check torch would not initialize CUDA, and workers forked
-    # afterwards segfault in torch's first CUDA query.
+    # afterwards segfaulted in torch's first CUDA query (warp-lang 1.17.0).
     seen = []
     monkeypatch.setenv("PYTORCH_NVML_BASED_CUDA_CHECK", "1")
     monkeypatch.setattr(
@@ -163,7 +163,8 @@ def test_forked_worker_builds_neighbor_list_without_a_cuda_driver(tmp_path):
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        # Without the check, the child segfaults in warp.init (exit code -11).
+        # Without the check, the child segfaults in warp.init (exit code -11;
+        # nvalchemi-toolkit-ops 0.4.1 to 0.6.0, warp-lang 1.17.0 to 1.20.1).
         ("torch", "0 refused"),
         ("load", "0 ok 2"),
     ],
