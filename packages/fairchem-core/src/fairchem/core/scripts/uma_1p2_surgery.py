@@ -146,10 +146,10 @@ def compare_checkpoints(stage1_path: str, stage2_path: str):
     all_match = True
     for task in ["oc20", "oc22", "oc25", "omat", "odac", "omc", "omol"]:
         calc1 = FAIRChemCalculator.from_model_checkpoint(
-            stage1_path, task_name=task, inference_settings="high-precision"
+            stage1_path, task_name=task, inference_settings="single_point"
         )
         calc2 = FAIRChemCalculator.from_model_checkpoint(
-            stage2_path, task_name=task, inference_settings="high-precision"
+            stage2_path, task_name=task, inference_settings="single_point"
         )
 
         for sys_name, atoms in systems.items():

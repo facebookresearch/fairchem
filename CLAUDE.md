@@ -209,10 +209,19 @@ Default configs in `packages/fairchem-core/configs/`. Overrides via CLI: `fairch
 ```python
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p1", device="cuda", inference_settings="single_point"
+)
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 atoms.calc = calc
 ```
+
+`inference_settings` is required (no default): `md`, `md_high_precision`,
+`single_point`, `single_point_fp64`, or `md_multigpu`, or an
+`InferenceSettings` object (`units/mlip_unit/api/inference.py`). Legacy names
+(`nitro-tf32`, `batch`, ...) map through `LEGACY_INFERENCE_SETTINGS`. No mode
+falls back to another: a request a mode cannot serve raises with the actual
+error and the list of modes (`inference_settings_error`).
 
 ## Repository Structure
 
@@ -313,15 +322,48 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   cuDNN state instead of introducing overlapping context managers.
 - Use the `tf32_context_manager` name for that policy; it controls both matmul
   precision and cuDNN TF32, so `matmul_context` is too narrow.
+- Under TF32, cuBLAS picks a TF32 tensor-core or an FP32 kernel for a small GEMM
+  per GPU (H100/H200 and GB300 differ), so TF32 numerics differ by GPU. Keep a
+  small GEMM whose rounding the model amplifies, such as the ones that build the
+  edge rotations, in `nn.matmul.fp32_matmul`.
 - Training FLOPs profiling invokes the model from `on_train_start`; scoped
   execution settings must cover profiling as well as train/eval step methods.
 
-## Optimal Efficiency with UMA Nitro
+## UMA Nitro
 
-- Nitro's edge buffers hold the edge count measured on the first evaluation times
-  `EDGE_MARGIN` (`UMA_NITRO_EDGE_MARGIN`, default 1.30, in
-  `models/uma/uma_nitro/_inference.py`). A capacity overflow discards the cached
-  graph, remeasures and retries, which is slow. For optimal speed, this parameter needs to be tuned. Attempt tuning of this parameter for any inference speed benchmark of any UMA model that supports nitro.
+- Nitro serves the `md` (TF32) and `md_high_precision` (FP32) modes for
+  uma-s-1p2p1 and its two fine-tunes (`uma_nitro.NITRO_CHECKPOINTS`) on the
+  GPUs listed in `uma_nitro.NITRO_VARIANTS` (GB300, GB200, H200, H100 and
+  A100, TF32 and FP32), each validated with the regression suite. A variant
+  file is named by the CUDA architecture it targets: `sm100` (tuned on GB300,
+  also runs GB200), `sm90` (tuned on H200, also runs H100 SXM and NVL) and
+  `sm80` (A100). `uma_nitro.BORROWED_SMS` requires H100's and GB200's 132 and
+  152 SMs, the counts their files were tuned at. Add a GPU to
+  `NITRO_VARIANTS` only after it passes the regression suite.
+- Modes: `md` is `md_multigpu` plus `nitro=True`, and `md_high_precision` is
+  `inference_settings_high_precision()` plus `nitro=True`. Every other request
+  (another GPU or checkpoint, a batch, another system than the first call's)
+  raises `UMANitroNotSupportedError` or `MergeMoleConsistencyError` with the
+  modes to choose from; nothing falls back. A variant's own predictor is marked
+  `_nitro_variant`, so a variant that hands a call to `MLIPPredictUnit.predict`
+  raises instead of running FAIRChem.
+- `activation_checkpointing=True` in either mode runs the variant's
+  chunked-edge program (`activation_checkpointing.py` in its package). Chunks
+  are cut at atom boundaries of the target-sorted edges, so each atom's sums
+  finish inside one chunk in the unchunked order; on systems large enough to
+  chunk, `md` energies match the unchunked program bitwise. A chunk keeps its
+  edge forward's outputs for the backward while a measured memory budget
+  allows and recomputes them otherwise. It runs on the fast path only
+  (deterministic algorithms raise) and without CUDA graphs, so it is for large
+  systems.
+- The `uma_nitro/_inference_<arch>_<precision>.py` files are the source of
+  record. Never edit or reformat them by hand: extract the package with
+  `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py
+  --extract`, edit it, and flatten it again. Flattening refuses internal
+  project or repository names.
+- Measure Nitro's GPU memory per process (`nvidia-smi` or
+  `torch.cuda.mem_get_info`): the GB300 TF32 variant maps its arena through the
+  CUDA driver, which `torch.cuda.max_memory_allocated` does not see.
 
 ## Cluster Validation Gotchas
 

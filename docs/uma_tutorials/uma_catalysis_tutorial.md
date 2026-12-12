@@ -168,7 +168,7 @@ for facet in ["111", "100", "110", "211"]:
 
 # Initialize the UMA-S-1P2P1 predictor
 print("\nLoading UMA-S-1P2P1 model...")
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1")
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 print("✓ Model loaded successfully!")
 ```
 

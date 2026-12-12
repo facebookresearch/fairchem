@@ -48,7 +48,9 @@ def test_relaxation(
 
     atoms.positions += np.random.normal(0, noise, atoms.positions.shape)
 
-    predictor = MLIPPredictUnit(direct_inference_checkpoint_pt, device="cpu")
+    predictor = MLIPPredictUnit(
+        direct_inference_checkpoint_pt, device="cpu", inference_settings="single_point"
+    )
     calculator = FAIRChemCalculator(predictor, task_name=task_name)
     atoms.calc = calculator
 

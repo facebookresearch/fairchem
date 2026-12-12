@@ -25,6 +25,21 @@ Loading now requires a `model_id` to be defined. UMA 1.1 (which ships without on
 
 ---
 
+## UMA Nitro: kernels for each GPU — December 2026
+
+- **UMA Nitro** now runs kernels written and verified for each supported GPU, NVIDIA GB300, H200 and A100, for `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan`. On an H200, a step of periodic Cu takes 1.4 ms at 108 atoms and 6.8 ms at 864, 3.1x and 2.7x faster than before.
+- **A100** runs Nitro at both precisions, including A100 SXM4 boards that report themselves by board number (`PG509-200`, `PG509-210`).
+- **H100** (SXM and NVL, 132 SMs) runs the H200 kernels, which pass the regression suite on an H100 SXM at both precisions; H100 PCIe has no Nitro kernels.
+- **GB200** (152 SMs) runs the GB300 kernels, which pass the regression suite on a GB200 at both precisions.
+- **`inference_settings` is now required** for `get_predict_unit`, `load_predict_unit`, `MLIPPredictUnit` and `FAIRChemCalculator.from_model_checkpoint`: there is no default mode. Choose `md` (fixed-system MD with UMA Nitro, TF32), `md_high_precision` (UMA Nitro at FP32-level accuracy), `single_point` (FP32 for individual structures, mixed batches, or very large systems), `single_point_fp64` (FP64 for numerical checks) or `md_multigpu` (fixed-system MD with TF32 over multiple GPUs). Without one, the error lists the modes. See [Choosing inference_settings](common_tasks/ase_calculator.md#choosing-inference-settings).
+- **No mode falls back to another.** A request the selected mode cannot serve (UMA Nitro on another GPU or checkpoint, a batch or a change in composition, task, charge or spin for an MD mode, a Nitro that cannot start or fails on its first call) raises with the actual error first, then the list of modes. When Nitro cannot start (a missing package, an old NVIDIA driver, no C compiler), the error includes a suggested fix.
+- **Legacy names still work** and warn once with the mode they select: `nitro` and `nitro-tf32` select `md`, `nitro-fp32` and `high-precision` select `md_high_precision`, `batch` selects `single_point`, and `multigpu` selects `md_multigpu`. `default` and `turbo` are removed. `high-precision` used to run the merged, compiled FP32 model without Nitro; pass `inference_settings_high_precision()` for those settings. See [Legacy inference settings](common_tasks/ase_calculator.md#legacy-inference-settings).
+- **GPUs without Nitro kernels** raise for `md` and `md_high_precision`: H100 PCIe, GH200, B200, B300, A30, A800, and GPUs of compute capability 8.6, 8.9 and 12.x (such as A10, L4, L40S and RTX cards). Use `md_multigpu` (TF32) or `single_point` (FP32) there, and for checkpoints Nitro does not serve (`uma-s-1p1`, `uma-m-1p1`, `uma-s-1p2`, eSEN). More GPUs will be added as Nitro is verified on them.
+- The batch server's `ModelSpec` and the torch-sim interface use `single_point`.
+- **TF32 modes (`md_multigpu` and custom settings with `tf32=True`) build the edge rotations at full FP32 precision.** Whether cuBLAS runs the small GEMMs that build the l=2 Wigner blocks and reorder the rotations on TF32 tensor cores depends on the GPU: H100 and H200 did, GB300 did not. TF32 rounding made the rotations, and the forces, jump as atoms moved, so finite-difference vibrational frequencies on H100 and H200 failed the regression suite (median error 4.7 cm⁻¹ against a 3.5 cm⁻¹ limit). They now run in FP32 on every GPU (1.1 cm⁻¹ on H200, 1.2 cm⁻¹ on GB300), with no measurable runtime cost.
+
+---
+
 ## UMA-S-1.2.1-FT-D4rev and UMA-S-1.2.1-FT-r2SCAN — October 2026
 
 :::{admonition} New models

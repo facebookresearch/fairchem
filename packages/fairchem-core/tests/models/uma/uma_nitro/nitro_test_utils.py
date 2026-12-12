@@ -4,7 +4,7 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-Shared helpers for the UMA Nitro tests.
+Shared helpers for the UMA Nitro and inference tests.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import copy
 import os
 
 import hydra
-import pytest
 import torch
 
 from fairchem.core.calculate.pretrained_mlip import (
@@ -25,7 +24,7 @@ from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     InferenceSettings,
     MLIPInferenceCheckpoint,
-    inference_settings_nitro,
+    inference_settings_md,
 )
 
 _DATASETS = {"omat": "omat", "omol": "omol"}
@@ -121,18 +120,6 @@ def model_config(model_id: str | None = "UMA-S-1.2.1", **backbone_changes) -> di
     return config
 
 
-def direct_head_model_config() -> dict:
-    """
-    A single-dataset UMA-S configuration with an unwrapped EFS head.
-    """
-    config = model_config()
-    config["backbone"]["dataset_mapping"] = {"omat": "omat"}
-    config["heads"] = {
-        "efs": {"module": "fairchem.core.models.uma.escn_md.MLP_EFS_Head"}
-    }
-    return config
-
-
 def random_checkpoint(**config_changes) -> MLIPInferenceCheckpoint:
     """
     A randomly initialized UMA-S checkpoint, as ``torch.load`` would return it.
@@ -165,29 +152,6 @@ def _loadable(config: dict) -> dict:
     return config
 
 
-def direct_head_random_checkpoint() -> MLIPInferenceCheckpoint:
-    """
-    A random single-dataset checkpoint with an unwrapped EFS head.
-    """
-    torch.manual_seed(0)
-    config = direct_head_model_config()
-    model = hydra.utils.instantiate(config)
-    state = model.state_dict()
-    return MLIPInferenceCheckpoint(
-        model_config=config,
-        model_state_dict=state,
-        ema_state_dict={
-            **{f"module.{key}": value for key, value in state.items()},
-            "n_averaged": torch.tensor(1),
-        },
-        tasks_config=[
-            {**_task("omat", "energy", "system", True), "name": "energy"},
-            {**_task("omat", "forces", "atom", False), "name": "forces"},
-            {**_task("omat", "stress", "system", False), "name": "stress"},
-        ],
-    )
-
-
 def batch(*systems):
     """
     Collate ``(atoms, task[, charge, spin])`` systems into one batch.
@@ -205,51 +169,6 @@ def batch(*systems):
     return data_list_collater(samples, otf_graph=True)
 
 
-# Settings Nitro cannot honor, and the reason its error (and the fallback
-# warning) gives.
-UNSUPPORTED_SETTINGS = [
-    ({"execution_mode": "umas_fast_gpu"}, "execution_mode"),
-    ({"execution_mode": "general"}, "execution_mode"),
-    ({"merge_mole": False}, "merge_mole=False"),
-    ({"activation_checkpointing": True}, "activation checkpointing"),
-    ({"external_graph_gen": True}, "external graph generation"),
-    ({"base_precision_dtype": torch.float64}, "float32"),
-    ({"tf32": False}, "tf32=False"),
-    ({"predict_untrained_hessian": {"omat"}}, "Hessian"),
-]
-
-
-def nitro_gpu() -> bool:
-    """
-    Whether this machine has a GPU Nitro runs on (compute capability 8.x-12.x).
-    On any other GPU, such as CI's T4s, nitro mode runs multigpu.
-    """
-    return torch.cuda.is_available() and torch.cuda.get_device_capability()[0] in (
-        8,
-        9,
-        10,
-        11,
-        12,
-    )
-
-
-# Skips tests that only make sense once Nitro itself runs.
-requires_nitro_gpu = pytest.mark.skipif(
-    not nitro_gpu(), reason="UMA Nitro runs only on compute capability 8.x-12.x"
-)
-
-# The load-time reason on any other GPU, checked before settings and the file.
-UNVALIDATED_GPU = "supports only CUDA compute capability 8.x-12.x"
-
-
-def load_time_reason(reason: str) -> str:
-    """
-    The fallback reason a GPU test should expect: ``reason`` on a Nitro GPU,
-    the GPU check's reason elsewhere.
-    """
-    return reason if nitro_gpu() else UNVALIDATED_GPU
-
-
 def checkpoint_path(pretrained_model_name: str) -> str:
     if os.path.exists(pretrained_model_name):
         return pretrained_model_name
@@ -258,9 +177,9 @@ def checkpoint_path(pretrained_model_name: str) -> str:
 
 def nitro_settings(**changes) -> InferenceSettings:
     """
-    The ``nitro`` preset with some fields changed.
+    The ``md`` mode (UMA Nitro at TF32) with some fields changed.
     """
-    settings = inference_settings_nitro()
+    settings = inference_settings_md()
     for key, value in changes.items():
         setattr(settings, key, value)
     return settings
@@ -274,13 +193,6 @@ def general_predictor(path: str, **changes) -> MLIPPredictUnit:
         merge_mole=False, compile=False, execution_mode="general", **changes
     )
     return MLIPPredictUnit(path, "cuda", inference_settings=settings)
-
-
-def task_names(predictor: MLIPPredictUnit) -> dict[str, list[str]]:
-    return {
-        dataset: sorted(task.name for task in tasks)
-        for dataset, tasks in predictor.dataset_to_tasks.items()
-    }
 
 
 def _max_abs_diff(output: dict, expected: dict, key: str) -> tuple[float, float]:

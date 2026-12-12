@@ -138,9 +138,10 @@ def test_batch_config_rejects_max_concurrent_batches():
 
 
 def test_model_spec_default_preset_has_canonical_identity():
-    # The server batches requests from different systems: the default is batch.
+    # The server batches requests from different systems: the default is
+    # single_point.
     implicit = ModelSpec("x")
-    explicit = ModelSpec("x", "batch")
+    explicit = ModelSpec("x", "single_point")
 
     assert implicit.inference_settings == explicit.inference_settings
     assert implicit.model_id == explicit.model_id
@@ -187,7 +188,7 @@ def test_model_spec_identity_covers_settings_and_canonicalizes_sets():
 
 
 def test_model_spec_rejects_unknown_preset_at_construction():
-    with pytest.raises(AssertionError, match="inference setting name"):
+    with pytest.raises(ValueError, match="Unknown inference_settings 'nonsense'"):
         ModelSpec(checkpoint="x", inference_settings="nonsense")
 
 

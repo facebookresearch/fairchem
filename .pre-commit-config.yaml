@@ -19,4 +19,6 @@ repos:
   hooks:
   - id: trailing-whitespace
   - id: check-added-large-files
+    # UMA Nitro's generated files embed their CUDA sources and plans.
+    exclude: ^packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_.*\.py$
   - id: end-of-file-fixer

@@ -11,8 +11,8 @@ MD speed in ns/day at a 1 fs timestep.
 The timing runs used one NVIDIA H200 per model. The initial force evaluation
 and 200 warm-up steps are excluded. Each result is the mean of the following
 100 steps, with CUDA synchronized around every measured step. UMA-S uses Nitro
-(its hollow marker is turbo in `fairchem-core==2.22.0`), UMA-M uses multigpu
-mode (formerly turbo), MACE and SevenNet use CuEq, OrbMol-v2 uses its compile
+(its hollow marker is turbo in `fairchem-core==2.22.0`), UMA-M uses md_multigpu
+mode (formerly multigpu and turbo), MACE and SevenNet use CuEq, OrbMol-v2 uses its compile
 option, and DPA4 uses its H200-frozen AOTInductor archive with level-2 Triton
 kernels.
 

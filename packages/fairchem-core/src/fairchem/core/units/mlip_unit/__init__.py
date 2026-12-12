@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 def load_predict_unit(
     path: str | Path,
-    inference_settings: InferenceSettings | str = "default",
+    inference_settings: InferenceSettings | str | None = None,
     overrides: dict | None = None,
     device: Literal["cuda", "cpu"] | None = None,
     atom_refs: dict | None = None,
@@ -37,13 +37,16 @@ def load_predict_unit(
 
     Args:
         path: Path to the checkpoint file
-        inference_settings: Settings for inference. "default" (the same as "nitro") runs
-            UMA Nitro for uma-s-1p2p1 on CUDA capability 8.x-12.x and "multigpu"
-            otherwise. "multigpu" is a reduced-precision mode (merge_mole + compile with
-            TF32 matrix multiplies on CUDA); "high-precision" uses merge_mole + compile
-            in full FP32. Both fall back automatically if their fixed-input contract is
-            broken. "batch" keeps MOLE unmerged for heterogeneous inputs. More advanced
-            use cases can use a custom InferenceSettings object.
+        inference_settings: The inference mode, required (there is no default):
+            "md" (fixed-system MD with UMA Nitro at TF32), "md_high_precision"
+            (fixed-system MD with UMA Nitro at FP32-level accuracy), "single_point"
+            (FP32 for individual structures, mixed batches, or very large systems,
+            with activation checkpointing to save GPU memory), "single_point_fp64"
+            (FP64 for numerical checks), or "md_multigpu" (fixed-system MD at TF32
+            over ``workers`` GPUs); or an InferenceSettings object. Without one, the
+            error lists the modes. A mode that cannot serve a request raises with the
+            actual error and the modes to choose from; modes do not fall back to one
+            another. Legacy names (e.g. "nitro-tf32", "batch") select their mode.
         overrides: Optional dictionary of settings to override default inference settings.
         device: Optional torch device to load the model onto.
         atom_refs: Optional dictionary of isolated atom reference energies.
@@ -57,11 +60,12 @@ def load_predict_unit(
         A MLIPPredictUnit instance ready for inference
     """
 
+    # First, so a missing mode is reported before anything else.
+    inference_settings = guess_inference_settings(inference_settings)
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
         logging.warning(f"device was not explicitly set, using {device=}.")
 
-    inference_settings = guess_inference_settings(inference_settings)
     if workers > 1:
         from fairchem.core.units.mlip_unit.predict import ParallelMLIPPredictUnit
 

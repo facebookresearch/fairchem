@@ -33,18 +33,23 @@ See the [installation guide](../install.md) for complete environment and access
 instructions.
 
 The checked-in configurations target a CUDA GPU. To run one on CPU, override
-both the launcher device and calculator device (CPU inference is much slower):
+the launcher device, the calculator device, and the inference mode (UMA Nitro
+needs a GPU; CPU inference is much slower):
 
 ```bash
 fairchem -c packages/fairchem-core/configs/uma/md/nvt.yaml \
-  job.device_type=CPU runner.calculator.device=cpu
+  job.device_type=CPU runner.calculator.device=cpu \
+  runner.calculator.inference_settings=single_point
 ```
 
-The examples select `inference_settings: turbo`, which enables TF32. Hardware-
-accelerated TF32 requires an NVIDIA GPU with compute capability 8.0 or newer
-(Ampere or a later architecture). On older GPUs, or when the TF32 precision
-trade-off is not appropriate, use `inference_settings="default"` in Python or
-the Hydra override `runner.calculator.inference_settings=default`.
+The examples select `inference_settings: md`, UMA Nitro with TF32 matrix
+multiplies, which runs on the GPUs Nitro supports (GB300, GB200, H200, H100,
+and A100). On other GPUs use `md_multigpu`; hardware-accelerated TF32 requires
+an NVIDIA GPU with compute capability 8.0 or newer (Ampere or a later
+architecture). For FP32 use `md_high_precision` on a GPU Nitro supports, or
+`single_point` elsewhere, in Python or with the Hydra override
+`runner.calculator.inference_settings=<mode>`. See
+[Choosing inference_settings](ase_calculator.md#choosing-inference-settings).
 
 ## Run NVT directly with ASE
 
@@ -68,7 +73,7 @@ atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (2, 2, 2)
 atoms.set_constraint(FixCom())
 
 predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", device="cuda", inference_settings="turbo"
+    "uma-s-1p2p1", device="cuda", inference_settings="md"
 )
 atoms.calc = FAIRChemCalculator(predictor, task_name="omat")
 
@@ -90,10 +95,10 @@ dyn.run(1000)
 trajectory.close()
 ```
 
-`turbo` inference is a good fit for MD because composition, task, charge, and
-spin normally remain fixed throughout a trajectory. It enables TF32 in
-addition to the compiled fast path; the hardware requirement and fallback are
-described in [Prerequisites](#prerequisites).
+`md` inference is a good fit for MD because composition, task, charge, and
+spin normally remain fixed throughout a trajectory. It runs UMA Nitro with TF32;
+the GPUs it needs and the alternatives are described in
+[Prerequisites](#prerequisites).
 
 The explicit `FixCom` constraint with `fixcm=False` follows ASE's recommended
 Langevin behavior. ASE's legacy internal `fixcm=True` correction does not
@@ -161,7 +166,7 @@ runner:
     _target_: fairchem.core.FAIRChemCalculator.from_model_checkpoint
     name_or_path: uma-s-1p2p1
     task_name: omat
-    inference_settings: turbo
+    inference_settings: md
     device: cuda
     workers: 1
   atoms:

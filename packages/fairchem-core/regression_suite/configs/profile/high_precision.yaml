@@ -1,11 +1,20 @@
-# FAIRChem's high-precision preset: merged MOLE, compiled, FP32.
+# The merged MOLE fast path in full FP32 without UMA Nitro: merged MOLE,
+# compiled, FP32. (The legacy name high-precision now selects md_high_precision,
+# which is this plus Nitro.)
 label: high-precision
-preset: high-precision
 # A merged MOLE model serves one composition, so each structure gets its own.
 predictor_scope: structure
 # umas_fast_gpu's Triton backward is not differentiable; its autograd Hessian is wrong.
 unsupported_suites: [autograd-frequencies]
 # Pinned so the backend the predictor would choose is part of the run identity.
 inference_settings:
+  _target_: fairchem.core.units.mlip_unit.api.inference.InferenceSettings
+  base_precision_dtype: float32
+  tf32: false
+  compile: true
   execution_mode: umas_fast_gpu
+  merge_mole: true
+  activation_checkpointing: false
+  external_graph_gen: false
+  internal_graph_gen_version: 2
   hessian_vmap: false

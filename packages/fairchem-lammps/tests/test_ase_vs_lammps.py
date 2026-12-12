@@ -32,7 +32,7 @@ from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
 
 def get_predict_unit_for_test(name_or_path, **kwargs):
-    kwargs.setdefault("inference_settings", "high-precision")
+    kwargs.setdefault("inference_settings", "single_point")
     return pretrained_mlip.get_predict_unit(name_or_path, **kwargs)
 
 

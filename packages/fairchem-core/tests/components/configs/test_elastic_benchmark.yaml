@@ -12,6 +12,7 @@ runner:
     _target_: fairchem.core.FAIRChemCalculator.from_model_checkpoint
     name_or_path: uma-s-1p1
     task_name: omat
+    inference_settings: single_point
   input_data:
     _target_: fairchem.core.datasets.atoms_sequence.AtomsDatasetSequence
     dataset:
