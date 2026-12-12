@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 import torch
-from ase.build import bulk, molecule
+from ase.build import bulk, fcc111, molecule
+from ase.geometry import wrap_positions
 
 pytest.importorskip(
     "torch_sim",
@@ -332,6 +333,46 @@ def test_multiple_systems_molecules() -> None:
     assert torch.all(atomic_data.spin == 1)
     assert len(atomic_data.sid) == 3
     assert atomic_data.dataset == ["omol"] * 3
+
+
+def test_mixed_pbc_systems() -> None:
+    """Test that each system of a mixed-pbc batch converts like the system alone."""
+    systems = [
+        bulk("Si", "diamond", a=5.43),
+        fcc111("Cu", size=(2, 2, 3), vacuum=5.0),  # pbc (T, T, F)
+        molecule("H2O"),  # pbc (F, F, F)
+    ]
+    single_states = [
+        ts.io.atoms_to_state([atoms], device=DEVICE, dtype=DTYPE) for atoms in systems
+    ]
+    state = ts.io.atoms_to_state(systems, device=DEVICE, dtype=DTYPE)
+    # move atoms out of their cells so wrapping must follow each system's own pbc
+    shift = torch.tensor([3.0, 3.0, 7.0], device=DEVICE, dtype=DTYPE)
+    state.positions += shift
+
+    atomic_data = _simstate_to_atomicdata_batch(
+        state, task_name="oc20", target_dtype=DTYPE
+    )
+
+    assert atomic_data.pbc.tolist() == [[True] * 3, [True, True, False], [False] * 3]
+    atom_offset = 0
+    for sys_idx, single_state in enumerate(single_states):
+        single_state.positions += shift
+        single = _simstate_to_atomicdata_batch(
+            single_state, task_name="oc20", target_dtype=DTYPE
+        )
+        atoms = systems[sys_idx]
+        n_atoms = len(atoms)
+        batch_pos = atomic_data.pos[atom_offset : atom_offset + n_atoms]
+        torch.testing.assert_close(atomic_data.pbc[sys_idx], single.pbc[0])
+        torch.testing.assert_close(batch_pos, single.pos)
+        # batch and single agree even if pbc is ignored, so also compare with ASE
+        # wrapping (as in AtomicData.from_ase), which leaves non-periodic axes alone
+        ase_pos = wrap_positions(
+            atoms.positions + shift.cpu().numpy(), atoms.cell, pbc=atoms.pbc, eps=0
+        )
+        torch.testing.assert_close(batch_pos, torch.tensor(ase_pos).to(batch_pos))
+        atom_offset += n_atoms
 
 
 def test_batch_statistics() -> None:
