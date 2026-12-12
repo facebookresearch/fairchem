@@ -397,6 +397,9 @@ class AtomicData:
             if external_graph_method == ExternalGraphMethod.PYMATGEN:
                 split_idx_dist = get_neighbors_pymatgen(atoms, radius, max_neigh)
             elif external_graph_method == ExternalGraphMethod.NVIDIA:
+                # Often runs in forked DataLoader workers, where the first call
+                # imports nvalchemiops (Warp): see load_nvalchemiops in
+                # fairchem.core.graph.radius_graph_pbc_nvidia.
                 split_idx_dist = get_neighbors_nvidia_atoms(atoms, radius, max_neigh)
             else:
                 raise ValueError(

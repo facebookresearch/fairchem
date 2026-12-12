@@ -8,6 +8,8 @@ LICENSE file in the root directory of this source tree.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 from importlib.util import find_spec
 
 import numpy as np
@@ -21,6 +23,117 @@ def nvalchemiops_installed() -> bool:
     # Importing nvalchemiops initializes warp and defines hundreds of kernels, which
     # takes over a second, so only check that it is installed and import it lazily.
     return find_spec("nvalchemiops") is not None
+
+
+# Fork safety. Observed with nvalchemi-toolkit-ops 0.4.1, warp-lang 1.17.0 and
+# torch 2.13.0+cu130 on H200 nodes (fork start method); recheck when they change.
+#
+# Importing nvalchemiops initializes Warp, which initializes the CUDA driver.
+# torch initializes it at its first CUDA query (torch.cuda.is_available()). CUDA
+# is not fork-safe. In a process forked from a parent with no visible GPU
+# (CUDA_VISIBLE_DEVICES="", as for CPU DataLoader workers), whichever of the two
+# libraries initializes CUDA there segfaults if only the other one did in the
+# parent: in warp.init when torch did (the first neighbor list imports
+# nvalchemiops), in dynamo while compiling the neighbor list when Warp did. With
+# both initialized in the parent, or neither, the child works. With a GPU
+# visible to the parent, torch instead raises "Cannot re-initialize CUDA in
+# forked subprocess" in the child once it initialized CUDA in the parent.
+#
+# Since nvalchemiops became a lazy import (#2286, fairchem-core 2.26), Warp
+# initializes in whichever process builds the first neighbor list, often a
+# forked DataLoader worker. A process that forks workers should therefore call
+# load_nvalchemiops() first; every import of nvalchemiops in fairchem goes through
+# check_nvalchemiops_fork_safety(), which raises instead of segfaulting.
+_FORK_AFTER_TORCH_CUDA = (
+    "Refusing to import nvalchemiops in a process forked after torch initialized "
+    "CUDA in its parent. Importing it initializes Warp's CUDA runtime, which "
+    "segfaults here when the parent had no visible GPU (CUDA is not fork-safe); "
+    "with a visible GPU, torch refuses CUDA in this process instead. Call "
+    "fairchem.core.graph.radius_graph_pbc_nvidia.load_nvalchemiops() in the parent, "
+    "with no GPU visible to it, before it forks workers (for example from a "
+    "forkserver preload), or start workers with the 'spawn' method. Observed with "
+    "nvalchemi-toolkit-ops 0.4.1, warp-lang 1.17.0 and torch 2.13."
+)
+# Processes (by pid) where check_nvalchemiops_fork_safety already passed.
+_FORK_SAFE_PIDS: set[int] = set()
+
+
+def _cuda_driver_loaded() -> bool:
+    """
+    Whether the CUDA driver library is mapped into this process.
+
+    Importing a CUDA build of torch maps it on a machine with an NVIDIA driver.
+    Without a driver nothing can initialize CUDA, so forked processes are safe.
+
+    Returns:
+        True if libcuda is loaded; False otherwise, or when not on Linux.
+    """
+    try:
+        with open("/proc/self/maps") as maps:
+            return any("libcuda.so" in line for line in maps)
+    except OSError:
+        return False
+
+
+def check_nvalchemiops_fork_safety() -> None:
+    """
+    Raise instead of segfaulting when importing nvalchemiops here is unsafe.
+
+    Call it before every import of nvalchemiops (``get_neighbors_nvidia`` and the
+    DFT-D3 calculator do). Nothing is checked once nvalchemiops is imported, and
+    the check runs once per process. See the fork-safety notes above
+    ``load_nvalchemiops``.
+
+    Raises:
+        RuntimeError: This process was forked after torch initialized CUDA in its
+            parent, on a machine with a CUDA driver, and has not imported
+            nvalchemiops (Warp) yet.
+    """
+    pid = os.getpid()
+    if pid in _FORK_SAFE_PIDS or "nvalchemiops" in sys.modules:
+        return
+    # torch marks a process forked after it initialized CUDA in the parent.
+    if torch.cuda._is_in_bad_fork() and _cuda_driver_loaded():
+        raise RuntimeError(_FORK_AFTER_TORCH_CUDA)
+    _FORK_SAFE_PIDS.add(pid)
+
+
+@requires(nvalchemiops_installed(), message="Requires `nvalchemiops` to be installed")
+def load_nvalchemiops():
+    """
+    Initialize CUDA in torch, then import nvalchemiops, initializing Warp.
+
+    ``get_neighbors_nvidia`` imports nvalchemiops lazily, at the first neighbor
+    list, because the import is slow. Call this instead in a process with no
+    visible GPU before it forks workers that build neighbor lists, such as a
+    forkserver for CPU DataLoader workers (preload a module that calls it): the
+    workers then inherit both libraries initialized, and neither initializes CUDA
+    in them, which segfaults (see the fork-safety notes in this module).
+    ``PYTORCH_NVML_BASED_CUDA_CHECK`` is ignored here, because with it torch would
+    answer from NVML without initializing CUDA, and the workers would segfault in
+    torch's first CUDA query instead. Observed with nvalchemi-toolkit-ops 0.4.1,
+    warp-lang 1.17.0 and torch 2.13.
+
+    Returns:
+        ``(neighbor_list, estimate_max_neighbors)`` from nvalchemiops.
+    """
+    nvml_check = os.environ.pop("PYTORCH_NVML_BASED_CUDA_CHECK", None)
+    try:
+        torch.cuda.is_available()
+    finally:
+        if nvml_check is not None:
+            os.environ["PYTORCH_NVML_BASED_CUDA_CHECK"] = nvml_check
+    return _import_neighbor_list()
+
+
+def _import_neighbor_list():
+    # Every nvalchemiops import must pass the fork-safety check first: importing
+    # it initializes Warp's CUDA runtime (see the notes above).
+    check_nvalchemiops_fork_safety()
+    from nvalchemiops.torch.neighbors import neighbor_list
+    from nvalchemiops.torch.neighbors.neighbor_utils import estimate_max_neighbors
+
+    return neighbor_list, estimate_max_neighbors
 
 
 @requires(nvalchemiops_installed(), message="Requires `nvalchemiops` to be installed")
@@ -60,9 +173,15 @@ def get_neighbors_nvidia(
         n_index: Neighbor atom indices (tensor, int32) - global indices if batched
         offsets: Cell offsets (tensor, int32, shape [num_edges, 3])
         distances_sq: Pairwise distances squared (tensor) accounting for PBC if distances_sq is True, otherwise None
+
+    Note:
+        The first call in a process imports nvalchemiops, which initializes Warp's
+        CUDA runtime. In processes forked from a parent that initialized CUDA, such
+        as DataLoader workers, this segfaults unless the parent called
+        ``load_nvalchemiops()`` first; the call raises a RuntimeError instead.
     """
-    from nvalchemiops.torch.neighbors import neighbor_list
-    from nvalchemiops.torch.neighbors.neighbor_utils import estimate_max_neighbors
+    # Lazy import (#2286), behind the fork-safety check: see load_nvalchemiops.
+    neighbor_list, estimate_max_neighbors = _import_neighbor_list()
 
     # Validate input shapes
     assert (
@@ -227,7 +346,9 @@ def radius_graph_pbc_nvidia(
     """NVIDIA-accelerated radius graph generation with PBC support.
 
     This function has the same interface as radius_graph_pbc and radius_graph_pbc_v2,
-    allowing it to be used as a drop-in replacement in generate_graph.
+    allowing it to be used as a drop-in replacement in generate_graph. Like
+    ``get_neighbors_nvidia``, the first call in a process imports nvalchemiops; in
+    forked workers, see ``load_nvalchemiops``.
 
     Args:
         data: Data object with pos, cell, natoms, pbc, and optionally batch attributes
@@ -292,6 +413,10 @@ def get_neighbors_nvidia_atoms(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Performs nearest neighbor search using NVIDIA nvalchemiops and returns edge index, distances,
     and cell offsets.
+
+    ``AtomicData.from_ase(..., external_graph_method="nvidia")`` calls this, often in
+    DataLoader workers. The first call in a process imports nvalchemiops; in forked
+    workers, see ``load_nvalchemiops``.
 
     Args:
         atoms: ASE Atoms object
