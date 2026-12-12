@@ -347,6 +347,15 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   modes to choose from; nothing falls back. A variant's own predictor is marked
   `_nitro_variant`, so a variant that hands a call to `MLIPPredictUnit.predict`
   raises instead of running FAIRChem.
+- `activation_checkpointing=True` in either mode runs the variant's
+  chunked-edge program (`activation_checkpointing.py` in its package). Chunks
+  are cut at atom boundaries of the target-sorted edges, so each atom's sums
+  finish inside one chunk in the unchunked order; on systems large enough to
+  chunk, `md` energies match the unchunked program bitwise. A chunk keeps its
+  edge forward's outputs for the backward while a measured memory budget
+  allows and recomputes them otherwise. It runs on the fast path only
+  (deterministic algorithms raise) and without CUDA graphs, so it is for large
+  systems.
 - The `uma_nitro/_inference_<arch>_<precision>.py` files are the source of
   record. Never edit or reformat them by hand: extract the package with
   `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py

@@ -95,7 +95,6 @@ def validate_settings(settings) -> None:
             settings.execution_mode is not None
         ),
         "merge_mole=False": not settings.merge_mole,
-        "activation checkpointing": settings.activation_checkpointing,
         "external graph generation": settings.external_graph_gen,
         "a precision other than float32": (
             settings.base_precision_dtype != torch.float32
@@ -183,7 +182,8 @@ def nitro_module(settings, path, device) -> ModuleType:
 
     Returns:
         The imported variant module; ``build_fast(path, device)`` returns its
-        predictor.
+        predictor (``implementation().build_fast(path, device,
+        activation_checkpointing=True)`` its activation-checkpointing one).
 
     Raises:
         UMANitroNotSupportedError: For settings Nitro cannot honor, a GPU and

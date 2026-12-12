@@ -11,6 +11,7 @@ the GPUs it has variants for.
 
 from __future__ import annotations
 
+import importlib
 import sys
 
 import numpy as np
@@ -478,3 +479,126 @@ def test_eager_memory_matches_arena(pretrained_model_name):
     for i, ((e_arena, f_arena), (e_eager, f_eager)) in enumerate(zip(arena, eager)):
         assert abs(e_eager - e_arena) / len(base) < 1e-7, f"structure {i}: energy"
         assert np.abs(f_eager - f_arena).max() < 1e-5, f"structure {i}: forces"
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+@pytest.mark.parametrize("keep", ["all", "some", "none"])
+def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, keep):
+    """
+    With activation_checkpointing=True every Nitro variant (GB300, GB200, H200, H100, A100) runs its chunked-edge
+    program: at 864 Cu atoms over several chunks of edges it gives the unchunked program's energy (the folds sum each
+    atom in one chunk, in the unchunked order) and its forces and stress to the fast path's run-to-run spread (on
+    A100, whose fast path is deterministic, to the re-association of conv1's node gradient over the chunks) --
+    whether the chunks keep their edge forward's outputs for the backward (all of them fit here), only some do (the
+    budget capped) or none (the full recompute).
+    """
+    plain = _predictor(pretrained_model_name, tf32=tf32)
+    ac = MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, activation_checkpointing=True),
+    )
+    ac._nitro.ac_chunk_edges = 16384
+    ac._nitro.ac_keep = keep != "none"
+    # the variant's activation_checkpointing module (the predictor's class sits in
+    # the package's root on some variants and in a submodule on others)
+    module = sys.modules[type(ac._nitro).__module__]
+    package = module.__name__
+    if not hasattr(module, "__path__"):
+        package = package.rsplit(".", 1)[0]
+    acm = importlib.import_module(package + ".activation_checkpointing")
+    atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
+    atoms.positions += np.random.default_rng(0).normal(
+        scale=0.05, size=atoms.positions.shape
+    )
+
+    def run(predictor):
+        torch.cuda.manual_seed(0)  # the same roll-angle draw
+        a = atoms.copy()
+        a.calc = FAIRChemCalculator(predictor, task_name="omat")
+        return a.get_potential_energy(), a.get_forces(), a.get_stress()
+
+    previous = acm.KEEP_MAX
+    # "some": a 100 MB budget, one or two of the last block's chunks (their first part)
+    acm.KEEP_MAX = 100 << 20 if keep == "some" else None
+    try:
+        (e0, f0, s0), (e1, f1, s1) = run(plain), run(ac)
+    finally:
+        acm.KEEP_MAX = previous
+    assert ac._nitro.ac_chunks > 1
+    info = ac._nitro.ac_keep_info
+    if keep == "none":
+        assert info is None
+    else:
+        kept = sum(sum(block.values()) for block in info["blocks"])
+        if keep == "all":  # both parts of every chunk of every block
+            assert kept == 2 * len(info["blocks"]) * ac._nitro.ac_chunks
+        else:
+            assert 0 < kept < ac._nitro.ac_chunks
+    assert abs(e1 - e0) / len(atoms) < 1e-7
+    assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
+    assert np.abs(s1 - s0).max() < 1e-5
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+@pytest.mark.parametrize("system", ["H2O", "Cu4"])
+def test_activation_checkpointing_small_systems(pretrained_model_name, tf32, system):
+    """
+    A system too small for the per-atom kernels (a molecule, a four-atom cell)
+    still gets Nitro's energy and forces with activation_checkpointing=True
+    (the sm90 TF32 predictor runs the unchunked fast program there, eagerly:
+    TF32 agreement, not bitwise; the FP32 chunked program's backward takes
+    conv1's edge-parallel kernel).
+    """
+    if system == "H2O":
+        atoms, task = molecule("H2O"), "omol"
+        atoms.info.update(charge=0, spin=1)
+    else:
+        atoms, task = bulk("Cu", "fcc", a=3.61, cubic=True), "omat"
+        atoms.positions += np.random.default_rng(0).normal(
+            scale=0.05, size=atoms.positions.shape
+        )
+
+    def run(activation_checkpointing):
+        predictor = MLIPPredictUnit(
+            checkpoint_path(pretrained_model_name),
+            "cuda",
+            inference_settings=nitro_settings(
+                tf32=tf32, activation_checkpointing=activation_checkpointing
+            ),
+        )
+        torch.cuda.manual_seed(0)  # the same roll-angle draw
+        a = atoms.copy()
+        a.info.update(atoms.info)
+        a.calc = FAIRChemCalculator(predictor, task_name=task)
+        return a.get_potential_energy(), a.get_forces()
+
+    (e0, f0), (e1, f1) = run(False), run(True)
+    assert abs(e1 - e0) / len(atoms) < (1e-4 if tf32 else 1e-6)
+    assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_activation_checkpointing_refuses_the_deterministic_path(
+    pretrained_model_name, tf32
+):
+    """
+    Activation checkpointing runs on the fast path only: with torch's
+    deterministic algorithms on, a call raises with the reason and the fix.
+    """
+    ac = MLIPPredictUnit(
+        checkpoint_path(pretrained_model_name),
+        "cuda",
+        inference_settings=nitro_settings(tf32=tf32, activation_checkpointing=True),
+    )
+    atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (2, 2, 2)
+    atoms.calc = FAIRChemCalculator(ac, task_name="omat")
+    atoms.get_potential_energy()  # the fast path serves it
+    atoms.positions[0, 0] += 0.01
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        with pytest.raises(UMANitroNotSupportedError, match="fast path only"):
+            atoms.get_potential_energy()
+    finally:
+        torch.use_deterministic_algorithms(deterministic)

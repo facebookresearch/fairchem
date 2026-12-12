@@ -343,9 +343,17 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             # and loads native libraries here: a failure on this machine is
             # reported like an unsupported request, with a suggested fix where
             # the failure is a common one.
-            self._nitro = nitro.build_fast(
-                self._inference_model_path, self._requested_device
-            )
+            if self.inference_settings.activation_checkpointing:
+                # (nitro_module admitted it: the variant's predictor runs it)
+                self._nitro = nitro.implementation().build_fast(
+                    self._inference_model_path,
+                    self._requested_device,
+                    activation_checkpointing=True,
+                )
+            else:
+                self._nitro = nitro.build_fast(
+                    self._inference_model_path, self._requested_device
+                )
         except Exception as error:
             self._nitro = None
             logging.debug("UMA Nitro could not start", exc_info=True)

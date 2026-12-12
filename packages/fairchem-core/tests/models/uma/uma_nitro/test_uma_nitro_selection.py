@@ -161,7 +161,6 @@ def test_other_checkpoints_are_not_supported(gpu):
     ("change", "reason"),
     [
         ({"merge_mole": False}, "merge_mole=False"),
-        ({"activation_checkpointing": True}, "activation checkpointing"),
         ({"external_graph_gen": True}, "external graph generation"),
         ({"predict_untrained_hessian": {"omat"}}, "Hessian"),
     ],
@@ -173,6 +172,27 @@ def test_unsupported_settings_raise(gpu, change, reason):
         setattr(settings, name, value)
     with pytest.raises(UMANitroNotSupportedError, match=reason):
         nitro_module(settings, "x.pt", "cuda")
+
+
+@pytest.mark.parametrize(
+    ("name", "sms", "arch"),
+    [
+        (GB300, 132, "sm100"),
+        ("NVIDIA GB200", 152, "sm100"),
+        ("NVIDIA H200", 132, "sm90"),
+        ("NVIDIA H100 80GB HBM3", 132, "sm90"),
+        ("NVIDIA A100-SXM4-80GB", 108, "sm80"),
+        ("NVIDIA PG509-210", 108, "sm80"),
+    ],
+)
+@pytest.mark.parametrize("precision", ["tf32", "fp32"])
+def test_activation_checkpointing_runs_on_its_files(gpu, name, sms, arch, precision):
+    gpu(name=name, sms=sms)
+    settings = inference_settings_md()
+    settings.tf32 = precision == "tf32"
+    settings.activation_checkpointing = True
+    module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
+    assert f"{arch}/{precision}" == module._VARIANT
 
 
 def test_md_high_precision_mode():
