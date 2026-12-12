@@ -398,6 +398,18 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   availability with `importlib.util.find_spec` for the `requires` condition and
   import the package inside the functions that use it.
   `packages/fairchem-core/tests/test_imports.py` fails if they are imported eagerly.
+- Lazy imports move a package's initialization into whichever process first uses
+  it, which can be a forked DataLoader worker. `nvalchemiops` initializes Warp's
+  CUDA runtime on import, and CUDA is not fork-safe: a worker forked from a parent
+  with no visible GPU, after torch initialized CUDA there, segfaults in
+  `warp.init` when it imports nvalchemiops (observed with torch 2.13 and
+  nvalchemi-toolkit-ops 0.4.1 to 0.6.0, warp-lang 1.17.0 to 1.20.1). Import
+  nvalchemiops only through
+  `fairchem.core.graph.radius_graph_pbc_nvidia` (`load_nvalchemiops`, or after
+  `check_nvalchemiops_fork_safety()`), and document the fork-safety notes there
+  when adding another lazily imported package that initializes CUDA. Only the
+  GPU tests in `packages/fairchem-core/tests/graph/test_nvalchemiops_fork_safety.py`
+  reproduce the crash.
 - `fairchem/core/__init__.py` and `fairchem/core/calculate/__init__.py` resolve
   their exports lazily through a module `__getattr__`. Every `fairchem.core.*`
   import runs the top-level `__init__`, so do not add eager imports there.
