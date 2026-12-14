@@ -148,9 +148,13 @@ def test_matches_general(pretrained_model_name, system, tf32):
         _check(output, general.predict(batch(moved_system)), tf32)
 
 
-# Each fine-tune's own task: ft-d4rev keeps uma-s-1p2p1's per-dataset head for omol;
-# ft-r2scan has a plain MLP_EFS_Head for omat, whose task names have no dataset prefix.
-FINE_TUNE_SYSTEMS = {
+# 64 radial Gaussians, no dataset embedding and no charge-balanced channels.
+ESEN = "esen-sm-conserving-all-omol"
+
+# Each checkpoint's own task: ft-d4rev keeps uma-s-1p2p1's per-dataset head for omol;
+# ft-r2scan has a plain MLP_EFS_Head for omat, whose task names have no dataset prefix;
+# eSEN-sm has omol only.
+CHECKPOINT_SYSTEMS = {
     "uma-s-1p2p1-ft-d4rev": [
         (molecule("C6H6"), "omol", 0, 1),
         (molecule("H2O"), "omol", 1, 2),
@@ -161,18 +165,23 @@ FINE_TUNE_SYSTEMS = {
         (bulk("NaCl", "rocksalt", a=5.6) * (2, 2, 2), "omat"),
         (molecule("H2O"), "omat"),
     ],
+    ESEN: [
+        (molecule("H2O"), "omol", 1, 2),
+        (molecule("CH3CH2OH"), "omol", 0, 1),
+        (Atoms("O2", positions=[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]]), "omol", 0, 3),
+    ],
 }
 
 
-@pytest.mark.pretrained("uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan")
+@pytest.mark.pretrained("uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan", ESEN)
 @pytest.mark.parametrize("tf32", PRECISIONS)
 @pytest.mark.parametrize("index", [0, 1, 2])
-def test_fine_tunes_match_general(pretrained_model_name, index, tf32):
+def test_other_checkpoints_match_general(pretrained_model_name, index, tf32):
     """
-    UMA Nitro serves uma-s-1p2p1's fine-tunes with the same kernels and agrees
-    with the general backend.
+    UMA Nitro serves uma-s-1p2p1's fine-tunes and eSEN-sm and agrees with the
+    general backend.
     """
-    system = FINE_TUNE_SYSTEMS[pretrained_model_name][index]
+    system = CHECKPOINT_SYSTEMS[pretrained_model_name][index]
     predictor = _predictor(pretrained_model_name, tf32)
     general = _reference(pretrained_model_name)
     assert _served_by_nitro(predictor, tf32)
@@ -183,6 +192,55 @@ def test_fine_tunes_match_general(pretrained_model_name, index, tf32):
         output = predictor.predict(batch(moved_system))
         assert _served_by_nitro(predictor, tf32)
         _check(output, general.predict(batch(moved_system)), tf32)
+
+
+@pytest.mark.pretrained(ESEN)
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_esen_isolated_atom_takes_its_reference(pretrained_model_name, tf32):
+    """
+    eSEN-sm has no native single atoms: an isolated atom gets its reference
+    energy, as in the other modes, and UMA Nitro serves the next system.
+    """
+    from fairchem.core import pretrained_mlip
+
+    atom = (Atoms("O", positions=[[0.0, 0.0, 0.0]]), "omol", 0, 3)
+    predictor = pretrained_mlip.get_predict_unit(
+        pretrained_model_name,
+        device="cuda",
+        inference_settings="md" if tf32 else "md_high_precision",
+    )
+    expected = pretrained_mlip.get_predict_unit(
+        pretrained_model_name, device="cuda", inference_settings="single_point"
+    ).predict(batch(atom))
+    output = predictor.predict(batch(atom))
+    assert output.keys() == expected.keys()
+    for key, value in output.items():
+        assert torch.equal(value.cpu(), expected[key].cpu()), key
+    water = (molecule("H2O"), "omol", 0, 1)
+    _check(
+        predictor.predict(batch(water)),
+        _reference(pretrained_model_name).predict(batch(water)),
+        tf32,
+    )
+    assert _served_by_nitro(predictor, tf32)
+
+
+@pytest.mark.pretrained(ESEN)
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_esen_deterministic_algorithms_raise(pretrained_model_name, tf32):
+    """
+    UMA Nitro's deterministic path reproduces uma-s-1p2p1's reference only: for
+    eSEN-sm, torch's deterministic algorithms raise.
+    """
+    predictor = _predictor(pretrained_model_name, tf32)
+    water = (molecule("H2O"), "omol", 0, 1)
+    predictor.predict(batch(water))
+    torch.use_deterministic_algorithms(True)
+    try:
+        with pytest.raises(UMANitroNotSupportedError, match="deterministic"):
+            predictor.predict(batch(water))
+    finally:
+        torch.use_deterministic_algorithms(False)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
@@ -481,20 +539,17 @@ def test_eager_memory_matches_arena(pretrained_model_name):
         assert np.abs(f_eager - f_arena).max() < 1e-5, f"structure {i}: forces"
 
 
-@pytest.mark.parametrize("tf32", PRECISIONS)
-@pytest.mark.parametrize("keep", ["all", "some", "none"])
-def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, keep):
+def _with_and_without_activation_checkpointing(name, atoms, task, tf32, keep):
     """
-    With activation_checkpointing=True every Nitro variant (GB300, GB200, H200, H100, A100) runs its chunked-edge
-    program: at 864 Cu atoms over several chunks of edges it gives the unchunked program's energy (the folds sum each
-    atom in one chunk, in the unchunked order) and its forces and stress to the fast path's run-to-run spread (on
-    A100, whose fast path is deterministic, to the re-association of conv1's node gradient over the chunks) --
-    whether the chunks keep their edge forward's outputs for the backward (all of them fit here), only some do (the
-    budget capped) or none (the full recompute).
+    One call through the unchunked program and one through the chunked-edge
+    program (16,384 edges a chunk) from the same roll-angle draw: their energy,
+    forces and stress (None without a cell), and the chunked predictor. The
+    chunks keep their edge forward's outputs for the backward ("all"), up to a
+    100 MB budget ("some"), or not at all ("none", the full recompute).
     """
-    plain = _predictor(pretrained_model_name, tf32=tf32)
+    plain = _predictor(name, tf32=tf32)
     ac = MLIPPredictUnit(
-        checkpoint_path(pretrained_model_name),
+        checkpoint_path(name),
         "cuda",
         inference_settings=nitro_settings(tf32=tf32, activation_checkpointing=True),
     )
@@ -507,37 +562,114 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
     if not hasattr(module, "__path__"):
         package = package.rsplit(".", 1)[0]
     acm = importlib.import_module(package + ".activation_checkpointing")
-    atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
-    atoms.positions += np.random.default_rng(0).normal(
-        scale=0.05, size=atoms.positions.shape
-    )
 
     def run(predictor):
         torch.cuda.manual_seed(0)  # the same roll-angle draw
         a = atoms.copy()
-        a.calc = FAIRChemCalculator(predictor, task_name="omat")
-        return a.get_potential_energy(), a.get_forces(), a.get_stress()
+        a.info.update(atoms.info)
+        a.calc = FAIRChemCalculator(predictor, task_name=task)
+        stress = a.get_stress() if a.pbc.all() else None
+        return a.get_potential_energy(), a.get_forces(), stress
 
     previous = acm.KEEP_MAX
-    # "some": a 100 MB budget, one or two of the last block's chunks (their first part)
     acm.KEEP_MAX = 100 << 20 if keep == "some" else None
     try:
-        (e0, f0, s0), (e1, f1, s1) = run(plain), run(ac)
+        return run(plain), run(ac), ac._nitro
     finally:
         acm.KEEP_MAX = previous
-    assert ac._nitro.ac_chunks > 1
-    info = ac._nitro.ac_keep_info
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+@pytest.mark.parametrize("keep", ["all", "some", "none"])
+def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, keep):
+    """
+    With activation_checkpointing=True every Nitro variant (GB300, GB200, H200, H100, A100) runs its chunked-edge
+    program: at 864 Cu atoms over several chunks of edges it gives the unchunked program's energy (the folds sum each
+    atom in one chunk, in the unchunked order) and its forces and stress to the fast path's run-to-run spread (on
+    A100, whose fast path is deterministic, to the re-association of conv1's node gradient over the chunks) --
+    whether the chunks keep their edge forward's outputs for the backward (all of them fit here), only some do (the
+    budget capped: one or two of the last block's chunks, their first part) or none (the full recompute).
+    """
+    atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
+    atoms.positions += np.random.default_rng(0).normal(
+        scale=0.05, size=atoms.positions.shape
+    )
+    (e0, f0, s0), (e1, f1, s1), nitro = _with_and_without_activation_checkpointing(
+        pretrained_model_name, atoms, "omat", tf32, keep
+    )
+    assert nitro.ac_chunks > 1
+    info = nitro.ac_keep_info
     if keep == "none":
         assert info is None
     else:
         kept = sum(sum(block.values()) for block in info["blocks"])
         if keep == "all":  # both parts of every chunk of every block
-            assert kept == 2 * len(info["blocks"]) * ac._nitro.ac_chunks
+            assert kept == 2 * len(info["blocks"]) * nitro.ac_chunks
         else:
-            assert 0 < kept < ac._nitro.ac_chunks
+            assert 0 < kept < nitro.ac_chunks
     assert abs(e1 - e0) / len(atoms) < 1e-7
     assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
     assert np.abs(s1 - s0).max() < 1e-5
+
+
+def _waters(n_side: int, cell: float | None = None) -> Atoms:
+    """n_side**3 randomly oriented waters on a 3.1 A grid, in a periodic cubic cell of this edge when given."""
+    rng = np.random.default_rng(0)
+    atoms = Atoms()
+    for i in range(n_side):
+        for j in range(n_side):
+            for k in range(n_side):
+                water = molecule("H2O")
+                water.rotate(rng.uniform(0, 360), "z")
+                water.rotate(rng.uniform(0, 360), "x")
+                water.translate(np.array([i, j, k]) * 3.1 + rng.normal(0, 0.1, 3))
+                atoms += water
+    if cell is not None:
+        atoms.set_cell([cell] * 3)
+        atoms.pbc = True
+        atoms.wrap()
+    atoms.info.update(charge=0, spin=1)
+    return atoms
+
+
+@pytest.mark.pretrained(ESEN)
+@pytest.mark.parametrize("tf32", PRECISIONS)
+@pytest.mark.parametrize(
+    ("system", "keep"),
+    [
+        ("cluster", "all"),
+        ("cluster", "some"),
+        ("cluster", "none"),
+        ("large cluster", "none"),
+        ("box", "none"),
+        ("H2O", "all"),
+    ],
+)
+def test_esen_activation_checkpointing_matches_nitro(
+    pretrained_model_name, tf32, system, keep
+):
+    """
+    eSEN-sm with activation_checkpointing=True runs the chunked-edge program and
+    agrees with the unchunked one: a 1,029-atom water cluster and a 375-atom
+    periodic water box over several chunks of edges, and one water molecule.
+    The 5,184-atom cluster is above the A100 FP32 variant's memory program
+    gate (4,096 atoms).
+    """
+    atoms = {
+        "cluster": lambda: _waters(7),
+        "large cluster": lambda: _waters(12),
+        "box": lambda: _waters(5, cell=15.5),
+        "H2O": lambda: _waters(1),
+    }[system]()
+    (e0, f0, s0), (e1, f1, s1), nitro = _with_and_without_activation_checkpointing(
+        pretrained_model_name, atoms, "omol", tf32, keep
+    )
+    if system != "H2O":
+        assert nitro.ac_chunks > 1
+    assert abs(e1 - e0) / len(atoms) < (1e-5 if tf32 else 1e-7)
+    assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
+    if s0 is not None:
+        assert np.abs(s1 - s0).max() < 1e-5
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
