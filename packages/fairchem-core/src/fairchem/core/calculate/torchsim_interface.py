@@ -68,20 +68,11 @@ def _simstate_to_atomicdata_batch(
             .expand(n_systems, -1, -1)
         )
 
-    pbc = sim_state.pbc.bool()
-    # torch-sim 0.7 holds one pbc row per system, (n_systems, 3), and its
-    # pbc_wrap_batched takes that shape; earlier releases hold one (3,) row (or a
-    # bool) shared by every system and take it as is.
-    per_system_pbc = pbc.ndim == 2
-    if not per_system_pbc:
-        pbc = pbc.unsqueeze(0).expand(n_systems, 3)  # (n_systems, 3)
+    pbc = sim_state.pbc.bool()  # (n_systems, 3)
 
     if torch.any(pbc):
         cell_col = cell.transpose(-2, -1)  # (n_systems, 3, 3) column vectors
-        wrap_pbc = pbc if per_system_pbc else pbc[0]
-        positions = pbc_wrap_batched(
-            positions, cell_col, sim_state.system_idx, wrap_pbc
-        )
+        positions = pbc_wrap_batched(positions, cell_col, sim_state.system_idx, pbc)
 
     natoms = n_atoms_per_system  # (n_systems,)
 
