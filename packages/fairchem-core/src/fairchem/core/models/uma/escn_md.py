@@ -192,11 +192,11 @@ def balance_channels_batched(
     n_channels = end_idx - start_idx
 
     # Batched extraction: [num_atoms, n_channels]
-    channels_to_balance = emb[:, 0, start_idx:end_idx]
+    channels_to_balance = emb[:, 0, start_idx:end_idx].to(torch.float64)
 
     # Batched sum: [num_systems, n_channels]
     system_sums = torch.zeros(
-        num_systems, n_channels, device=emb.device, dtype=emb.dtype
+        num_systems, n_channels, device=emb.device, dtype=torch.float64
     )
     system_sums.index_add_(0, batch, channels_to_balance)
 
@@ -205,10 +205,14 @@ def balance_channels_batched(
         system_sums = gp_utils.all_reduce_sum_with_grad(system_sums)
 
     # Batched correction: broadcast target to all channels
-    target_sums = (target - target_offset).unsqueeze(1).expand(-1, n_channels)
-    corrections = (system_sums - target_sums) / natoms.unsqueeze(1)
+    target_sums = (
+        (target.to(torch.float64) - target_offset).unsqueeze(1).expand(-1, n_channels)
+    )
+    corrections = (system_sums - target_sums) / natoms.to(torch.float64).unsqueeze(1)
 
-    out_emb[:, 0, start_idx:end_idx] = channels_to_balance - corrections[batch]
+    out_emb[:, 0, start_idx:end_idx] = (channels_to_balance - corrections[batch]).to(
+        emb.dtype
+    )
     return out_emb
 
 
