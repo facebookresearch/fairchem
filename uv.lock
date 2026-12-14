@@ -2434,7 +2434,7 @@ requires-dist = [
     { name = "syrupy", marker = "extra == 'dev'" },
     { name = "torch", specifier = "~=2.13.0" },
     { name = "torch-dftd", marker = "extra == 'docs'" },
-    { name = "torch-sim-atomistic", marker = "python_full_version >= '3.12' and extra == 'torchsim'", specifier = ">=0.6.0" },
+    { name = "torch-sim-atomistic", marker = "python_full_version >= '3.12' and extra == 'torchsim'", specifier = ">=0.7.0" },
     { name = "torchtnt" },
     { name = "tqdm" },
     { name = "umap-learn", marker = "extra == 'docs'" },
@@ -9492,7 +9492,7 @@ wheels = [
 
 [[package]]
 name = "torch-sim-atomistic"
-version = "0.6.2"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "h5py" },
@@ -9507,9 +9507,9 @@ dependencies = [
     { name = "torch", version = "2.13.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "extra == 'group-13-fairchem-core-cu132' or (extra == 'group-13-fairchem-core-cpu' and extra == 'group-13-fairchem-core-cu126') or (extra == 'group-13-fairchem-core-cpu' and extra == 'group-13-fairchem-core-cu130') or (extra == 'group-13-fairchem-core-cu126' and extra == 'group-13-fairchem-core-cu130')" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b8/aa/b1ad6dc1bfcd4ba96960abf79c31c557096039a7671ace242c39e746a99f/torch_sim_atomistic-0.6.2.tar.gz", hash = "sha256:575f58f5c02beab2ed1d1f3490fcf0963c0224227251cc48cf94f0408124cd65", size = 219520, upload-time = "2026-09-23T18:44:02.169Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/42/07/9a7d33c14261ac31a0384c7cb7519281f80eb9376486346ea3550a7897f9/torch_sim_atomistic-0.7.0.tar.gz", hash = "sha256:7b1cebe7552626c94644f32a816c97d0235f2f1078fd76c3b5e76887811b658f", size = 249201, upload-time = "2026-12-09T08:44:24.621Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8e/3e/f379b91cd0af60a5c7961eb5baf804642e04872bcf285c5d0677179dca90/torch_sim_atomistic-0.6.2-py3-none-any.whl", hash = "sha256:feeb1c70a536e29d5660d185da797051a7952bd917f27251075e3966f66c0235", size = 252387, upload-time = "2026-09-23T18:44:00.745Z" },
+    { url = "https://files.pythonhosted.org/packages/14/37/b87488fce02766feac729deb519dd76e8e8bfc2b33031ed8a678e703040e/torch_sim_atomistic-0.7.0-py3-none-any.whl", hash = "sha256:5548b95d3f6d1f7975f2766166fc66f33dd346ba0e51ae4fc7ab137dda1faed0", size = 273783, upload-time = "2026-12-09T08:44:23.172Z" },
 ]
 
 [[package]]
