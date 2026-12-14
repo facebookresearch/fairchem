@@ -218,6 +218,14 @@ def _load_dftd3_parameters(
 
 
 def _import_nvalchemiops():
+    # Importing nvalchemiops initializes Warp's CUDA runtime, which segfaults in a
+    # process forked after torch initialized CUDA in its parent: check first (see
+    # fairchem.core.graph.radius_graph_pbc_nvidia.load_nvalchemiops).
+    from fairchem.core.graph.radius_graph_pbc_nvidia import (
+        check_nvalchemiops_fork_safety,
+    )
+
+    check_nvalchemiops_fork_safety()
     try:
         from nvalchemiops.torch.interactions.dispersion import D3Parameters, dftd3
         from nvalchemiops.torch.neighbors import neighbor_list
