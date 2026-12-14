@@ -332,7 +332,8 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
 ## UMA Nitro
 
 - Nitro serves the `md` (TF32) and `md_high_precision` (FP32) modes for
-  uma-s-1p2p1 and its two fine-tunes (`uma_nitro.NITRO_CHECKPOINTS`) on the
+  uma-s-1p2p1, its two fine-tunes and esen-sm-conserving-all-omol
+  (`uma_nitro.NITRO_CHECKPOINTS`) on the
   GPUs listed in `uma_nitro.NITRO_VARIANTS` (GB300, GB200, H200, H100 and
   A100, TF32 and FP32), each validated with the regression suite. A variant
   file is named by the CUDA architecture it targets: `sm100` (tuned on GB300,
