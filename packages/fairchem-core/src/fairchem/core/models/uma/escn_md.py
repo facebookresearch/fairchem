@@ -857,7 +857,7 @@ class eSCNMDBackbone(nn.Module, MOLEInterface):
             z_target = data_dict["atomic_numbers_full"][graph_dict["edge_index"][1]]
             if self.activation_checkpoint_chunk_size is not None:
                 # Checkpointed chunks rebuild the edge features and the enveloped
-                # inverse Wigner (= W^T) per chunk, so neither stays alive.
+                # inverse Wigner from EdgeInputs, so neither stays alive.
                 del wigner_inv
                 x_edge = EdgeInputs(
                     graph_dict["edge_distance"],

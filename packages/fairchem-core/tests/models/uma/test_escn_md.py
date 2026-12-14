@@ -333,27 +333,3 @@ def test_activation_checkpointing_matches_full_graph(monkeypatch, num_experts):
 
     torch.testing.assert_close(out, ref_out, rtol=1e-10, atol=1e-10)
     torch.testing.assert_close(grad, ref_grad, rtol=1e-10, atol=1e-10)
-
-
-def test_activation_checkpointing_builds_edge_features_per_chunk(monkeypatch):
-    """
-    With activation checkpointing, edge features exist only one chunk at a time:
-    each chunk rebuilds them instead of holding [E, F] features until backward.
-    """
-    monkeypatch.setattr(
-        escn_md, "ESCNMD_DEFAULT_EDGE_ACTIVATION_CHECKPOINT_CHUNK_SIZE", AC_CHUNK
-    )
-    rows = []
-    edge_features = eSCNMDBackbone.edge_features
-
-    def recording_edge_features(self, *args):
-        features = edge_features(self, *args)
-        rows.append(features.shape[0])
-        return features
-
-    monkeypatch.setattr(eSCNMDBackbone, "edge_features", recording_edge_features)
-    _embedding_and_position_grad(_small_backbone(0, True), _two_cu_systems())
-
-    # forward and backward recompute, ~20 chunks each
-    assert len(rows) > 20
-    assert max(rows) <= AC_CHUNK

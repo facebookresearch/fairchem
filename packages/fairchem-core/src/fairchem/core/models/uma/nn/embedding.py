@@ -26,11 +26,11 @@ def scatter_add_rows_(
     out: torch.Tensor, index: torch.Tensor, src: torch.Tensor
 ) -> torch.Tensor:
     """
-    Add each row of src into the row of out selected by index, in place.
+    Same as ``out.index_add_(0, index, src)``, but backward does not keep src.
 
-    Same result as ``out.index_add_(0, index, src)``. The backward of index_add
-    keeps ``src`` alive only to read its shape. The backward of scatter_add is
-    ``grad.gather(0, index)``, so autograd keeps only a stride-0 view of index.
+    index_add's backward keeps ``src`` alive only to read its shape. The
+    backward of scatter_add is ``grad.gather(0, index)``, so autograd keeps
+    only a stride-0 view of index.
     """
     expanded = index.view(-1, *([1] * (src.dim() - 1))).expand_as(src)
     return out.scatter_add_(0, expanded, src)
@@ -42,9 +42,8 @@ class EdgeInputs:
     Per-edge state that activation-checkpointed edge chunks rebuild inputs from.
 
     A checkpoint keeps every chunk's inputs alive until backward, and each input
-    later gets a same-sized gradient. The invariant edge features
-    [E, num_distance_basis + 2 * edge_channels] and the enveloped inverse Wigner
-    [E, L, M] are cheap functions of this state, so each chunk rebuilds them.
+    later gets a same-sized gradient. The edge features and the enveloped inverse
+    Wigner are cheap functions of this state, so each chunk rebuilds them.
     """
 
     distance: torch.Tensor  # [E]
@@ -158,8 +157,7 @@ class EdgeDegreeEmbedding(torch.nn.Module):
                 wigner_inv_envelope,
             )
 
-        # The edge->node sum is linear, so it runs outside the checkpoint and each
-        # chunk recomputes only its own messages during backward.
+        # As in Edgewise.forward, only the messages are checkpointed.
         chunk = self.activation_checkpoint_chunk_size
         x_edge_chunks = x_edge.split(chunk)
         wigner_inv_chunks = (
