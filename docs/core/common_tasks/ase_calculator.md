@@ -165,8 +165,9 @@ Create a predictor in the mode that fits the work instead, for example
 
 `md` and `md_high_precision` run UMA Nitro: fused kernels written for each GPU,
 for single-system energy, force, and stress evaluation. Nitro serves
-`uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` on NVIDIA
-GB300, GB200, H200, H100 (SXM or NVL), and A100 GPUs. GB200 runs the GB300
+`uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
+`esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL),
+and A100 GPUs. GB200 runs the GB300
 kernels and H100 runs the H200 kernels. `md` uses TF32 matrix multiplies, which
 is faster; `md_high_precision` runs at FP32-level accuracy. We recommend them for
 MD and other single-system workflows such as relaxations.
