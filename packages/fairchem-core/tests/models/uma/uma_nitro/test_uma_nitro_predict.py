@@ -12,6 +12,7 @@ the GPUs it has variants for.
 from __future__ import annotations
 
 import importlib
+import logging
 import sys
 
 import numpy as np
@@ -37,6 +38,7 @@ from fairchem.core.units.mlip_unit.api.inference import (
     UMANitroNotSupportedError,
     inference_settings_help,
 )
+from fairchem.core.units.mlip_unit.predict import _REDUCED_PRECISION_WARNING
 
 
 def _gpu():
@@ -329,6 +331,30 @@ def test_a_batch_raises(pretrained_model_name, tf32):
     with pytest.raises(MergeMoleConsistencyError) as error:
         predictor.predict(batch(water, water))
     assert "one system per call, got 2" in _assert_lists_the_modes(error, tf32)
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_the_batch_server_raises(pretrained_model_name, tf32):
+    from fairchem.core.calculate import InferenceBatcher
+
+    predictor = _predictor(pretrained_model_name, tf32)
+    with pytest.raises(UMANitroNotSupportedError) as error:
+        InferenceBatcher(predictor)
+    assert "does not run behind the batch server" in _assert_lists_the_modes(
+        error, tf32
+    )
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_reduced_precision_warns_once(pretrained_model_name, tf32, caplog):
+    with caplog.at_level(logging.WARNING):
+        _predictor(pretrained_model_name, tf32)
+    warnings = [
+        record
+        for record in caplog.records
+        if record.getMessage() == _REDUCED_PRECISION_WARNING
+    ]
+    assert len(warnings) == (1 if tf32 else 0)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
