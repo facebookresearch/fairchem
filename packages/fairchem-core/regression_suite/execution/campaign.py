@@ -27,6 +27,7 @@ from regression_suite.artifacts.storage import (
     fragment_path,
     load_json,
     load_reference_manifest,
+    open_artifact,
     sealed_baseline_path,
     write_json_atomic,
 )
@@ -347,13 +348,13 @@ def _launched_manifests(artifact_dir: str | Path) -> list[dict[str, Any]]:
     ]
 
 
-def _readable_baseline(artifact_dir: str | Path) -> dict[str, Any] | None:
+def readable_baseline(path: str | Path) -> dict[str, Any] | None:
     """
-    Return a baseline's ``baseline.json``, or None when it is missing or
-    unreadable, which ``baseline_status`` reports.
+    Return the ``baseline.json`` of a baseline's run directory or sealed
+    file, or None when it is missing or unreadable.
     """
     try:
-        return load_baseline(Path(artifact_dir).expanduser() / "baseline.json")
+        return load_baseline(open_artifact(path) / "baseline.json")
     except (KeyError, OSError, ValueError):
         return None
 
@@ -366,7 +367,7 @@ def recorded_suites(artifact_dir: str | Path) -> tuple[str, ...]:
     Launches recorded before baselines could select suites ran their whole
     campaign.
     """
-    recorded = set((_readable_baseline(artifact_dir) or {}).get("suites", ()))
+    recorded = set((readable_baseline(artifact_dir) or {}).get("suites", ()))
     for manifest in _launched_manifests(artifact_dir):
         recorded.update(manifest.get("suites") or CAMPAIGN_SUITES[manifest["campaign"]])
     return tuple(suite for suite in SUITES if suite in recorded)
@@ -380,7 +381,7 @@ def _recorded_task_map(root: Path, map_tasks_to: str | None) -> str | None:
     Raises:
         CommandError: If ``map_tasks_to`` differs from the recorded mapping.
     """
-    baseline = _readable_baseline(root)
+    baseline = readable_baseline(root)
     records = [*_launched_manifests(root), *([baseline] if baseline else [])]
     if not records:
         return map_tasks_to
@@ -414,23 +415,20 @@ def baseline_status(
         for role in ROLES
     }
     baseline: dict[str, Any] = {"state": "missing"}
-    if (root / "baseline.json").exists():
-        try:
-            payload = load_baseline(root / "baseline.json")
-            baseline = {
-                "state": (
-                    "complete" if set(suites) <= set(payload["suites"]) else "partial"
-                ),
-                "baseline_id": payload["baseline_id"],
-                "checkpoint": payload["checkpoint"],
-                "seed": payload["seed"],
-                "device": payload["device"],
-                "scope": payload["scope"],
-                "map_tasks_to": payload.get("map_tasks_to"),
-                "calibration_runs": baseline_calibration_runs(payload),
-            }
-        except (KeyError, OSError, ValueError) as error:
-            baseline = {"state": "invalid", "error": str(error)}
+    payload = readable_baseline(root)
+    if payload is not None:
+        baseline = {
+            "state": "complete" if set(suites) <= set(payload["suites"]) else "partial",
+            "baseline_id": payload["baseline_id"],
+            "checkpoint": payload["checkpoint"],
+            "seed": payload["seed"],
+            "device": payload["device"],
+            "scope": payload["scope"],
+            "map_tasks_to": payload.get("map_tasks_to"),
+            "calibration_runs": baseline_calibration_runs(payload),
+        }
+    elif (root / "baseline.json").exists():
+        baseline = {"state": "invalid"}
     return {"fragments": fragments, "baseline": baseline}
 
 

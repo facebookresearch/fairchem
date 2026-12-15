@@ -55,6 +55,7 @@ from regression_suite.execution.campaign import (
     launch_candidate,
     load_candidate_launch_manifest,
     manifest_job_ids,
+    readable_baseline,
     recorded_suites,
 )
 from regression_suite.execution.executors import create_slurm_executor
@@ -267,17 +268,6 @@ def _print_launch(kind: str, directory: Path, manifest: Mapping[str, Any]) -> No
         print(f"Blocked suites (pinned to other commits): {dict(blocked)}")
 
 
-def _seals(directory: Path, suites: Sequence[str]) -> bool:
-    """
-    Return whether the baseline sealed beside ``directory`` holds ``suites``.
-    """
-    sealed = sealed_baseline_path(directory)
-    if not sealed.is_file():
-        return False
-    baseline = load_baseline(open_artifact(sealed) / "baseline.json")
-    return set(suites) <= set(baseline["suites"])
-
-
 def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
     repo_dir = checkout_root()
     checkpoint = args.checkpoint or str(settings.checkpoint)
@@ -343,7 +333,8 @@ def _baseline(args: argparse.Namespace, settings: DictConfig) -> int:
             return 0
         _wait_for_jobs(manifest_job_ids(manifest))
     # A baseline sealed by an earlier launch outlives this launch's failure.
-    if _seals(artifact_dir, manifest["suites"]):
+    sealed_suites = (readable_baseline(sealed) or {}).get("suites", ())
+    if set(manifest["suites"]) <= set(sealed_suites):
         print(f"Finalized; {sealed} is now the current baseline.")
         for report_dir in sorted((artifact_dir / "reports").glob("verification-*")):
             print(f"  {report_dir.name}: {_publication(report_dir)}")
