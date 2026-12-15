@@ -56,7 +56,7 @@ def _assert_lists_the_modes(error: pytest.ExceptionInfo, tf32: bool) -> str:
     [
         (
             lambda: ModuleNotFoundError("No module named 'cutlass'", name="cutlass"),
-            "nvidia-cutlass-dsl==4.7.1",
+            "nvidia-cutlass-dsl==4.9.0",
         ),
         (
             lambda: PermissionError(
