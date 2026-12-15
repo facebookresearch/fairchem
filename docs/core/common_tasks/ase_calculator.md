@@ -182,10 +182,10 @@ predictor = pretrained_mlip.get_predict_unit(
 
 A Nitro predictor serves the composition, task, charge, and spin of its first
 call, one system per call. Anything Nitro cannot serve raises: another checkpoint
-or GPU, the CPU, multi-worker inference with `workers > 1`, a batch, a change in
-composition, task, charge, or spin, Hessians, model `overrides`, or
-`assert_on_nans=True`. For fixed-system MD with a checkpoint Nitro does not
-serve, use `md_multigpu`.
+or GPU, the CPU, multi-worker inference with `workers > 1`, a batch or the batch
+server (`InferenceBatcher`), a change in composition, task, charge, or spin,
+Hessians, model `overrides`, or `assert_on_nans=True`. For fixed-system MD with a
+checkpoint Nitro does not serve, use `md_multigpu`.
 
 TF32 modes warn once that higher-order derivatives such as phonons are less
 accurate. Nitro compiles its kernels when a process first uses it, which takes
@@ -214,7 +214,9 @@ predictor = pretrained_mlip.get_predict_unit(
 
 `single_point_fp64` runs the general model in float64, for numerical checks such
 as finite-difference comparisons. Like `single_point` it uses activation
-checkpointing to save GPU memory. It is slower than FP32.
+checkpointing to save GPU memory. It is slower than FP32: for an 8,000-atom
+system about 1.5x on H200 and H100, but about 25x on GB300, whose FP64
+throughput is low.
 
 ```{code-cell} python3
 predictor = pretrained_mlip.get_predict_unit(

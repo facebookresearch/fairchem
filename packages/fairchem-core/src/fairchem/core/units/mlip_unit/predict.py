@@ -233,7 +233,11 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
 
         self._load_model()
         self._setup_device(device)
-        if _uses_reduced_precision(self.inference_settings, device):
+        # A UMA Nitro variant's own predictor is an MLIPPredictUnit built at the
+        # same precision, and has already warned.
+        if self._nitro is None and _uses_reduced_precision(
+            self.inference_settings, device
+        ):
             logging.warning(_REDUCED_PRECISION_WARNING)
 
         self.lazy_model_intialized = False
