@@ -223,7 +223,7 @@ def nitro_module(settings, path, device) -> ModuleType:
 # The packages UMA Nitro imports, by top-level module, and how to install them
 # (fairchem-core declares them on Linux x86_64 and aarch64).
 _PACKAGES = {
-    "cutlass": "pip install 'nvidia-cutlass-dsl==4.7.1'",
+    "cutlass": "pip install 'nvidia-cutlass-dsl==4.9.0'",
     "cuda": "pip install 'cuda-python>=12.8'",
     "tvm_ffi": "pip install 'apache-tvm-ffi>=0.1.14,<0.2'",
     "triton": "pip install triton",

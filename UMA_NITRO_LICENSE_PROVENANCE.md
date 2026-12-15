@@ -88,7 +88,7 @@ UMA Nitro directly uses:
 
 The authoritative dependency declarations live in
 [`packages/fairchem-core/pyproject.toml`](packages/fairchem-core/pyproject.toml),
-which pins `nvidia-cutlass-dsl==4.7.1` and declares `cuda-python` and
+which pins `nvidia-cutlass-dsl==4.9.0` and declares `cuda-python` and
 `apache-tvm-ffi` on Linux x86_64 and aarch64, the platforms NVIDIA publishes
 wheels for. Release builds should use compatible pinned dependencies or a lock
 file and retain all notices supplied by binary distributions.

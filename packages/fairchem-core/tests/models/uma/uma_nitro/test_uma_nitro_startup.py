@@ -30,7 +30,7 @@ from fairchem.core.models.uma.uma_nitro import (
     [
         (
             ModuleNotFoundError("No module named 'cutlass'", name="cutlass"),
-            "nvidia-cutlass-dsl==4.7.1",
+            "nvidia-cutlass-dsl==4.9.0",
         ),
         (
             ModuleNotFoundError(
