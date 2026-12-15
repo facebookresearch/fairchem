@@ -634,9 +634,8 @@ def launch_baseline(
     checkpoint, checkpoint_id = resolve_checkpoint(checkpoint, checkpoint_id)
     root = Path(artifact_dir).expanduser().resolve()
     map_tasks_to = _recorded_task_map(root, map_tasks_to)
-    chosen = SUITES if suites else CAMPAIGN_SUITES[campaign]
-    for profile, _tier in PROFILE_TIERS:
-        chosen = selected_suites(suites, profile, chosen, map_tasks_to)
+    default = SUITES if suites else CAMPAIGN_SUITES[campaign]
+    chosen = selected_suites(suites, "fp64-eager", default, map_tasks_to)
     recorded = recorded_suites(root)
     selected = tuple(suite for suite in SUITES if suite in chosen or suite in recorded)
     skipped = {
