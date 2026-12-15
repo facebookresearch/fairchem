@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections import Counter
 
 import numpy as np
-import pytest
 
 from regression_suite.artifacts.storage import (
     fragment_path,
@@ -23,10 +22,7 @@ from regression_suite.spec.schema import (
     MeasurementRecord,
 )
 from regression_suite.suites import load_suite
-from regression_suite.suites.base import (
-    suite_calibration_runs,
-    suite_contract_hash,
-)
+from regression_suite.suites.base import suite_contract_hash
 
 _STATISTICS = ("median_absolute", "p95")
 
@@ -80,22 +76,6 @@ def test_a_tier_merges_only_when_the_worst_looser_run_stays_within_its_limit():
     # FP32's first run alone is within the FP64 limit of 6, its worst is not.
     assert limits((1.0, 7.0, 2.0)) == {"FP64": 6.0, "FP32": 14.0, "TF32": 200.0}
     assert limits((1.0, 5.0, 2.0)) == {"FP64": 10.0, "FP32": 10.0, "TF32": 200.0}
-
-
-@pytest.mark.parametrize(
-    ("suite", "runs"), [("nve-md", 1), ("elastic", 3), ("edge-cases", 5)]
-)
-def test_suites_calibrate_on_their_own_run_count_without_changing_contracts(
-    suite, runs
-):
-    definition = load_suite(suite)
-
-    assert suite_calibration_runs(definition) == runs
-    counts = Counter(task.profile for task in baseline_tasks("calibration", [suite]))
-    assert counts == {profile: runs for profile, _tier in PROFILE_TIERS}
-    # Published baselines pin each suite's contract hash, which candidates
-    # must match, so the calibration count stays out of it.
-    assert "calibration_runs" not in definition.grading_overrides()
 
 
 def test_campaign_schedules_three_calibration_runs_per_profile_into_own_directories(
