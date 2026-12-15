@@ -114,7 +114,7 @@ def get_neighbors_nvidia(
     # at most buffer_max_neigh per atom, in no particular order. The buffer grows
     # below until every atom's neighbors fit, so the max neighbors filter sees
     # them all.
-    buffer_max_neigh = estimate_max_neighbors(cutoff=cutoff, safety_factor=2.0)
+    buffer_max_neigh = estimate_max_neighbors(cutoff=cutoff, atomic_density=0.4)
 
     # Small epsilon to ensure atoms at exactly cutoff distance are included
     nvidia_cutoff = cutoff + 1e-6
@@ -134,6 +134,13 @@ def get_neighbors_nvidia(
             1,
         )
         neighbor_cell = cell * cell_basis_signs.unsqueeze(-1)
+        # nvalchemi rejects singular cells, which a non-periodic system may have
+        no_cell = ~pbc.any(dim=1) & (torch.linalg.det(cell) == 0)
+        neighbor_cell = torch.where(
+            no_cell[:, None, None],
+            torch.eye(3, dtype=cell.dtype, device=device),
+            neighbor_cell,
+        )
     neighbor_pbc = None if neighbor_cell is None else pbc
 
     while True:
