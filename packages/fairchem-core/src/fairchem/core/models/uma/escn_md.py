@@ -853,29 +853,41 @@ class eSCNMDBackbone(nn.Module, MOLEInterface):
         with record_function("edge embedding"):
             dist_scaled = graph_dict["edge_distance"] / self.cutoff
             edge_envelope = self.envelope(dist_scaled).reshape(-1, 1)
-            z_source = data_dict["atomic_numbers_full"][graph_dict["edge_index"][0]]
-            z_target = data_dict["atomic_numbers_full"][graph_dict["edge_index"][1]]
-            if self.activation_checkpoint_chunk_size is not None:
+            # Without activation checkpointing this is the pre-#2424 code. Keep
+            # forward's frame size: one local fewer moved md_multigpu's kernel
+            # launches onto a CPython frame-chunk boundary (mmap+munmap per launch).
+            if self.activation_checkpoint_chunk_size is None:
+                edge_distance_embedding = self.distance_expansion(
+                    graph_dict["edge_distance"]
+                )
+                source_embedding = self.source_embedding(
+                    data_dict["atomic_numbers_full"][graph_dict["edge_index"][0]]
+                )
+                target_embedding = self.target_embedding(
+                    data_dict["atomic_numbers_full"][graph_dict["edge_index"][1]]
+                )
+                x_edge = torch.cat(
+                    (edge_distance_embedding, source_embedding, target_embedding),
+                    dim=1,
+                )
+
+                # Pre-fuse envelope into wigner_inv
+                if wigner_inv.ndim == 3:
+                    edge_envelope = edge_envelope.unsqueeze(-1)
+                wigner_inv_envelope = wigner_inv * edge_envelope
+            else:
                 # Checkpointed chunks rebuild the edge features and the enveloped
                 # inverse Wigner from EdgeInputs, so neither stays alive.
                 del wigner_inv
                 x_edge = EdgeInputs(
                     graph_dict["edge_distance"],
                     edge_envelope,
-                    z_source,
-                    z_target,
+                    data_dict["atomic_numbers_full"][graph_dict["edge_index"][0]],
+                    data_dict["atomic_numbers_full"][graph_dict["edge_index"][1]],
                     wigner,
                     self.edge_features,
                 )
                 wigner_inv_envelope = None
-            else:
-                x_edge = self.edge_features(
-                    graph_dict["edge_distance"], z_source, z_target
-                )
-                # Pre-fuse envelope into wigner_inv
-                if wigner_inv.ndim == 3:
-                    edge_envelope = edge_envelope.unsqueeze(-1)
-                wigner_inv_envelope = wigner_inv * edge_envelope
 
             x_message = self.edge_degree_embedding(
                 x_message,
