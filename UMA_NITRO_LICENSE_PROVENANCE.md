@@ -2,7 +2,8 @@
 
 This document records the source and dependency provenance of UMA Nitro, the
 generated files
-`packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_<arch>_<precision>.py`.
+`packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_inference_<arch>_<precision>.py`
+and the vendored NVIDIA kernels next to them, `_nvalchemi_models.py`.
 It is not legal advice or a complete operating-system or container SBOM.
 
 ## License summary
@@ -11,6 +12,7 @@ It is not legal advice or a complete operating-system or container SBOM.
 | --- | --- | --- |
 | FairChem and Meta-authored UMA Nitro code, CUDA C++ sources, and memory plans | [facebookresearch/fairchem](https://github.com/facebookresearch/fairchem) | MIT |
 | sm100 (GB300, GB200) TF32 grouped-GEMM and radial-MLP kernels, adapted | [Dao-AILab/quack](https://github.com/Dao-AILab/quack) (quack-kernels 0.6.5) | Apache-2.0 |
+| sm90 (H100, H200) fused radial-FC3/Wigner kernels of the experimental `NITRO_RW=1` program, vendored | [NVIDIA/nvalchemi-models](https://github.com/NVIDIA/nvalchemi-models) (commit 43a62f22) | Apache-2.0 |
 | NumPy | [numpy/numpy](https://github.com/numpy/numpy) | BSD-3-Clause |
 | PyTorch | [pytorch/pytorch](https://github.com/pytorch/pytorch) | BSD-3-Clause for the main project; binary distributions include additional notices |
 | Triton | [triton-lang/triton](https://github.com/triton-lang/triton) | MIT |
@@ -20,7 +22,8 @@ It is not legal advice or a complete operating-system or container SBOM.
 | UMA checkpoint | [facebook/UMA](https://huggingface.co/facebook/UMA) | Gated model terms, separate from FairChem's MIT license |
 
 The repository's MIT license does not relicense the adapted Apache-2.0 QuACK
-source, NVIDIA runtime packages, CUDA, or the UMA checkpoint.
+source, the vendored Apache-2.0 nvalchemi-models source, NVIDIA runtime packages,
+CUDA, or the UMA checkpoint.
 
 ## Generated files
 
@@ -70,7 +73,28 @@ and the license text is also in
 [`licenses/LICENSE.quack`](licenses/LICENSE.quack). QuACK ships no NOTICE file.
 
 The other generated files (GB300 FP32, H200 TF32 and FP32, A100 TF32 and FP32)
-contain no third-party source.
+contain no third-party source. The H200 FP32 file's experimental `NITRO_RW=1`
+program imports the vendored nvalchemi-models kernels below.
+
+## Vendored nvalchemi-models source
+
+[`_nvalchemi_models.py`](packages/fairchem-core/src/fairchem/core/models/uma/uma_nitro/_nvalchemi_models.py)
+vendors NVIDIA's fused radial-FC3/Wigner kernels for SM90 from
+[nvalchemi-models](https://github.com/NVIDIA/nvalchemi-models), pull request #3
+at commit `43a62f22af721b47ef8f5861fd908655e19c76d1` (Copyright (c) 2026 NVIDIA
+CORPORATION & AFFILIATES, Apache-2.0). It holds the definitions that the
+experimental `NITRO_RW=1` program of the H100/H200 `md_high_precision` variant
+(`_inference_sm90_fp32.py`) reaches, from 15 upstream files, one section each with
+NVIDIA's SPDX header kept. It is a plain module, not a generated one, and only
+that program imports it, at its first call. The module docstring lists each
+upstream file, the definitions each section drops, the one edit that goes beyond
+import rewiring, and the upstream commit. The whole module is licensed under the
+Apache License, Version 2.0, as its header states; the license text, with
+NVIDIA's copyright line, is in
+[`licenses/LICENSE.nvalchemi-models`](licenses/LICENSE.nvalchemi-models).
+nvalchemi-models ships no NOTICE file, and its source attributions
+(`.licenses/source-attributions.json` at that commit) name no third-party source
+for any of the vendored files.
 
 ## Runtime dependencies
 
@@ -80,11 +104,11 @@ UMA Nitro directly uses:
 - NumPy;
 - PyTorch;
 - Triton (GB300 FP32, H200 TF32, A100 TF32 and FP32);
-- CUTLASS/CuTe DSL (GB300);
+- CUTLASS/CuTe DSL (GB300, and the H100/H200 `NITRO_RW=1` program);
 - CUDA Python driver bindings, including NVRTC, which compiles the embedded
   CUDA C++ sources at first use; and
-- the Apache TVM FFI runtime (`apache-tvm-ffi`), which the GB300 CuTe kernels
-  are compiled against.
+- the Apache TVM FFI runtime (`apache-tvm-ffi`), which the CuTe kernels are
+  compiled against.
 
 The authoritative dependency declarations live in
 [`packages/fairchem-core/pyproject.toml`](packages/fairchem-core/pyproject.toml),
@@ -108,6 +132,8 @@ When redistributing this source or a binary that contains it:
 1. Preserve the FairChem MIT notice.
 2. Preserve the QuACK Apache-2.0 license and notices in
    `_inference_sm100_tf32.py` and `licenses/LICENSE.quack`.
-3. Comply separately with the licenses for CUDA, CUDA Python, CUTLASS/CuTe DSL,
+3. Preserve the nvalchemi-models Apache-2.0 license and notices in
+   `_nvalchemi_models.py` and `licenses/LICENSE.nvalchemi-models`.
+4. Comply separately with the licenses for CUDA, CUDA Python, CUTLASS/CuTe DSL,
    Apache TVM FFI, and bundled binary dependencies.
-4. Preserve and follow the applicable UMA checkpoint terms.
+5. Preserve and follow the applicable UMA checkpoint terms.
