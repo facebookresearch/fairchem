@@ -279,9 +279,7 @@ names, or else the `baseline` setting,
 `hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline`, where
 `{checkpoint}` is the name of the checkpoint (`--checkpoint-id`,
 `--checkpoint`, or the `checkpoint` setting). A reference takes one of three
-forms. Baselines calibrated on several runs per profile (schema version 9)
-are published under `v9/`, because earlier versions of the suite read only
-version 8 baselines, which stay at `regression_baselines/{checkpoint}.baseline`.
+forms.
 
 | Reference | Source |
 | --- | --- |
@@ -333,20 +331,16 @@ one file, makes it the current local baseline, publishes the three verification
 reports, and, when W&B publication is on, uploads the sealed file to W&B as a
 new version of the `<checkpoint>-baseline` artifact, aliased `latest` and with
 the baseline name.
-`--wait` blocks until finalization and exits non-zero unless the finalize
-sealed every suite of the launch. `--full` adds the NVE suite (a few hours
+`--wait` blocks until finalization and exits non-zero unless every suite of
+the launch sealed. `--full` adds the NVE suite (a few hours
 of wall time with enough GPUs),
 `--wandb` publishes to W&B, `--finalize` recomputes limits from existing
 runs (CPU only; every suite the baseline holds or an earlier launch ran stays in), and `--publish` uploads an existing sealed baseline. Rerunning
 the command resumes: completed work is never resubmitted. `--suite NAME`,
 repeatable, builds only the named suites (name `nve-md` instead of passing
 `--full`); a later launch under the same name adds suites, since a baseline
-keeps its sealed suites and those of its earlier submitted launches. A
-baseline sealed before calibration took three runs (one calibration run per
-profile, schema version 8) still grades candidates, but it cannot take more
-suites: `baseline` refuses to extend it before anything starts, so build the
-added suites into a new baseline under another `--name`. To drop a suite,
-start over under a new `--name`.
+keeps its sealed suites and those of its earlier submitted launches. To drop
+a suite, start over under a new `--name`.
 
 Baselines are named after the checkpoint and commit, so a new commit starts a
 new baseline and the same commit resumes; `--name` selects another name.
@@ -360,10 +354,6 @@ calibration runs per profile (five for `edge-cases` and one for `nve-md`)
 from the same commit and seed. Each limit scales the worst of those runs,
 because GPU nondeterminism alone moves some statistics between identical runs,
 so a limit scaled from one quiet run could fail a correct candidate by chance.
-For the same reason a baseline of a few cases often fails its own held-out
-verification on the GPU, so `fast`, `full`, and `report --verification` refuse
-smoke-scope baselines built by earlier versions of the suite, and
-`baseline --finalize` refuses to seal one.
 
 ### Fine-tuned checkpoints
 
@@ -385,21 +375,19 @@ python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
 python -m regression_suite finetune /path/to/ft.pt --head omat
 ```
 
-The head is the checkpoint's only dataset or the one `--head` names; a
-checkpoint with several datasets and no `--head` stops with their list. The
+The head is the checkpoint's only dataset or the one `--head` names. The
 command prints the head and its two steps, a `baseline` launch with
 `--map-tasks-to` set to the head and a `full` check against that baseline, then
-runs them in order. The `full` step prints the report's overviews, with one
-verdict per suite, and the report paths. `--suite`, `--name`, `--device`,
-`--wandb`, and `--dry-run` work as for `baseline`, and `--suite` also limits
-the `full` check. `--profile` selects the graded profile, and `--run-on`
+runs them in order. `--suite`, `--name`, `--device`, `--wandb`, and
+`--dry-run` work as for `baseline`, and `--suite` also limits the `full`
+check. `--profile` selects the graded profile, and `--run-on`
 defaults to `auto`, as for checks. A checkpoint file's identity is its file
 name and the first eight hex digits of its MD5, such as `ft-01e296c3`, so a
-retrained file gets its own baseline. The default baseline name is the identity, the head, and the
-commit, such as `ft-01e296c3-omat-f5facda5`, so each head gets its own
-baseline. A rerun from the same commit, or with the same `--name`, resumes the
-baseline and, once it is sealed, reuses it; a rerun from another commit builds
-a new baseline.
+retrained file gets its own baseline. The default baseline name is the
+identity, the head, and the commit, such as `ft-01e296c3-omat-f5facda5`, so
+each head gets its own baseline. A rerun from the same commit, or with the
+same `--name`, resumes the baseline and, once it is sealed, reuses it; a rerun
+from another commit builds a new baseline.
 
 The command exits non-zero when either step fails. If the baseline does not
 seal, it does not run `full`; a failing suite in `full` also fails the
@@ -423,14 +411,11 @@ with a new `--name`.
 Fine-tunes usually keep one task (an omol-only or
 omat-only head), while the suite's cases name the tasks of uma-s-1p2p1, so
 `--map-tasks-to DATASET` runs every case on one of the checkpoint's heads.
-`baseline` and `quick` stop before anything starts if the requested dataset
-has no head in the checkpoint, and the error lists the checkpoint's datasets.
 Pass the flag once, to the first `baseline` launch: later launches under the
-same name, `fast`, and `full` take the mapping from the baseline, and a later
-launch with another `--map-tasks-to` stops with an error that names the
-recorded mapping. `quick` accepts the flag too. A
-private checkpoint file needs `--checkpoint-id`; a registered fine-tune, such
-as `uma-s-1p2p1-ft-d4rev`, needs only `--checkpoint`.
+same name, `fast`, and `full` take the mapping from the baseline. `quick`
+accepts the flag too. A private checkpoint file needs `--checkpoint-id`; a
+registered fine-tune, such as `uma-s-1p2p1-ft-d4rev`, needs only
+`--checkpoint`.
 
 ```bash
 python -m regression_suite baseline --checkpoint /path/to/ft.pt \
@@ -443,39 +428,25 @@ UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
 uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
 list (see [UMA Nitro](./ase_calculator.md#uma-nitro)). To list a private file,
 append its `md5sum` line to `~/.fairchem/nitro_compatible_checkpoints.txt`.
-`finetune` then grades `nitro-tf32` on it. Nitro raises on an unlisted file,
-so its runs would fail, and `finetune` refuses it with the `md5sum` command
-before anything starts.
+`finetune` then grades `nitro-tf32` on it.
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
-baseline header and reports show it as `tasks mapped to omol`. Case IDs and
-plans keep their original tasks, as do choices tied to a case's task, such as
-predicting stress for omat cases. The suite compares each profile with FP64
-eager on the same checkpoint, never with DFT, so a crystal evaluated on an
-omol head is a numerical input, not physics. Such off-domain cases can be
-ill-conditioned, for example with near-zero phonon modes.
+baseline header and reports show it as `tasks mapped to omol`.
 
 `elastic` and `phonon-crystal` relax crystals and take second derivatives,
 and all of their cases are omat. When the mapped task is another one,
 `baseline` and `quick` skip these two suites by default and list each as
 `skipped: off-domain for omol (use --suite to run it)`, which never fails a
 command. Name a skipped suite with `--suite` to run it anyway. A baseline
-whose suites match neither the standard nor the full campaign records
-`campaign: partial`, and its header reads `partial campaign`. A default
-omol-mapped baseline, without these two suites, is one; the label names only
-its set of suites, each of which is complete.
+whose suites match neither the standard nor the full campaign, such as a
+default omol-mapped one, reads `partial campaign`; each of its suites is
+complete.
 
 `fast` and `full` apply no default skip. `full` grades every suite of the
 baseline that its profile supports, and `fast` does the same except `nve-md`,
 which it runs only when named with `--suite`. So a suite the baseline opted
 into needs no `--suite` there, and `--suite` on a check still narrows it to
-some of the baseline's suites. For example, `nitro-tf32` does not support
-`autograd-frequencies`, so it grades five of the six suites of a default
-omol-mapped baseline. To add `elastic` to a baseline, rerun `baseline` under
-the same name with `--suite elastic`, without repeating `--map-tasks-to`. If
-held-out verification fails on a suite, the baseline does not seal. The
-finalize log, under the baseline's `launches/` directory and printed by local
-runs, lists each failing check.
+some of the baseline's suites.
 
 ### Publish a baseline to Hugging Face (maintainers)
 
@@ -558,10 +529,7 @@ of 1e-10, and limits only loosen from FP64 to TF32. The absolute-error channel o
 is floored at 1e-10 times the observable's denominator floor instead, and a
 `log_ratio` observable at its own floor when that is larger. A suite can decide on other statistics with its own safety
 factor, and calibrate on its own number of runs. `nve_md` grades each gate as
-one value per system with a factor of 4, from one calibration run per profile.
-`edge-cases` calibrates on five runs per profile, because its trajectory
-volume and temperature have only three graded clusters each, so their p95 is
-about the largest of three values.
+one value per system with a factor of 4.
 Where a precision's worst calibration run stays within the limit of the next
 stricter precision, the gate cannot tell the two apart, so the stricter one
 takes the looser limit and the gate only passes or fails there. Verification
