@@ -40,7 +40,7 @@ dependencies = [
     # marker matches NVIDIA's wheels: other platforms skip these.
     "nvidia-cutlass-dsl==4.9.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "cuda-python>=12.8; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    # UMA Nitro's CuTe kernels (GB300; H100/H200 NITRO_RW) compile with --enable-tvm-ffi.
+    # UMA Nitro's CuTe kernels (GB300; H100/H200 md_high_precision) compile with --enable-tvm-ffi.
     "apache-tvm-ffi>=0.1.14,<0.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 

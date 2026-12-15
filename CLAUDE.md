@@ -357,6 +357,12 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
   allows and recomputes them otherwise. It runs on the fast path only
   (deterministic algorithms raise) and without CUDA graphs, so it is for large
   systems.
+- On H100/H200, `md_high_precision` runs uma-s-1p2p1's fast path on NVIDIA's
+  fused radial FC3-Wigner kernels (vendored in `uma_nitro/_nvalchemi_models.py`,
+  CuTe DSL), about 40% less GPU memory. Each predictor picks its program from
+  its checkpoint and settings (`radial_wigner_enabled`, uma-s-1p2p1 by MD5); the
+  fine-tunes, eSEN-sm, activation checkpointing and the deterministic path run
+  the stock program. No environment variable selects it.
 - The `uma_nitro/_inference_<arch>_<precision>.py` files are the source of
   record. Never edit or reformat them by hand: extract the package with
   `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py

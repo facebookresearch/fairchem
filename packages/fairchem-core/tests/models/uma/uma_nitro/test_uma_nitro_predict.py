@@ -539,6 +539,55 @@ def test_eager_memory_matches_arena(pretrained_model_name):
         assert np.abs(f_eager - f_arena).max() < 1e-5, f"structure {i}: forces"
 
 
+def _kernels(predictor, system) -> set[str]:
+    """The names of the CUDA kernels a predictor's call launches."""
+    atoms, task, charge, spin = (*system, 0, 0)[:4]
+    atoms = atoms.copy()
+    atoms.info.update(charge=charge, spin=spin)
+    atoms.calc = FAIRChemCalculator(predictor, task_name=task)
+    with torch.profiler.profile(
+        activities=[torch.profiler.ProfilerActivity.CUDA]
+    ) as profile:
+        atoms.get_forces()
+        torch.cuda.synchronize()
+    return {
+        event.name
+        for event in profile.events()
+        if event.device_type == torch.autograd.DeviceType.CUDA
+    }
+
+
+def _fused(kernels: set[str]) -> bool:
+    return any("RadialWigner" in name for name in kernels)
+
+
+@pytest.mark.no_sweep()
+@pytest.mark.pretrained("uma-s-1p2p1", "uma-s-1p2p1-ft-r2scan", ESEN)
+def test_md_high_precision_fuses_radial_wigner_for_uma_s_only():
+    """
+    On H100 and H200, md_high_precision runs uma-s-1p2p1 on NVIDIA's fused
+    radial FC3-Wigner kernels, while a fine-tune, eSEN-sm and an
+    activation-checkpointing predictor in the same process run without them.
+    """
+    if _variant(False) != "_inference_sm90_fp32":
+        pytest.skip("only the sm90 FP32 variant has the fused radial-Wigner kernels")
+    copper = (bulk("Cu", "fcc", a=3.61, cubic=True) * (3, 3, 3), "omat")
+    ethanol = (molecule("CH3CH2OH"), "omol", 0, 1)
+    uma = _predictor("uma-s-1p2p1", tf32=False)
+    fine_tune = _predictor("uma-s-1p2p1-ft-r2scan", tf32=False)
+    esen = _predictor(ESEN, tf32=False)
+    chunked = MLIPPredictUnit(
+        checkpoint_path("uma-s-1p2p1"),
+        "cuda",
+        inference_settings=nitro_settings(tf32=False, activation_checkpointing=True),
+    )
+    assert _fused(_kernels(uma, copper))
+    assert not _fused(_kernels(fine_tune, copper))
+    assert not _fused(_kernels(esen, ethanol))
+    assert not _fused(_kernels(chunked, copper))
+    assert _fused(_kernels(_predictor("uma-s-1p2p1", tf32=False), copper))
+
+
 def _with_and_without_activation_checkpointing(name, atoms, task, tf32, keep):
     """
     One call through the unchunked program and one through the chunked-edge
