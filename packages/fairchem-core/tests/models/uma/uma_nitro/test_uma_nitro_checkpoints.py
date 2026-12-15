@@ -4,9 +4,9 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-Which checkpoints UMA Nitro admits: the config comparison against uma-s-1p2p1,
-the admission table, and the shipped and user checkpoint lists. Fallbacks
-through the predict unit are in test_uma_nitro_fallbacks.py.
+Which fine-tunes of uma-s-1p2p1 UMA Nitro admits (``uma_nitro.admit``): the
+config comparison against uma-s-1p2p1 and the user's checkpoint list. The GPU
+test that runs a listed fine-tune is in test_uma_nitro_predict.py.
 """
 
 from __future__ import annotations
@@ -26,19 +26,17 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     checkpoint_path,
     list_checkpoint,
     model_config,
-    random_checkpoint,
 )
 
-from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
-
-pytest.importorskip("triton")
-
-from fairchem.core.models.uma.uma_nitro import UMANitroModel  # noqa: E402
-from fairchem.core.models.uma.uma_nitro._checkpoints import (  # noqa: E402
-    admit,
+from fairchem.core.models.uma.uma_nitro import admit
+from fairchem.core.models.uma.uma_nitro._checkpoints import (
     compatible_checkpoints,
     config_mismatches,
     user_list,
+)
+from fairchem.core.units.mlip_unit.api.inference import (
+    MLIPInferenceCheckpoint,
+    UMANitroNotSupportedError,
 )
 
 
@@ -79,9 +77,8 @@ _CHANGES = {
 }
 
 
-def test_complete_configs_match(nitro_random_checkpoint, nitro_direct_head_checkpoint):
-    for checkpoint in (nitro_random_checkpoint, nitro_direct_head_checkpoint):
-        assert config_mismatches(checkpoint.model_config, checkpoint.tasks_config) == []
+def test_uma_s_config_matches():
+    assert config_mismatches(model_config(), TASKS) == []
 
 
 def test_data_keys_may_change():
@@ -111,60 +108,51 @@ def test_config_change_is_a_mismatch(change, named):
     assert any(named in mismatch for mismatch in mismatches), mismatches
 
 
-@pytest.fixture(scope="module")
-def cutoff5_checkpoint():
-    return random_checkpoint(cutoff=5)
-
-
-def _save(checkpoint, path: Path) -> Path:
+def _fine_tune(path: Path, **backbone_changes) -> MLIPInferenceCheckpoint:
+    """
+    Save a checkpoint with a UMA-S config to ``path``; admission reads no
+    weights, so it has none.
+    """
+    checkpoint = MLIPInferenceCheckpoint(
+        model_config=model_config(**backbone_changes),
+        model_state_dict={},
+        ema_state_dict={},
+        tasks_config=copy.deepcopy(TASKS),
+    )
     torch.save(checkpoint, path)
-    return path
+    return checkpoint
 
 
-def test_overrides_nitro_cannot_compute_fall_back_even_if_listed(
-    nitro_random_checkpoint, tmp_path
-):
-    """
-    Admission judges the config HydraModel builds, overrides included.
-    """
-    path = _save(nitro_random_checkpoint, tmp_path / "ft.pt")
+def test_a_listed_fine_tune_is_admitted(tmp_path):
+    path = tmp_path / "ft.pt"
+    checkpoint = _fine_tune(path)
     list_checkpoint(path)
-    with pytest.raises(UMANitroNotSupportedError, match="backbone.max_neighbors=10"):
-        admit(nitro_random_checkpoint, path, {"backbone": {"max_neighbors": 10}})
+    admit(checkpoint, path)
 
 
-def test_unlisted_mismatch_falls_back_without_a_listing_hint(
-    cutoff5_checkpoint, tmp_path
-):
-    path = _save(cutoff5_checkpoint, tmp_path / "ft.pt")
+def test_a_mismatch_raises_even_if_listed(tmp_path):
+    path = tmp_path / "ft.pt"
+    checkpoint = _fine_tune(path, cutoff=5)
+    list_checkpoint(path)
     with pytest.raises(UMANitroNotSupportedError, match="backbone.cutoff=5") as error:
-        admit(cutoff5_checkpoint, path)
+        admit(checkpoint, path)
     assert "md5sum" not in str(error.value)
 
 
-def test_listed_mismatch_raises_naming_the_list(cutoff5_checkpoint, tmp_path):
-    path = _save(cutoff5_checkpoint, tmp_path / "ft.pt")
-    list_checkpoint(path)
-    with pytest.raises(ValueError, match="backbone.cutoff=5") as error:
-        admit(cutoff5_checkpoint, path)
-    assert str(user_list()) in str(error.value)
-
-
 @pytest.mark.skipif(shutil.which("md5sum") is None, reason="needs md5sum")
-def test_unlisted_match_falls_back_with_a_hint_that_lists_it(
-    nitro_random_checkpoint, tmp_path
-):
+def test_an_unlisted_fine_tune_raises_with_a_command_that_lists_it(tmp_path):
     """
     Running the printed command, from any directory, lists the checkpoint.
     """
-    path = _save(nitro_random_checkpoint, tmp_path / "my ft.pt")
+    path = tmp_path / "my ft.pt"
+    checkpoint = _fine_tune(path)
     with pytest.raises(UMANitroNotSupportedError, match="md5sum") as error:
-        admit(nitro_random_checkpoint, path)
+        admit(checkpoint, path)
     command = re.search(r"`([^`]+)`", str(error.value))[1]
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     subprocess.run(["bash", "-c", command], cwd=elsewhere, check=True)
-    admit(nitro_random_checkpoint, path)
+    admit(checkpoint, path)
 
 
 _DIGEST = "0123456789abcdef0123456789abcdef"
@@ -202,20 +190,12 @@ def test_user_list_location(monkeypatch, value, directory):
     assert user_list() == expected
 
 
-def test_model_reads_data_keys_from_overrides():
-    model = UMANitroModel.from_checkpoint(
-        random_checkpoint(), {"supports_single_atoms": False}
-    )
-    assert model.supports_single_atoms is False
-
-
 @pytest.mark.pretrained("uma-s-1p2p1", "uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan")
-def test_admits_the_released_checkpoints(pretrained_model_name):
+def test_the_released_checkpoints_match(pretrained_model_name):
     """
-    For uma-s-1p2p1 this also pins the reference config, and so what Nitro
-    admits, to the real checkpoint outside the data keys.
+    For uma-s-1p2p1 this pins the reference config, and so what Nitro admits,
+    to the real checkpoint outside the data keys.
     """
     path = checkpoint_path(pretrained_model_name)
     checkpoint = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
     assert config_mismatches(checkpoint.model_config, checkpoint.tasks_config) == []
-    admit(checkpoint, path)

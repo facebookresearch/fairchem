@@ -97,7 +97,11 @@ from regression_suite.reporting.wandb_report import (
     write_check_report,
     write_report,
 )
-from regression_suite.spec.profiles import resolve_profile
+from regression_suite.spec.profiles import (
+    build_inference_settings,
+    profile_config,
+    resolve_profile,
+)
 from regression_suite.spec.schema import (
     PROFILE_TIERS,
     CommandError,
@@ -602,17 +606,15 @@ def _head(checkpoint: str, head: str | None) -> str:
 
 def _refuse_nitro(checkpoint: str, *, cpu: bool) -> None:
     """
-    Refuse to grade ``nitro`` on the CPU or on a checkpoint UMA Nitro would not
-    admit, since its runs would then fail.
+    Refuse to grade a UMA Nitro profile on the CPU or on a checkpoint UMA Nitro
+    would not admit, since its runs would then fail.
     """
     if cpu:
         raise CommandError(
-            "nitro needs CUDA, but this baseline would run on the CPU; build it on "
-            "a GPU with --device cuda, or grade with --profile fp32"
+            "UMA Nitro needs CUDA, but this baseline would run on the CPU; build it "
+            "on a GPU with --device cuda, or grade with --profile fp32"
         )
-    # Importing the uma_nitro package loads its kernel modules, so only finetune
-    # runs with the nitro profile pay for it.
-    from fairchem.core.models.uma.uma_nitro._checkpoints import admit
+    from fairchem.core.models.uma.uma_nitro import admit
 
     path = pretrained_mlip.resolve_checkpoint(checkpoint).path
     loaded = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
@@ -637,7 +639,7 @@ def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
     selected_suites(args.suite, profile)
     head = _head(args.checkpoint, args.head)
     run_on = resolve_run_on(args.run_on)
-    if profile == "nitro":
+    if build_inference_settings(profile_config(profile), {}).nitro:
         _refuse_nitro(args.checkpoint, cpu=resolve_device(args.device, run_on) == "cpu")
     model = ["--checkpoint", args.checkpoint]
     checkpoint_id = args.checkpoint
@@ -977,7 +979,9 @@ def _parser() -> argparse.ArgumentParser:
         help=f"{_MAP_TASKS_HELP} (default: the checkpoint's only dataset)",
     )
     finetune.add_argument(
-        "--profile", default="nitro", help="profile to grade (default: nitro)"
+        "--profile",
+        default="nitro-tf32",
+        help="profile to grade (default: nitro-tf32)",
     )
     finetune.add_argument(
         "--suite",

@@ -2994,13 +2994,13 @@ grade against that.
 #### Check a fine-tune with one command
 
 `finetune` is the recommended way to check a fine-tune. It builds the
-fine-tune's baseline on one head and runs `full` for a profile, `nitro` by
-default, against it:
+fine-tune's baseline on one head and runs `full` for a profile, `nitro-tf32`
+by default, against it:
 
 ```bash
 # Print the head, the planned suites, and the two commands; start nothing:
 python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --dry-run
-# Build the baseline, then grade nitro against it:
+# Build the baseline, then grade nitro-tf32 against it:
 python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
 # Choose the head of a checkpoint file with several datasets:
 python -m regression_suite finetune /path/to/ft.pt --head omat
@@ -3028,10 +3028,10 @@ seal, it does not run `full`; a failing suite in `full` also fails the
 command. Verification compares independent GPU runs, so a correct baseline
 can still miss a limit by a small margin; if one does, rerun with a new
 `--name`, because a rerun under the same name reuses the failed runs. For
-`nitro`, the command stops before anything starts when the baseline would run
-on the CPU, since Nitro needs CUDA, or when UMA Nitro would not admit the
-checkpoint; the error names the fix, such as the `md5sum` command that lists
-an unlisted file, or `--profile fp32`.
+`nitro-tf32` and `nitro-fp32`, the command stops before anything starts when
+the baseline would run on the CPU, since Nitro needs CUDA, or when UMA Nitro
+would not admit the checkpoint; the error names the fix, such as the `md5sum`
+command that lists an unlisted file, or `--profile fp32`.
 
 `--suite` also opts in a suite that the head skips by default, such as
 `elastic` or `phonon-crystal` on an omol head. They are skipped by default
@@ -3063,12 +3063,11 @@ python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
 
 UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
 uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
-list (see [Default mode (nitro)](./ase_calculator.md#default-mode-nitro)). To
-list a private file, append its `md5sum` line to
-`~/.fairchem/nitro_compatible_checkpoints.txt`. `finetune` then grades `nitro`
-on it. An unlisted file falls back from Nitro, so its `nitro` runs would
-fail, and `finetune` refuses it with the `md5sum` command before anything
-starts.
+list (see [UMA Nitro](./ase_calculator.md#uma-nitro)). To list a private file,
+append its `md5sum` line to `~/.fairchem/nitro_compatible_checkpoints.txt`.
+`finetune` then grades `nitro-tf32` on it. Nitro raises on an unlisted file,
+so its runs would fail, and `finetune` refuses it with the `md5sum` command
+before anything starts.
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`. Case IDs and
@@ -3092,7 +3091,7 @@ its set of suites, each of which is complete.
 baseline that its profile supports, and `fast` does the same except `nve-md`,
 which it runs only when named with `--suite`. So a suite the baseline opted
 into needs no `--suite` there, and `--suite` on a check still narrows it to
-some of the baseline's suites. For example, `nitro` does not support
+some of the baseline's suites. For example, `nitro-tf32` does not support
 `autograd-frequencies`, so it grades five of the six suites of a default
 omol-mapped baseline. To add `elastic` to a baseline, rerun `baseline` under
 the same name with `--suite elastic`, without repeating `--map-tasks-to`. If
