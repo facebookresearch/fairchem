@@ -216,7 +216,10 @@ def compute_forces_and_stress(
         grad_pos, grad_cell = grads[0], grads[1]
 
     forces = torch.neg(grad_pos)
-    cell_virial = cell.mT @ grad_cell  # [B, 3, 3]
+    # cell^T @ grad_cell as products and a sum, like pos_virial: as a matmul it
+    # ran on TF32 tensor cores on A100, and the position virial cancels most of
+    # the cell virial, so that rounding dominated the stress of periodic cells.
+    cell_virial = (cell.unsqueeze(-1) * grad_cell.unsqueeze(-2)).sum(-3)  # [B, 3, 3]
 
     virial = (pos_virial + pos_virial.mT + cell_virial + cell_virial.mT) / 2
     volume = torch.det(cell).abs().unsqueeze(-1)

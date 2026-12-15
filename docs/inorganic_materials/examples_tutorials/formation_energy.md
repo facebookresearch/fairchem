@@ -82,7 +82,9 @@ result = relax_flow(
 atoms = result["atoms"]
 
 # Create an calculator using uma-s-1p2p1
-calculator = FAIRChemCalculator.from_model_checkpoint("uma-s-1p2p1", task_name="omat")
+calculator = FAIRChemCalculator.from_model_checkpoint(
+    "uma-s-1p2p1", task_name="omat", inference_settings="single_point"
+)
 
 # Now use the FormationEnergyCalculator to calculate the formation energy
 # This will now return MP-style corrected formation energies

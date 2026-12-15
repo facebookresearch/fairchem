@@ -462,3 +462,31 @@ def test_hessian_loss_parameter_gradients(vmap):
     torch.testing.assert_close(hessian, reference, rtol=1e-10, atol=1e-12)
     for gradient, expected in zip(gradients, reference_gradients):
         torch.testing.assert_close(gradient, expected, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.gpu()
+def test_stress_is_fp32_accurate_under_tf32():
+    """
+    The cell virial is not a TF32 matmul (cuBLAS ran its [3, 3] product on TF32
+    tensor cores on A100, rounding the stress to ~1e-3).
+    """
+    generator = torch.Generator(device="cuda").manual_seed(0)
+    noise = torch.randn(3, 3, device="cuda", generator=generator)
+    cell = (8 * torch.eye(3, device="cuda") + noise).unsqueeze(0)
+    pos = torch.rand(64, 3, device="cuda", generator=generator) @ cell[0]
+    batch = torch.zeros(64, dtype=torch.long, device="cuda")
+
+    def stress(pos, cell):
+        pos, cell = pos.clone().requires_grad_(), cell.clone().requires_grad_()
+        energy = (pos.sin().sum() + cell.cos().sum()).reshape(1)
+        return compute_forces_and_stress(energy, pos, cell, batch, training=False)[1]
+
+    previous = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision("high")
+    try:
+        value = stress(pos, cell)
+    finally:
+        torch.set_float32_matmul_precision(previous)
+    reference = stress(pos.double(), cell.double())
+    error = (value.double() - reference).abs().max() / reference.abs().max()
+    assert error < 1e-5

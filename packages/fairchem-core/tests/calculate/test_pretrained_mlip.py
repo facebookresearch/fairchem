@@ -23,12 +23,12 @@ import os
 import numpy.testing as npt
 import pytest
 from ase.build import bulk
+from tests.conftest import get_predict_unit_for_test
 
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.calculate import pretrained_mlip
 from fairchem.core.calculate.pretrained_mlip import pretrained_checkpoint_path_from_name
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
-from tests.conftest import get_predict_unit_for_test
 
 pytestmark = [pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")]
 
@@ -51,7 +51,9 @@ def _skip_under_path_sweep(pretrained_checkpoint):
 
 def test_get_predict_unit_by_name(pretrained_checkpoint):
     """Registered name → predictor with populated external refs."""
-    predictor = pretrained_mlip.get_predict_unit(pretrained_checkpoint, device="cpu")
+    predictor = pretrained_mlip.get_predict_unit(
+        pretrained_checkpoint, device="cpu", inference_settings="single_point"
+    )
     assert isinstance(predictor, MLIPPredictUnit)
     assert predictor.atom_refs, "atom_refs should be populated by the name branch"
     assert (
@@ -79,7 +81,9 @@ def test_name_and_path_forward_match(pretrained_checkpoint):
     travel with the .pt, so external refs don't affect ordinary energies.
     """
     checkpoint_path = pretrained_checkpoint_path_from_name(pretrained_checkpoint)
-    pu_by_name = pretrained_mlip.get_predict_unit(pretrained_checkpoint, device="cpu")
+    pu_by_name = pretrained_mlip.get_predict_unit(
+        pretrained_checkpoint, device="cpu", inference_settings="single_point"
+    )
     pu_by_path = get_predict_unit_for_test(checkpoint_path, device="cpu")
 
     atoms = bulk("Cu", "fcc", a=3.6).repeat((2, 1, 1))  # 2-atom system
@@ -100,7 +104,7 @@ def test_name_and_path_forward_match(pretrained_checkpoint):
 def test_get_predict_unit_unknown_name_raises_keyerror():
     """Bare string that's not a file and not a registered name → KeyError."""
     with pytest.raises(KeyError, match="not found"):
-        pretrained_mlip.get_predict_unit("definitely-not-a-real-model", device="cpu")
+        pretrained_mlip.get_predict_unit("definitely-not-a-real-model", "single_point")
 
 
 def test_get_predict_unit_for_test_dispatches_on_path(pretrained_checkpoint):
@@ -142,7 +146,7 @@ def test_from_model_checkpoint_path_behavior_unchanged(pretrained_checkpoint):
     """
     checkpoint_path = pretrained_checkpoint_path_from_name(pretrained_checkpoint)
     calc = FAIRChemCalculator.from_model_checkpoint(
-        checkpoint_path, task_name="omat", device="cpu"
+        checkpoint_path, "omat", "single_point", device="cpu"
     )
     assert calc.predictor.atom_refs == {}
     assert calc.predictor.form_elem_refs == {}

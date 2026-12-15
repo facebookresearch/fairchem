@@ -209,7 +209,9 @@ Default configs in `packages/fairchem-core/configs/`. Overrides via CLI: `fairch
 ```python
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p1", device="cuda", inference_settings="single_point"
+)
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 atoms.calc = calc
 ```
@@ -316,12 +318,14 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
 - Training FLOPs profiling invokes the model from `on_train_start`; scoped
   execution settings must cover profiling as well as train/eval step methods.
 
-## Optimal Efficiency with UMA Nitro
+## UMA Nitro
 
-- Nitro's edge buffers hold the edge count measured on the first evaluation times
-  `EDGE_MARGIN` (`UMA_NITRO_EDGE_MARGIN`, default 1.30, in
-  `models/uma/uma_nitro/_inference.py`). A capacity overflow discards the cached
-  graph, remeasures and retries, which is slow. For optimal speed, this parameter needs to be tuned. Attempt tuning of this parameter for any inference speed benchmark of any UMA model that supports nitro.
+- `inference_settings` is required (`md`, `md_high_precision`, `single_point`,
+  `single_point_fp64`, `md_multigpu`); no mode falls back to another.
+- The `uma_nitro/_inference_<arch>_<precision>.py` files are the source of
+  record. Never edit or reformat them by hand: extract the package with
+  `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py
+  --extract`, edit it, and flatten it again.
 
 ## Cluster Validation Gotchas
 

@@ -25,6 +25,18 @@ Loading now requires a `model_id` to be defined. UMA 1.1 (which ships without on
 
 ---
 
+## UMA Nitro for each GPU, and required inference_settings — December 2026
+
+- **UMA Nitro** runs kernels written and verified for each supported GPU, NVIDIA GB300, GB200, H200, H100 (SXM and NVL) and A100, for `uma-s-1p2p1`, its two fine-tunes and `esen-sm-conserving-all-omol`.
+- **`inference_settings` is now required**; there is no default mode. Choose `md` (UMA Nitro, TF32), `md_high_precision` (UMA Nitro, FP32), `single_point`, `single_point_fp64` or `md_multigpu`. See [Choosing inference_settings](common_tasks/ase_calculator.md#choosing-inference-settings).
+- **No mode falls back to another**: a request the mode cannot serve (another GPU or checkpoint for Nitro, a batch or a new system for an MD mode) raises with the actual error and the list of modes.
+- **Legacy names** (`nitro`, `nitro-tf32`, `nitro-fp32`, `high-precision`, `batch`, `multigpu`) select a mode and warn once; `default` is removed. See [Legacy inference settings](common_tasks/ase_calculator.md#legacy-inference-settings).
+- The batch server's `ModelSpec` and the torch-sim interface use `single_point`.
+- **Activation checkpointing**: `md` and `md_high_precision` accept `activation_checkpointing=True` for very large systems; `single_point_fp64` checkpoints activations by default, like `single_point`.
+- `md_multigpu` and custom settings with `tf32=True` build the edge rotations in FP32 on every GPU, which fixes finite-difference vibrational frequencies on H100 and H200.
+
+---
+
 ## UMA-S-1.2.1-FT-D4rev and UMA-S-1.2.1-FT-r2SCAN — October 2026
 
 :::{admonition} New models

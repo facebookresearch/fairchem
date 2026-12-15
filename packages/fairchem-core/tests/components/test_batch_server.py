@@ -187,7 +187,7 @@ def test_model_spec_identity_covers_settings_and_canonicalizes_sets():
 
 
 def test_model_spec_rejects_unknown_preset_at_construction():
-    with pytest.raises(AssertionError, match="inference setting name"):
+    with pytest.raises(ValueError, match="Unknown inference_settings 'nonsense'"):
         ModelSpec(checkpoint="x", inference_settings="nonsense")
 
 

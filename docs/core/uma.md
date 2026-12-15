@@ -92,11 +92,15 @@ Do not add dispersion to `uma-s-1p2p1-ft-d4rev`. We recommend using `uma-s-1p2p1
 from fairchem.core import DFTD3Calculator, FAIRChemCalculator, pretrained_mlip
 
 # molecules: wB97M-D4rev (dispersion is already included, do not add D3)
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1-ft-d4rev", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1-ft-d4rev", device="cuda", inference_settings="md"
+)
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
 # materials: r2SCAN + D3(BJ)
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1-ft-r2scan", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1-ft-r2scan", device="cuda", inference_settings="md"
+)
 calc = DFTD3Calculator(
     FAIRChemCalculator(predictor, task_name="omat"), functional="r2scan", device="cuda"
 )

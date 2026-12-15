@@ -30,6 +30,7 @@ import torch
 from ase import Atoms
 from ase.build import add_adsorbate, bulk, fcc100, make_supercell, molecule
 from ase.data import chemical_symbols
+from tests.conftest import get_predict_unit_for_test, seed_everywhere
 
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.common import distutils
@@ -39,6 +40,7 @@ from fairchem.core.datasets.common_structures import get_fcc_crystal_by_num_atom
 from fairchem.core.models.uma.compat import UMA_1P1_MODEL_ID
 from fairchem.core.models.uma.nn.execution_backends import UMASFastGPUBackend
 from fairchem.core.units.mlip_unit import InferenceSettings, MLIPPredictUnit
+from fairchem.core.units.mlip_unit.api.inference import MergeMoleConsistencyError
 from fairchem.core.units.mlip_unit.mlip_unit import initialize_finetuning_model
 from fairchem.core.units.mlip_unit.predict import (
     ParallelMLIPPredictUnit,
@@ -47,7 +49,6 @@ from fairchem.core.units.mlip_unit.predict import (
 from fairchem.core.units.mlip_unit.single_atom_patch import (
     single_atom_prediction_from_lookup,
 )
-from tests.conftest import get_predict_unit_for_test, seed_everywhere
 
 
 def _resolve_checkpoint_path(name_or_path: str) -> str:
@@ -161,7 +162,9 @@ def _make_omol_water_batch():
 
 def test_conservative_predict_outputs_are_detached(conserving_mole_checkpoint):
     """Conservative UMA inference must release its energy/stress autograd graph."""
-    predictor = MLIPPredictUnit(conserving_mole_checkpoint[0], device="cpu")
+    predictor = MLIPPredictUnit(
+        conserving_mole_checkpoint[0], device="cpu", inference_settings="single_point"
+    )
     assert not predictor.model.module.backbone.regress_config.direct_forces
 
     predictions = predictor.predict(_make_omol_water_batch())
@@ -174,7 +177,9 @@ def test_conservative_predict_outputs_are_detached(conserving_mole_checkpoint):
 
 def test_direct_force_predict_output_path_is_unchanged(direct_mole_checkpoint):
     """Direct-force inference continues to run under no_grad without output changes."""
-    predictor = MLIPPredictUnit(direct_mole_checkpoint[0], device="cpu")
+    predictor = MLIPPredictUnit(
+        direct_mole_checkpoint[0], device="cpu", inference_settings="single_point"
+    )
     assert predictor.model.module.backbone.regress_config.direct_forces
 
     predictions = predictor.predict(_make_omol_water_batch())
@@ -183,6 +188,46 @@ def test_direct_force_predict_output_path_is_unchanged(direct_mole_checkpoint):
     for value in predictions.values():
         assert value.grad_fn is None
         assert not value.requires_grad
+
+
+def test_a_merged_predictor_sees_an_in_place_charge_edit(conserving_mole_checkpoint):
+    """
+    A merged predictor reused on input whose charge is edited in place raises,
+    instead of answering with the MOLE coefficients merged for the old charge;
+    a fresh predictor answers for the new charge.
+    """
+    settings = InferenceSettings(merge_mole=True, compile=False)
+    predictor = MLIPPredictUnit(
+        conserving_mole_checkpoint[0], device="cpu", inference_settings=settings
+    )
+    data = _make_omol_water_batch()
+    original = predictor.predict(data)["energy"].item()
+    data.charge[0] = 1
+    with pytest.raises(MergeMoleConsistencyError, match="same composition, charge"):
+        predictor.predict(data)
+
+    fresh_predictor = MLIPPredictUnit(
+        conserving_mole_checkpoint[0], device="cpu", inference_settings=settings
+    )
+    fresh_data = _make_omol_water_batch()
+    fresh_data.charge[0] = 1
+    fresh = fresh_predictor.predict(fresh_data)["energy"].item()
+    assert fresh != pytest.approx(original, abs=1e-6)
+
+
+@pytest.mark.gpu()
+def test_a_merged_predictor_takes_gpu_resident_input(tmp_path):
+    """
+    A merged predictor's first call on CUDA-resident input runs (main raised
+    "Expected all tensors to be on the same device").
+    """
+    from tests.models.uma.uma_nitro.nitro_test_utils import batch, random_checkpoint
+
+    path = tmp_path / "random.pt"
+    torch.save(random_checkpoint(num_layers=1), path)
+    settings = InferenceSettings(merge_mole=True, compile=False)
+    predictor = MLIPPredictUnit(str(path), device="cuda", inference_settings=settings)
+    assert predictor.predict(batch((molecule("H2O"), "omol", 0, 1)).to("cuda"))
 
 
 def test_conservative_training_outputs_retain_energy_graph(conserving_mole_checkpoint):
@@ -971,7 +1016,7 @@ def test_merge_mole_with_supercell(supercell_matrix, uma_merge_mole_predict_unit
 
 @pytest.mark.gpu()
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
-def test_merge_mole_composition_change_falls_back(pretrained_checkpoint, caplog):
+def test_merge_mole_composition_change_raises(pretrained_checkpoint):
     atoms_cu = bulk("Cu", "fcc", a=3.6)
 
     settings = InferenceSettings(merge_mole=True, external_graph_gen=False)
@@ -986,11 +1031,9 @@ def test_merge_mole_composition_change_falls_back(pretrained_checkpoint, caplog)
     atoms_al = bulk("Al", "fcc", a=4.05)
     atoms_al.calc = calc
 
-    with caplog.at_level("WARNING"):
+    with pytest.raises(MergeMoleConsistencyError, match="same composition"):
         _ = atoms_al.get_potential_energy()
-    assert "fast path (merge_mole + compile) is only available" in caplog.text
-    assert predict_unit.inference_settings.merge_mole is False
-    assert predict_unit.inference_settings.compile is False
+    assert predict_unit.inference_settings.merge_mole is True
 
 
 @pytest.mark.gpu()
@@ -1101,8 +1144,8 @@ def test_merge_mole_consistent_batch(pretrained_checkpoint):
 
 @pytest.mark.gpu()
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
-def test_merge_mole_inconsistent_batch_falls_back(pretrained_checkpoint, caplog):
-    """A mixed-composition first batch permanently disables the fast path."""
+def test_merge_mole_inconsistent_batch_raises(pretrained_checkpoint):
+    """A mixed-composition first batch raises instead of falling back."""
     settings = InferenceSettings(merge_mole=True, external_graph_gen=False)
     predict_unit = get_predict_unit_for_test(
         pretrained_checkpoint, device="cuda", inference_settings=settings
@@ -1114,13 +1157,9 @@ def test_merge_mole_inconsistent_batch_falls_back(pretrained_checkpoint, caplog)
     ]
     batch = atomicdata_list_to_batch(atomic_data_list)
 
-    with caplog.at_level("WARNING"):
-        preds = predict_unit.predict(batch)
-
-    assert torch.isfinite(preds["energy"]).all()
-    assert "fast path (merge_mole + compile) is only available" in caplog.text
-    assert predict_unit.inference_settings.merge_mole is False
-    assert predict_unit.inference_settings.compile is False
+    with pytest.raises(MergeMoleConsistencyError, match="same reduced composition"):
+        predict_unit.predict(batch)
+    assert predict_unit.inference_settings.merge_mole is True
 
 
 @pytest.mark.gpu()
@@ -2052,7 +2091,7 @@ def test_execution_mode_auto_set_umas_fast_gpu(pretrained_model_name):
     """
 
     predict_unit = get_predict_unit_for_test(
-        pretrained_model_name, device="cuda", inference_settings="multigpu"
+        pretrained_model_name, device="cuda", inference_settings="md_multigpu"
     )
 
     # Verify that actual module backend is UMASFastGPUBackend when set to multigpu mode
@@ -2095,7 +2134,7 @@ def test_execution_mode_not_set_when_conditions_not_met(pretrained_model_name):
     """Test that umas_fast_gpu is not auto-selected when conditions aren't met."""
 
     predict_unit = get_predict_unit_for_test(
-        pretrained_model_name, device="cuda", inference_settings="multigpu"
+        pretrained_model_name, device="cuda", inference_settings="md_multigpu"
     )
 
     # execution_mode should remain None (not auto-set to umas_fast_gpu)
@@ -2120,7 +2159,7 @@ def test_uma_1p1_predict_unit_has_model_id():
     from fairchem.core.units.mlip_unit import load_predict_unit
 
     ckpt = pretrained_checkpoint_path_from_name("uma-s-1p1")
-    pu = load_predict_unit(ckpt, device="cpu")
+    pu = load_predict_unit(ckpt, device="cpu", inference_settings="single_point")
     assert pu.model.module.model_id == UMA_1P1_MODEL_ID
     # model_id is propagated to the backbone (drives include_self).
     assert pu.model.module.backbone.model_id == UMA_1P1_MODEL_ID
@@ -2156,7 +2195,7 @@ def test_uma_1p0_predict_unit_raises():
     if uma_1p0_path is None or not os.path.exists(uma_1p0_path):
         pytest.skip("No UMA 1.0 checkpoint available; set UMA_1P0_PATH to test.")
     with pytest.raises(RuntimeError, match="UMA 1.0"):
-        MLIPPredictUnit(uma_1p0_path, device="cpu")
+        MLIPPredictUnit(uma_1p0_path, device="cpu", inference_settings="single_point")
 
 
 # include_self (derived from model_id) — exercised on REAL trained UMA configs
@@ -2188,7 +2227,7 @@ def test_direct_mole_loaded_propagates_model_id(direct_mole_checkpoint):
     from fairchem.core.units.mlip_unit import load_predict_unit
 
     ckpt, _ = direct_mole_checkpoint
-    pu = load_predict_unit(ckpt, device="cpu")
+    pu = load_predict_unit(ckpt, device="cpu", inference_settings="single_point")
     assert pu.model.module.backbone.model_id == "UMA-S-1.2"
 
 
@@ -2202,8 +2241,12 @@ def test_model_id_drives_include_self_has_teeth(
     from fairchem.core.units.mlip_unit import load_predict_unit
 
     ckpt, _ = direct_mole_checkpoint
-    pu_true = load_predict_unit(ckpt, device="cpu", overrides={"model_id": "UMA-S-1.2"})
-    pu_false = load_predict_unit(ckpt, device="cpu", overrides={"model_id": "UMA-1.1"})
+    pu_true = load_predict_unit(
+        ckpt, "single_point", device="cpu", overrides={"model_id": "UMA-S-1.2"}
+    )
+    pu_false = load_predict_unit(
+        ckpt, "single_point", device="cpu", overrides={"model_id": "UMA-1.1"}
+    )
     assert pu_true.model.module.backbone.model_id == "UMA-S-1.2"
     assert pu_false.model.module.backbone.model_id == "UMA-1.1"
 
@@ -2218,7 +2261,7 @@ def test_direct_checkpoint_loads_after_tagging(direct_checkpoint):
     from fairchem.core.units.mlip_unit import load_predict_unit
 
     ckpt, _ = direct_checkpoint
-    pu = load_predict_unit(ckpt, device="cpu")
+    pu = load_predict_unit(ckpt, device="cpu", inference_settings="single_point")
     assert pu is not None
 
 
@@ -2239,4 +2282,4 @@ def test_untagged_checkpoint_raises(direct_mole_checkpoint, tmp_path):
     stripped = str(tmp_path / "untagged_inference.pt")
     torch.save(obj, stripped)
     with pytest.raises(RuntimeError, match="no model_id"):
-        load_predict_unit(stripped, device="cpu")
+        load_predict_unit(stripped, device="cpu", inference_settings="single_point")
