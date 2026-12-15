@@ -41,6 +41,14 @@ def _relative_error(value: torch.Tensor, reference: torch.Tensor) -> float:
     return ((value.double() - reference).abs().max() / reference.abs().max()).item()
 
 
+def test_fp32_matmul_matches_matmul_and_restores_precision():
+    a = torch.randn(7, 256, dtype=torch.float64)
+    b = torch.randn(256, 25, dtype=torch.float64)
+    previous = torch.get_float32_matmul_precision()
+    torch.testing.assert_close(fp32_matmul(a, b), a @ b)
+    assert torch.get_float32_matmul_precision() == previous
+
+
 def test_fp32_matmul_has_higher_order_derivatives():
     # Autograd Hessians differentiate the forces, a second derivative.
     a = torch.randn(3, 4, dtype=torch.float64, requires_grad=True)
@@ -62,6 +70,7 @@ def test_prepare_wigner_reorders_exactly():
 
 
 @pytest.mark.gpu()
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
 def test_fp32_matmul_ignores_tf32_in_forward_and_backward():
     generator = torch.Generator(device="cuda").manual_seed(0)
     a = torch.randn(1000, 256, device="cuda", generator=generator, requires_grad=True)
@@ -70,7 +79,6 @@ def test_fp32_matmul_ignores_tf32_in_forward_and_backward():
     with tf32_allowed():
         out = fp32_matmul(a, b)
         grad_a, grad_b = torch.autograd.grad(out, (a, b), upstream)
-        assert torch.get_float32_matmul_precision() == "high"  # restored
     a64 = a.detach().double().requires_grad_()
     b64 = b.detach().double().requires_grad_()
     ref = a64 @ b64
@@ -81,6 +89,7 @@ def test_fp32_matmul_ignores_tf32_in_forward_and_backward():
 
 
 @pytest.mark.gpu()
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
 def test_l2_wigner_block_is_fp32_accurate_under_tf32():
     C_l2 = CustomKernelModule().C_l2.cuda()
     generator = torch.Generator(device="cuda").manual_seed(0)

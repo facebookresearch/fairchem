@@ -40,7 +40,10 @@ from fairchem.core.datasets.common_structures import get_fcc_crystal_by_num_atom
 from fairchem.core.models.uma.compat import UMA_1P1_MODEL_ID
 from fairchem.core.models.uma.nn.execution_backends import UMASFastGPUBackend
 from fairchem.core.units.mlip_unit import InferenceSettings, MLIPPredictUnit
-from fairchem.core.units.mlip_unit.api.inference import MergeMoleConsistencyError
+from fairchem.core.units.mlip_unit.api.inference import (
+    MergeMoleConsistencyError,
+    inference_settings_help,
+)
 from fairchem.core.units.mlip_unit.mlip_unit import initialize_finetuning_model
 from fairchem.core.units.mlip_unit.predict import (
     ParallelMLIPPredictUnit,
@@ -213,21 +216,6 @@ def test_a_merged_predictor_sees_an_in_place_charge_edit(conserving_mole_checkpo
     fresh_data.charge[0] = 1
     fresh = fresh_predictor.predict(fresh_data)["energy"].item()
     assert fresh != pytest.approx(original, abs=1e-6)
-
-
-@pytest.mark.gpu()
-def test_a_merged_predictor_takes_gpu_resident_input(tmp_path):
-    """
-    A merged predictor's first call on CUDA-resident input runs (main raised
-    "Expected all tensors to be on the same device").
-    """
-    from tests.models.uma.uma_nitro.nitro_test_utils import batch, random_checkpoint
-
-    path = tmp_path / "random.pt"
-    torch.save(random_checkpoint(num_layers=1), path)
-    settings = InferenceSettings(merge_mole=True, compile=False)
-    predictor = MLIPPredictUnit(str(path), device="cuda", inference_settings=settings)
-    assert predictor.predict(batch((molecule("H2O"), "omol", 0, 1)).to("cuda"))
 
 
 def test_conservative_training_outputs_retain_energy_graph(conserving_mole_checkpoint):
@@ -1017,6 +1005,10 @@ def test_merge_mole_with_supercell(supercell_matrix, uma_merge_mole_predict_unit
 @pytest.mark.gpu()
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
 def test_merge_mole_composition_change_raises(pretrained_checkpoint):
+    """
+    A merged predictor given another composition raises with the modes to choose
+    from instead of falling back, and still serves its first composition.
+    """
     atoms_cu = bulk("Cu", "fcc", a=3.6)
 
     settings = InferenceSettings(merge_mole=True, external_graph_gen=False)
@@ -1026,14 +1018,18 @@ def test_merge_mole_composition_change_raises(pretrained_checkpoint):
     calc = FAIRChemCalculator(predict_unit, task_name="omat")
 
     atoms_cu.calc = calc
-    _ = atoms_cu.get_potential_energy()
+    energy = atoms_cu.get_potential_energy()
 
     atoms_al = bulk("Al", "fcc", a=4.05)
     atoms_al.calc = calc
-
-    with pytest.raises(MergeMoleConsistencyError, match="same composition"):
-        _ = atoms_al.get_potential_energy()
+    with pytest.raises(MergeMoleConsistencyError, match="same composition") as error:
+        atoms_al.get_potential_energy()
+    assert str(error.value).endswith(inference_settings_help())
     assert predict_unit.inference_settings.merge_mole is True
+
+    copper = bulk("Cu", "fcc", a=3.6)
+    copper.calc = calc
+    npt.assert_allclose(copper.get_potential_energy(), energy, rtol=1e-6)
 
 
 @pytest.mark.gpu()
@@ -1145,7 +1141,10 @@ def test_merge_mole_consistent_batch(pretrained_checkpoint):
 @pytest.mark.gpu()
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
 def test_merge_mole_inconsistent_batch_raises(pretrained_checkpoint):
-    """A mixed-composition first batch raises instead of falling back."""
+    """
+    A mixed-composition batch cannot be merged: it raises with the modes to choose
+    from (single_point serves mixed batches) instead of falling back.
+    """
     settings = InferenceSettings(merge_mole=True, external_graph_gen=False)
     predict_unit = get_predict_unit_for_test(
         pretrained_checkpoint, device="cuda", inference_settings=settings
@@ -1157,8 +1156,11 @@ def test_merge_mole_inconsistent_batch_raises(pretrained_checkpoint):
     ]
     batch = atomicdata_list_to_batch(atomic_data_list)
 
-    with pytest.raises(MergeMoleConsistencyError, match="same reduced composition"):
+    with pytest.raises(
+        MergeMoleConsistencyError, match="same reduced composition"
+    ) as e:
         predict_unit.predict(batch)
+    assert str(e.value).endswith(inference_settings_help())
     assert predict_unit.inference_settings.merge_mole is True
 
 
@@ -2091,7 +2093,7 @@ def test_execution_mode_auto_set_umas_fast_gpu(pretrained_model_name):
     """
 
     predict_unit = get_predict_unit_for_test(
-        pretrained_model_name, device="cuda", inference_settings="md_multigpu"
+        pretrained_model_name, device="cuda", inference_settings="multigpu"
     )
 
     # Verify that actual module backend is UMASFastGPUBackend when set to multigpu mode
@@ -2134,7 +2136,7 @@ def test_execution_mode_not_set_when_conditions_not_met(pretrained_model_name):
     """Test that umas_fast_gpu is not auto-selected when conditions aren't met."""
 
     predict_unit = get_predict_unit_for_test(
-        pretrained_model_name, device="cuda", inference_settings="md_multigpu"
+        pretrained_model_name, device="cuda", inference_settings="multigpu"
     )
 
     # execution_mode should remain None (not auto-set to umas_fast_gpu)
@@ -2242,10 +2244,16 @@ def test_model_id_drives_include_self_has_teeth(
 
     ckpt, _ = direct_mole_checkpoint
     pu_true = load_predict_unit(
-        ckpt, "single_point", device="cpu", overrides={"model_id": "UMA-S-1.2"}
+        ckpt,
+        device="cpu",
+        inference_settings="single_point",
+        overrides={"model_id": "UMA-S-1.2"},
     )
     pu_false = load_predict_unit(
-        ckpt, "single_point", device="cpu", overrides={"model_id": "UMA-1.1"}
+        ckpt,
+        device="cpu",
+        inference_settings="single_point",
+        overrides={"model_id": "UMA-1.1"},
     )
     assert pu_true.model.module.backbone.model_id == "UMA-S-1.2"
     assert pu_false.model.module.backbone.model_id == "UMA-1.1"

@@ -24,7 +24,6 @@ from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     InferenceSettings,
     MLIPInferenceCheckpoint,
-    inference_settings_help,
     inference_settings_nitro,
 )
 
@@ -168,17 +167,6 @@ def batch(*systems):
             )
         )
     return data_list_collater(samples, otf_graph=True)
-
-
-def assert_lists_the_modes(error, tf32: bool) -> str:
-    """
-    The error names the md mode asked for and its reason, then lists the modes.
-    """
-    message = str(error.value)
-    mode = "'md'" if tf32 else "'md_high_precision'"
-    assert message.startswith(f"Cannot run with inference_settings={mode}: ")
-    assert message.endswith(inference_settings_help())
-    return message
 
 
 def checkpoint_path(pretrained_model_name: str) -> str:

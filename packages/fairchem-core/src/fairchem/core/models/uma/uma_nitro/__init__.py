@@ -4,14 +4,20 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-UMA Nitro: fast energy, force, and stress inference for the checkpoints in
-NITRO_CHECKPOINTS on the GPUs and precisions in NITRO_VARIANTS
-(``inference_settings="md"`` at TF32, ``"md_high_precision"`` at FP32).
+UMA Nitro: fast energy, force, and stress inference for uma-s-1p2p1, its
+fine-tunes uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and
+esen-sm-conserving-all-omol, on the GPUs and precisions it was built and
+verified for.
 
-Each variant is one generated file, ``_inference_<arch>_<precision>.py`` (see
-``fairchem/core/scripts/flatten_uma_nitro.py``); its ``build_fast`` returns the
-predictor that ``MLIPPredictUnit`` delegates its calls to. ``nitro_module``
-raises ``UMANitroNotSupportedError`` for a request no variant serves.
+Select it with ``inference_settings="md_high_precision"`` (FP32-level
+accuracy) or ``"md"`` (TF32 matrix multiplies, faster). Each variant is one
+generated file, ``_inference_<arch>_<precision>.py``, named by the CUDA
+architecture its kernels are built for (``sm80``, ``sm90`` or ``sm100``; see
+``fairchem/core/scripts/flatten_uma_nitro.py``). Its ``build_fast`` returns
+the predictor that ``MLIPPredictUnit`` delegates its calls to. ``nitro_module``
+picks the variant for a request, and raises ``UMANitroNotSupportedError`` for
+any request no variant serves, which the predict unit raises with the modes to
+choose from; it does not fall back to another mode.
 """
 
 from __future__ import annotations
@@ -37,11 +43,15 @@ from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedErro
 if TYPE_CHECKING:
     from types import ModuleType
 
-# (GPU, precision) -> the file that serves it: sm100 (tuned on GB300), sm90
-# (tuned on H200) and sm80 (A100). The GPU is a whole word of
-# torch.cuda.get_device_name() ("H200", not "GH200"). Each GPU listed passed the
-# regression suite with its file; every other GPU is refused, including ones of
-# a listed architecture (GH200, A30, A800, B300, B200).
+# (GPU, precision) -> the file that serves it. Each file holds the kernels of
+# one CUDA architecture, which names it: sm100 (compute capability 10.0 and
+# 10.3, tuned on GB300), sm90 (9.0, tuned on H200) and sm80 (8.0, tuned on
+# A100). The GPU is a whole word of torch.cuda.get_device_name(): "H200" is
+# "NVIDIA H200" or "NVIDIA H200 NVL", not "NVIDIA GH200". Every GPU listed passed
+# the regression suite with its files; H100 and GB200 run files tuned on another
+# GPU (BORROWED_SMS). Every other GPU is refused, including ones of a listed
+# architecture (GH200 is 9.0 like H200, A30 and A800 8.0 like A100, B300 10.3
+# like GB300, B200 10.0 like GB200).
 NITRO_VARIANTS = {
     ("GB300", "tf32"): "_inference_sm100_tf32",
     ("GB300", "fp32"): "_inference_sm100_fp32",
@@ -59,8 +69,10 @@ NITRO_VARIANTS = {
 # modules report "NVIDIA PG509-200" (40 GB) or "NVIDIA PG509-210" (80 GB).
 BOARD_NAMES = {"PG509": "A100"}
 
-# GPUs that run files tuned on another GPU, and the SM count they need: H100
-# SXM and NVL (132, like H200; not PCIe or MIG) and GB200 (152, like GB300).
+# GPUs that run files tuned on another GPU of their architecture, and the SM
+# count those files were tuned at: H100 SXM and NVL (132 SMs, like H200), not
+# H100 PCIe (114) or MIG slices, and GB200 (152 SMs, like GB300), not its MIG
+# slices.
 BORROWED_SMS = {"H100": 132, "GB200": 152}
 
 # The checkpoints Nitro serves, by MD5: uma-s-1p2p1 and its two fine-tunes,
@@ -114,9 +126,13 @@ def _private(path: Path) -> bool:
 def private_cache_dir(name: str) -> Path:
     """
     A directory for one variant's resources and compiled kernels that only this
-    user can write, since UMA Nitro loads code from it: ``uma_nitro/<name>``
-    under the fairchem cache if it is private to this user, else a temporary
-    directory removed at exit.
+    user can write, since UMA Nitro loads code from it.
+
+    ``uma_nitro/<name>`` under the fairchem cache (``FAIRCHEM_CACHE_DIR``, by
+    default ``~/.cache/fairchem``) when this user owns the cache, ``uma_nitro``
+    and ``<name>`` and nobody else can write to them. Otherwise a private
+    temporary directory, removed at exit: kernels are then compiled again in
+    every process.
     """
     if name not in _PRIVATE_DIRS:
         base = Path(
@@ -161,12 +177,22 @@ def nitro_gpu(device) -> str | None:
 
 def nitro_module(settings, path, device) -> ModuleType:
     """
-    The imported Nitro variant module for this request (nitro settings, the
-    checkpoint file and the CUDA device).
+    The Nitro variant that serves this request.
+
+    Args:
+        settings: The request's inference settings (nitro mode).
+        path: The checkpoint file.
+        device: The CUDA device.
+
+    Returns:
+        The imported variant module; ``build_fast(path, device)`` returns its
+        predictor (``implementation().build_fast(path, device,
+        activation_checkpointing=True)`` its activation-checkpointing one).
 
     Raises:
         UMANitroNotSupportedError: For settings Nitro cannot honor, a GPU and
-            precision with no variant, or a checkpoint not in NITRO_CHECKPOINTS.
+            precision with no variant, or a checkpoint the variants were not
+            verified on.
     """
     validate_settings(settings)
     precision = "tf32" if settings.tf32 else "fp32"

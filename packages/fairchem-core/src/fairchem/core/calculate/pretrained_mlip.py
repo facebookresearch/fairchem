@@ -149,10 +149,15 @@ def get_predict_unit(
         model_name: Name of the model to load from available pretrained models, or a
             path to a checkpoint file. Paths are loaded without reference energies.
         inference_settings: The inference mode, required (there is no default):
-            "md", "md_high_precision", "single_point", "single_point_fp64" or
-            "md_multigpu" (INFERENCE_MODES in units/mlip_unit/api/inference.py), a
-            legacy name, or an InferenceSettings object. A request the mode cannot
-            serve raises; modes do not fall back to one another.
+            "md" (fixed-system MD with UMA Nitro at TF32), "md_high_precision"
+            (fixed-system MD with UMA Nitro at FP32-level accuracy), "single_point"
+            (FP32 for individual structures, mixed batches, or very large systems,
+            with activation checkpointing to save GPU memory), "single_point_fp64"
+            (FP64 for numerical checks), or "md_multigpu" (fixed-system MD at TF32
+            over ``workers`` GPUs); or an InferenceSettings object. Without one, the
+            error lists the modes. A mode that cannot serve a request raises with the
+            actual error and the modes to choose from; modes do not fall back to one
+            another. Legacy names (e.g. "nitro-tf32", "batch") select their mode.
         overrides: Optional dictionary of settings to override default inference settings.
         device: Optional torch device to load the model onto. If None, uses the default device.
         cache_dir: Path to folder where model files will be stored. Default is "~/.cache/fairchem"

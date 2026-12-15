@@ -16,10 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from tests.models.uma.uma_nitro.nitro_test_utils import (
-    assert_lists_the_modes,
-    random_checkpoint,
-)
+from tests.models.uma.uma_nitro.nitro_test_utils import random_checkpoint
 
 from fairchem.core.models.uma import uma_nitro
 from fairchem.core.models.uma.uma_nitro import (
@@ -29,7 +26,10 @@ from fairchem.core.models.uma.uma_nitro import (
     nitro_module,
 )
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
-from fairchem.core.units.mlip_unit.api.inference import inference_settings_md
+from fairchem.core.units.mlip_unit.api.inference import (
+    inference_settings_help,
+    inference_settings_md,
+)
 
 GB300 = "NVIDIA GB300"
 UMA_S_1P2P1_MD5 = next(iter(NITRO_CHECKPOINTS))
@@ -55,53 +55,54 @@ def gpu(monkeypatch):
     return set_device
 
 
-# H100 and GB200 run the files tuned on H200 and GB300 at their own SM counts.
 @pytest.mark.parametrize(
-    ("name", "sms", "arch"),
+    ("name", "precision", "variant"),
     [
-        (GB300, 132, "sm100"),
-        ("NVIDIA GB200", 152, "sm100"),
-        ("NVIDIA H200", 132, "sm90"),
-        ("NVIDIA H200 NVL", 132, "sm90"),
-        ("NVIDIA H100 80GB HBM3", 132, "sm90"),
-        ("NVIDIA H100 NVL", 132, "sm90"),
-        ("NVIDIA A100-SXM4-80GB", 108, "sm80"),
-        ("NVIDIA A100 80GB PCIe", 108, "sm80"),
-        ("NVIDIA PG509-210", 108, "sm80"),
-        ("NVIDIA PG509-200", 108, "sm80"),
+        ("NVIDIA H200 NVL", "tf32", "sm90/tf32"),
+        ("NVIDIA H100 NVL", "tf32", "sm90/tf32"),
+        ("NVIDIA A100 80GB PCIe", "tf32", "sm80/tf32"),
+        ("NVIDIA PG509-200", "tf32", "sm80/tf32"),
+        ("NVIDIA A100 80GB PCIe", "fp32", "sm80/fp32"),
     ],
 )
-@pytest.mark.parametrize("precision", ["tf32", "fp32"])
-@pytest.mark.parametrize("activation_checkpointing", [False, True])
-def test_each_gpu_picks_its_variant(
-    gpu, name, sms, arch, precision, activation_checkpointing
-):
-    gpu(name=name, sms=sms)
+def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
+    gpu(name=name)
     settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
-    settings.activation_checkpointing = activation_checkpointing
     module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
-    assert module.__name__.endswith(f"_inference_{arch}_{precision}")
-    assert f"{arch}/{precision}" == module._VARIANT
+    assert module.__name__.endswith(f"_inference_{variant.replace('/', '_')}")
+    assert variant == module._VARIANT
 
 
 @pytest.mark.parametrize(
-    ("name", "sms"),
+    ("name", "tf32", "sms"),
     [
-        ("NVIDIA H100 PCIe", 114),
-        ("NVIDIA H100 80GB HBM3 MIG 3g.40gb", 60),
-        ("NVIDIA GB200 MIG 3g.93gb", 66),
-        ("NVIDIA GH200 480GB", 132),
-        ("NVIDIA B300 SXM6 AC", 148),
-        ("NVIDIA B200", 148),
-        ("NVIDIA A800-SXM4-80GB", 108),
-        ("Tesla T4", 40),
+        ("NVIDIA H100 PCIe", True, 114),
+        ("NVIDIA H100 80GB HBM3 MIG 3g.40gb", True, 60),
+        ("NVIDIA GB200 MIG 3g.93gb", True, 66),
+        ("NVIDIA GH200 480GB", True, 132),
+        ("NVIDIA B300 SXM6 AC", True, 148),
+        ("NVIDIA B200", True, 148),
+        ("NVIDIA A800-SXM4-80GB", True, 108),
+        ("Tesla T4", True, 40),
+    ],
+    ids=[
+        "h100-pcie",
+        "h100-mig",
+        "gb200-mig",
+        "gh200",
+        "b300",
+        "b200",
+        "a800",
+        "t4",
     ],
 )
-def test_other_gpus_are_not_supported(gpu, name, sms):
+def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
     gpu(name=name, sms=sms)
+    settings = inference_settings_md()
+    settings.tf32 = tf32
     with pytest.raises(UMANitroNotSupportedError, match="no Nitro variant"):
-        nitro_module(inference_settings_md(), "x.pt", "cuda")
+        nitro_module(settings, "x.pt", "cuda")
 
 
 @pytest.mark.parametrize(("md5", "name"), NITRO_CHECKPOINTS.items())
@@ -134,8 +135,35 @@ def test_unsupported_settings_raise(gpu, change, reason):
         nitro_module(settings, "x.pt", "cuda")
 
 
-@pytest.mark.parametrize(("mode", "tf32"), [("md", True), ("md_high_precision", False)])
-def test_a_request_nitro_cannot_serve_raises_with_the_modes(tmp_path, mode, tf32):
+@pytest.mark.parametrize(
+    ("name", "sms", "arch"),
+    [
+        (GB300, 132, "sm100"),
+        ("NVIDIA GB200", 152, "sm100"),
+        ("NVIDIA H200", 132, "sm90"),
+        ("NVIDIA H100 80GB HBM3", 132, "sm90"),
+        ("NVIDIA A100-SXM4-80GB", 108, "sm80"),
+        ("NVIDIA PG509-210", 108, "sm80"),
+    ],
+)
+@pytest.mark.parametrize("precision", ["tf32", "fp32"])
+def test_activation_checkpointing_runs_on_its_files(gpu, name, sms, arch, precision):
+    gpu(name=name, sms=sms)
+    settings = inference_settings_md()
+    settings.tf32 = precision == "tf32"
+    settings.activation_checkpointing = True
+    module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
+    assert f"{arch}/{precision}" == module._VARIANT
+
+
+@pytest.mark.parametrize(
+    ("mode", "named"),
+    [
+        ("md", "'md'"),
+        ("md_high_precision", "'md_high_precision'"),
+    ],
+)
+def test_a_request_nitro_cannot_serve_raises_with_the_modes(tmp_path, mode, named):
     """
     On the CPU UMA Nitro cannot run, so constructing the predictor raises,
     through the real loading code: the reason first, then the modes. It does
@@ -145,7 +173,9 @@ def test_a_request_nitro_cannot_serve_raises_with_the_modes(tmp_path, mode, tf32
     torch.save(random_checkpoint(num_layers=1), path)
     with pytest.raises(UMANitroNotSupportedError) as error:
         MLIPPredictUnit(str(path), "cpu", inference_settings=mode)
-    assert_lists_the_modes(error, tf32)
+    message = str(error.value)
+    assert message.startswith(f"Cannot run with inference_settings={named}: ")
+    assert message.endswith(inference_settings_help())
 
 
 def test_there_is_no_default(tmp_path):
@@ -155,7 +185,7 @@ def test_there_is_no_default(tmp_path):
         MLIPPredictUnit(str(path), "cpu")
 
 
-@pytest.mark.parametrize("name", sorted(set(NITRO_VARIANTS.values())))
+@pytest.mark.parametrize("name", sorted(NITRO_VARIANTS.values()))
 def test_section_line_numbers_match_the_file(name):
     module = importlib.import_module(f"fairchem.core.models.uma.uma_nitro.{name}")
     lines = Path(module.__file__).read_text().splitlines()

@@ -43,7 +43,7 @@ demos, and application efforts for materials science and quantum chemistry.
   </a>
 </p>
 
-Uma-nitro (`inference_settings="md"` or `"md_high_precision"`) brings blazing speedups to UMA. Currently it is supported on NVIDIA GB300, GB200, H200, H100 and A100 GPUs for single-gpu single-system mode. On other GPU types, choose a non-nitro mode such as `md_multigpu` or `single_point`. Stay tuned as we bring nitro support for multi-gpu and batch modes. In the sub 5-10 ms/step regime, ASE integrators starts to become a bottleneck. To achieve the true performance capabilities of these models, we recommend moving to non-python/GPU based integrators.
+Uma-nitro brings blazing speedups to UMA, with kernels written and verified for each supported GPU: currently NVIDIA GB300, GB200, H200, H100 (SXM and NVL) and A100 (GB200 runs the GB300 kernels and H100 the H200 kernels), in single-gpu single-system mode (`inference_settings="md"` or `"md_high_precision"`). On other GPU types, choose a non-Nitro mode such as `md_multigpu` or `single_point`; more GPUs will be added as they are verified. Stay tuned as we bring nitro support for multi-gpu and batch modes. In the sub 5-10 ms/step regime, ASE integrators starts to become a bottleneck. To achieve the true performance capabilities of these models, we recommend moving to non-python/GPU based integrators.
 
 The vertical axis is force MAE (meV/Å) on the public OMol25 validation set; the
 horizontal axis is MD speed (ns/day at a 1 fs timestep) from the mean runtime of an ASE
@@ -60,12 +60,15 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
 
 ### December 2026
 
-- **`inference_settings` is now required** (`md`, `md_high_precision`, `single_point`, `single_point_fp64`
-  or `md_multigpu`), and no mode falls back to another. See [Choosing inference_settings](https://facebookresearch.github.io/fairchem/ase-calculator#choosing-inference-settings).
+- **`inference_settings` is now required.** Choose `md` (UMA Nitro, TF32), `md_high_precision`
+  (UMA Nitro, FP32-level accuracy), `single_point` (FP32, any structure or mixed batch),
+  `single_point_fp64` (numerical checks) or `md_multigpu` (TF32 over multiple GPUs). A mode that
+  cannot serve a request raises with the reason instead of falling back to another mode. Legacy names
+  still work; see [Choosing inference_settings](https://facebookresearch.github.io/fairchem/ase-calculator#choosing-inference-settings).
 
 ### October 2026
 
-- **UMA Nitro**, a new inference mode, is much faster than turbo for molecular dynamics and relaxations on a single GPU.
+- **UMA Nitro**, the new default inference mode, is much faster than turbo for molecular dynamics and relaxations on a single GPU.
   On a single NVIDIA H200, it reaches **~6 ns/day for 1,000 atoms** in ASE MD
   and raw inference throughput equivalent to **~33 ns/day for 150 atoms**,
   with support for systems up to **15,000 atoms**.
@@ -212,7 +215,8 @@ from ase.build import molecule
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
 seed = np.random.randint(0, np.iinfo(np.int32).max, dtype=int)
-# md (nitro) is the fastest inference mode for MD on a single GPU
+# "md" runs UMA Nitro with TF32 on GB300, GB200, H200, H100 and A100 GPUs;
+# "md_high_precision" runs it at FP32-level accuracy
 predictor = pretrained_mlip.get_predict_unit(
     "uma-s-1p2p1", device="cuda", inference_settings="md", seed=seed
 )
@@ -273,7 +277,7 @@ See the [D3 docs](https://facebookresearch.github.io/fairchem/ase-calculator#add
 parameters and references.
 
 #### Multi-GPU Inference and LAMMPs
-If you have multiple gpus (or multiple nodes), we handle all the parallelism for you under the hood by a single flag (workers=N). Use `inference_settings="md_multigpu"` (formerly `multigpu`) with `workers > 1`, since nitro (`md`) runs on a single GPU. This is also compatible with LAMMPs to perform large scale MD. See our [docs](https://facebookresearch.github.io/fairchem/summary) for more details. This requires the Ray package to be installed and comes with the extras bundle.
+If you have multiple gpus (or multiple nodes), we handle all the parallelism for you under the hood by a single flag (workers=N). Use `inference_settings="md_multigpu"` (formerly `multigpu` and `turbo`) with `workers > 1`, since UMA Nitro (`md`, `md_high_precision`) runs on a single GPU. This is also compatible with LAMMPs to perform large scale MD. See our [docs](https://facebookresearch.github.io/fairchem/summary) for more details. This requires the Ray package to be installed and comes with the extras bundle.
 ```
 pip install fairchem-core[extras]
 ```

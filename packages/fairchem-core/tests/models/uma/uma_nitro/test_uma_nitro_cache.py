@@ -45,32 +45,27 @@ def test_a_private_cache_is_used(cache):
     assert _is_private(path.parent)
 
 
-@pytest.mark.parametrize(
-    "mode",
-    [
-        pytest.param(0o777, id="others-can-write"),
-        pytest.param(
-            0o500,
-            id="read-only",
-            marks=pytest.mark.skipif(
-                os.getuid() == 0, reason="root writes to read-only directories"
-            ),
-        ),
-    ],
-)
-def test_an_unsafe_or_read_only_cache_is_not_used(cache, caplog, mode):
-    cache.chmod(mode)
-    try:
-        with caplog.at_level(logging.WARNING):
-            path = private_cache_dir("gpu_tf32")
-    finally:
-        cache.chmod(0o700)
+def test_a_cache_others_can_write_is_not_used(cache, caplog):
+    cache.chmod(0o777)
+    with caplog.at_level(logging.WARNING):
+        path = private_cache_dir("gpu_tf32")
     assert cache not in path.parents
     assert _is_private(path)
     assert "chmod go-w" in caplog.text
 
 
-@pytest.mark.parametrize("name", sorted(set(NITRO_VARIANTS.values())))
+@pytest.mark.skipif(os.getuid() == 0, reason="root writes to read-only directories")
+def test_a_read_only_cache_is_not_used(cache):
+    cache.chmod(0o500)
+    try:
+        path = private_cache_dir("gpu_tf32")
+    finally:
+        cache.chmod(0o700)
+    assert cache not in path.parents
+    assert _is_private(path)
+
+
+@pytest.mark.parametrize("name", sorted(NITRO_VARIANTS.values()))
 def test_a_changed_cached_resource_is_not_used(cache, monkeypatch, name):
     module = importlib.import_module(f"fairchem.core.models.uma.uma_nitro.{name}")
     monkeypatch.setattr(module, "_RESOURCE_ROOT", None)

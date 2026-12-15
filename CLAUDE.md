@@ -320,12 +320,11 @@ packages/fairchem-core/tests/integration/  # Cross-package suites
 
 ## UMA Nitro
 
-- `inference_settings` is required (`md`, `md_high_precision`, `single_point`,
-  `single_point_fp64`, `md_multigpu`); no mode falls back to another.
 - The `uma_nitro/_inference_<arch>_<precision>.py` files are the source of
   record. Never edit or reformat them by hand: extract the package with
   `packages/fairchem-core/src/fairchem/core/scripts/flatten_uma_nitro.py
-  --extract`, edit it, and flatten it again.
+  --extract`, edit it, and flatten it again. Flattening refuses internal
+  project or repository names.
 
 ## Cluster Validation Gotchas
 

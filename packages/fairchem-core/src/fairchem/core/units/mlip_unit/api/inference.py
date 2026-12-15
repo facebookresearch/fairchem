@@ -38,7 +38,7 @@ class MergeMoleConsistencyError(ValueError):
 
 
 # The released checkpoint nitro mode is for, and the model_id of every checkpoint
-# it accepts: uma_nitro's MD5 allowlist also admits fine-tunes of uma-s-1p2p1,
+# it serves: uma_nitro's MD5 list also admits the fine-tunes of uma-s-1p2p1,
 # which keep this model_id.
 NITRO_CHECKPOINT = "uma-s-1p2p1"
 NITRO_MODEL_ID = "UMA-S-1.2.1"
@@ -46,9 +46,13 @@ NITRO_MODEL_ID = "UMA-S-1.2.1"
 
 class UMANitroNotSupportedError(RuntimeError):
     """
-    Raised when a request is outside what UMA Nitro supports, or Nitro fails
-    before it has served a call. The predict unit raises it with the modes to
-    choose from (inference_settings_error); modes do not fall back.
+    Raised when a request is outside what UMA Nitro supports: at construction,
+    or by a variant on its first call.
+
+    The predict unit raises it with the mode and the modes to choose from
+    (inference_settings_error); modes do not fall back to one another. A failure
+    on Nitro's first call (its kernels compile then) is raised the same way;
+    after Nitro has served a call, an exception propagates unchanged.
     """
 
 

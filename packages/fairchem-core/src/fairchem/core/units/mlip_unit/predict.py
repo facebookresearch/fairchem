@@ -199,8 +199,12 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
     ):
         """
         Args:
-            inference_settings: The inference mode, required: a mode name
-                (INFERENCE_MODES), a legacy name, or an InferenceSettings object.
+            inference_settings: The inference mode, required: "md",
+                "md_high_precision", "single_point", "single_point_fp64" or
+                "md_multigpu" (a legacy name selects its mode), or an
+                InferenceSettings object. Without one, the error lists the
+                modes; a mode that cannot serve a request raises instead of
+                falling back to another.
         """
         super().__init__()
         # There is no default mode: the error lists the modes before anything
@@ -383,13 +387,20 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
 
     def _initialize(self, data: AtomicData) -> None:
         """
-        Lazily initialize on the first call. A merged MOLE model that cannot
-        merge ``data`` (a heterogeneous batch, for example) raises.
+        Lazily initialize on the first call.
 
-        The merge runs on the CPU model, so it reads a CPU copy: ``clone()``
-        keeps the caller's ``data`` on its device (``AtomicData.cpu()`` moves
-        tensors in place), and the merged model holds its own charge and spin,
-        so an in-place edit of them counts as a new system.
+        A merged MOLE model that cannot merge ``data`` (a heterogeneous batch,
+        for example) raises with the modes to choose from. Nitro does not get
+        here: its calls go through _predict_nitro.
+
+        The model stays on the CPU until _lazy_init moves it, so the MOLE merge
+        needs CPU inputs. ``data`` may already be on the device, because UMA
+        Nitro and _predict_collated move it in place. The merge therefore reads
+        a throwaway CPU copy, made once per initialization. ``clone()`` keeps
+        the caller's ``data`` where it is, since ``AtomicData.cpu()`` also moves
+        tensors in place, and that ``data`` still feeds the forward pass. The
+        merged model then holds its own charge and spin, not views of the
+        caller's, so a later in-place edit of them counts as a new system.
         """
         data = data.clone().cpu()
         try:

@@ -114,12 +114,30 @@ os.environ['HF_TOKEN'] = 'MY_TOKEN'
 (choosing-inference-settings)=
 ## Choosing inference_settings
 
-`inference_settings` is required; there is no default mode. Choose `md` or `md_high_precision` (UMA Nitro, below), `single_point`, `single_point_fp64` or `md_multigpu`, or pass an `InferenceSettings` object ([custom modes](#custom-modes-for-advanced-users)). Without one, the predictor raises with the list of modes. No mode falls back to another: a request the selected mode cannot serve raises with the actual error, then the list of modes.
+`inference_settings` is required for `get_predict_unit`, `load_predict_unit`,
+`MLIPPredictUnit` and `FAIRChemCalculator.from_model_checkpoint`: there is no
+default mode, so a single point, a benchmark or an MD run never runs a mode it
+did not ask for. Choose one of these modes:
+
+| Mode | Use it for | Precision | What runs |
+| --- | --- | --- | --- |
+| `md` | Fixed-system MD (and relaxations) with UMA Nitro | TF32 | UMA Nitro |
+| `md_high_precision` | Fixed-system MD with UMA Nitro at FP32-level accuracy | FP32 | UMA Nitro |
+| `single_point` | Individual structures, mixed batches, or very large systems | FP32 | The general model: MOLE unmerged, not compiled, activation checkpointing to save GPU memory |
+| `single_point_fp64` | Numerical checks | FP64 | The general model in float64, with activation checkpointing as in `single_point` |
+| `md_multigpu` | Fixed-system MD over multiple GPUs (`workers=N`) | TF32 | Merged MOLE and `torch.compile` |
 
 (uma-nitro)=
-## UMA Nitro (md and md_high_precision)
+### UMA Nitro: md and md_high_precision
 
-We recommend `md` for MD and other standard single-system workflows such as relaxations. For `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and `esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL) and A100 GPUs, it runs UMA Nitro, a standalone model with fused Triton and CuTe kernels for single-system energy, force, and stress evaluation. Nitro is much faster than `md_multigpu` for single-GPU MD and relaxations. Anything Nitro cannot serve (another checkpoint or GPU, the CPU, multi-worker inference with `workers > 1`, a batch, a change in composition, task, charge, or spin, Hessians) raises.
+`md` and `md_high_precision` run UMA Nitro: fused kernels written for each GPU,
+for single-system energy, force, and stress evaluation. Nitro serves
+`uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
+`esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL),
+and A100 GPUs. GB200 runs the GB300
+kernels and H100 runs the H200 kernels. `md` uses TF32 matrix multiplies, which
+is faster; `md_high_precision` runs at FP32-level accuracy. We recommend them for
+MD and other single-system workflows such as relaxations.
 
 ```{code-cell} python3
 :tags: [skip-execution]
@@ -129,20 +147,29 @@ predictor = pretrained_mlip.get_predict_unit(
 )
 ```
 
-`md` computes with TF32 matrix multiplies (as does `md_multigpu`), so the predictor warns once that higher-order derivatives such as phonons are less accurate. Use `inference_settings="md_high_precision"` for Nitro at FP32 precision.
+A Nitro predictor serves the composition, task, charge, and spin of its first
+call, one system per call. Anything Nitro cannot serve raises: another checkpoint
+or GPU, the CPU, multi-worker inference with `workers > 1`, a batch, a change in
+composition, task, charge, or spin, Hessians, model `overrides`, or
+`assert_on_nans=True`. For fixed-system MD with a checkpoint Nitro does not
+serve, use `md_multigpu`.
+
+TF32 modes warn once that higher-order derivatives such as phonons are less
+accurate. Nitro compiles its kernels when a process first uses it, which takes
+about half a minute, so it pays off over runs of a few thousand steps or more.
 
 :::{admonition} Acknowledgement
 :class: tip
 Special thanks to Emanuele Arcelli and Max Zhdanov (for their [FlashUMA work](https://github.com/ArcelliEmanuele/flash-uma)), Carole-Jean Wu, Christian Puhrsch, Zachary DeVito, Aditya Venkataraman, Michael Lazos, and Animesh Jain, all of whom contributed to and helped improve UMA Nitro.
 :::
 
-:::{note}
-The `turbo` mode is no longer available. Please use `md` instead; for multi-worker inference, use `md_multigpu`, which has turbo's former settings.
-:::
+### single_point
 
-## Single-point modes
-
-Use `single_point` for individual structures, for heterogeneous batches whose systems differ in composition, task, charge, or spin, and for very large systems. It keeps MOLE unmerged, leaves compilation disabled, and uses activation checkpointing to save GPU memory. `single_point_fp64` runs the same model in float64 for numerical checks. The named mode provides a stable entry point for future batch-specific optimizations, such as compilation without MOLE merging.
+`single_point` runs the general model in FP32: MOLE unmerged, not compiled, and
+activation checkpointing to save GPU memory. It serves any structure, mixed
+batches whose systems differ in composition, task, charge, or spin, and very
+large systems. The named mode provides a stable entry point for future
+optimizations of heterogeneous inputs, such as compilation without MOLE merging.
 
 ```{code-cell} python3
 predictor = pretrained_mlip.get_predict_unit(
@@ -150,9 +177,14 @@ predictor = pretrained_mlip.get_predict_unit(
 )
 ```
 
-## md_multigpu mode
+### md_multigpu
 
-Like `md`, `md_multigpu` (formerly `multigpu` and `turbo`) is a reduced-precision mode: merged MOLE weights and `torch.compile`, with TF32 matrix multiplies for speed. Use it with `workers > 1` (Nitro runs on a single GPU), or for MD with a checkpoint or GPU Nitro does not serve. It raises if composition, task, charge, or spin changes.
+`md_multigpu` (formerly `multigpu` and `turbo`) is a reduced-precision mode:
+merged MOLE weights and `torch.compile`, with TF32 matrix multiplies for speed.
+Use it with `workers > 1` (UMA Nitro runs on a single GPU; see
+[Multi-GPU Inference](#multi-gpu-inference)) or for fixed-system MD with a
+checkpoint Nitro does not serve. Like the Nitro modes, it serves the composition,
+task, charge, and spin of its first call and raises for another one.
 
 ```{code-cell} python3
 predictor = pretrained_mlip.get_predict_unit(
@@ -161,18 +193,28 @@ predictor = pretrained_mlip.get_predict_unit(
 ```
 
 (legacy-inference-settings)=
-## Legacy inference settings
+### Legacy inference settings
 
-The names used before these modes still work: each selects a mode and warns once.
+The names used before these modes still work: each selects a mode and logs a
+one-time warning naming it.
 
 | Legacy name | Mode |
 | --- | --- |
 | `nitro`, `nitro-tf32` | `md` |
-| `nitro-fp32`, `high-precision` | `md_high_precision` |
+| `nitro-fp32` | `md_high_precision` |
+| `high-precision` | `md_high_precision` |
 | `batch` | `single_point` |
 | `multigpu` | `md_multigpu` |
+| `default` | removed: choose a mode |
+| `turbo` | removed: use `md`, or `md_multigpu` for multi-worker inference |
 
-`default` is removed. `high-precision` used to run the merged, compiled FP32 model without Nitro; for those settings pass `inference_settings_high_precision()` from `fairchem.core.units.mlip_unit.api.inference`.
+`high-precision` used to run the merged, compiled FP32 model without Nitro. It
+now selects `md_high_precision`, which needs a GPU and checkpoint UMA Nitro
+supports. For the former behavior, pass the settings themselves:
+`inference_settings=inference_settings_high_precision()` (from
+`fairchem.core.units.mlip_unit.api.inference`). Previously, the default
+(`nitro-fp32`) and the Nitro modes fell back to another mode when they could not
+serve a request; they now raise instead.
 
 ## Custom modes for advanced users
 

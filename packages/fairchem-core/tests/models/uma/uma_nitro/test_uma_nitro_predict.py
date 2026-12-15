@@ -4,8 +4,9 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-GPU tests for UMA Nitro running through MLIPPredictUnit and FAIRChemCalculator
-on the pinned uma-s-1p2p1 checkpoint, its fine-tunes and eSEN-sm.
+GPU tests for UMA Nitro serving nitro mode through MLIPPredictUnit and
+FAIRChemCalculator on the pinned uma-s-1p2p1 checkpoint and its fine-tunes, on
+the GPUs it has variants for.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
 from ase.md.verlet import VelocityVerlet
 from tests.models.uma.uma_nitro.nitro_test_utils import (
     assert_close,
-    assert_lists_the_modes,
     batch,
     checkpoint_path,
     general_predictor,
@@ -35,6 +35,7 @@ from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     MergeMoleConsistencyError,
     UMANitroNotSupportedError,
+    inference_settings_help,
 )
 
 
@@ -45,10 +46,16 @@ def _gpu():
 pytestmark = [
     pytest.mark.gpu(),
     pytest.mark.pretrained("uma-s-1p2p1"),
-    pytest.mark.skipif(_gpu() is None, reason="UMA Nitro has no variant for this GPU"),
+    pytest.mark.skipif(
+        _gpu() is None,
+        reason="UMA Nitro has no variant for this GPU",
+    ),
 ]
 
-PRECISIONS = [pytest.param(True, id="tf32"), pytest.param(False, id="fp32")]
+PRECISIONS = [
+    pytest.param(True, id="tf32"),
+    pytest.param(False, id="fp32"),
+]
 
 
 def _check(output: dict, expected: dict, tf32: bool) -> None:
@@ -78,8 +85,11 @@ def _predictor(pretrained_model_name, tf32: bool) -> MLIPPredictUnit:
 
 def _reference(pretrained_model_name) -> MLIPPredictUnit:
     """
-    The general backend at FP32, the reference at both precisions: at TF32 its
-    own TF32 error would add to Nitro's.
+    The reference for what UMA Nitro computes itself: the general backend at
+    FP32 at both precisions. At TF32 the general backend at TF32 carries its own
+    TF32 error, which adds to Nitro's: on an A100, for H2O+ it sat 0.130 eV/A
+    from FP64 where Nitro sat 0.064, and their difference passed the TF32
+    tolerance only when the two errors happened to cancel.
     """
     return general_predictor(checkpoint_path(pretrained_model_name), tf32=False)
 
@@ -137,13 +147,16 @@ CHECKPOINT_SYSTEMS = {
     "uma-s-1p2p1-ft-d4rev": [
         (molecule("C6H6"), "omol", 0, 1),
         (molecule("H2O"), "omol", 1, 2),
+        (molecule("CH3CH2OH"), "omol", 0, 1),
     ],
     "uma-s-1p2p1-ft-r2scan": [
+        (bulk("Cu", "fcc", a=3.6) * (2, 2, 2), "omat"),
         (bulk("NaCl", "rocksalt", a=5.6) * (2, 2, 2), "omat"),
         (molecule("H2O"), "omat"),
     ],
     ESEN: [
         (molecule("H2O"), "omol", 1, 2),
+        (molecule("CH3CH2OH"), "omol", 0, 1),
         (Atoms("O2", positions=[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]]), "omol", 0, 3),
     ],
 }
@@ -151,7 +164,7 @@ CHECKPOINT_SYSTEMS = {
 
 @pytest.mark.pretrained("uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan", ESEN)
 @pytest.mark.parametrize("tf32", PRECISIONS)
-@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("index", [0, 1, 2])
 def test_other_checkpoints_match_general(pretrained_model_name, index, tf32):
     """
     UMA Nitro serves uma-s-1p2p1's fine-tunes and eSEN-sm and agrees with the
@@ -252,6 +265,17 @@ def test_modes_run_nitro(pretrained_model_name, mode, tf32):
     assert predictor.inference_settings.tf32 is tf32
 
 
+def _mode(tf32: bool) -> str:
+    return "'md'" if tf32 else "'md_high_precision'"
+
+
+def _assert_lists_the_modes(error: pytest.ExceptionInfo, tf32: bool) -> str:
+    message = str(error.value)
+    assert message.startswith(f"Cannot run with inference_settings={_mode(tf32)}: ")
+    assert message.endswith(inference_settings_help())
+    return message
+
+
 @pytest.mark.parametrize("tf32", PRECISIONS)
 @pytest.mark.parametrize("change", ["composition", "charge", "task"])
 def test_another_system_raises(pretrained_model_name, change, tf32):
@@ -270,7 +294,7 @@ def test_another_system_raises(pretrained_model_name, change, tf32):
     }[change]
     with pytest.raises(MergeMoleConsistencyError) as error:
         predictor.predict(batch(other))
-    message = assert_lists_the_modes(error, tf32)
+    message = _assert_lists_the_modes(error, tf32)
     assert "UMA Nitro requires the same composition, charge, spin, and task" in (
         message
     )
@@ -288,7 +312,7 @@ def test_a_batch_raises(pretrained_model_name, tf32):
     water = (molecule("H2O"), "omol", 0, 1)
     with pytest.raises(MergeMoleConsistencyError) as error:
         predictor.predict(batch(water, water))
-    assert "one system per call, got 2" in assert_lists_the_modes(error, tf32)
+    assert "one system per call, got 2" in _assert_lists_the_modes(error, tf32)
 
 
 @pytest.mark.parametrize("tf32", PRECISIONS)
@@ -318,6 +342,8 @@ def test_two_predictors_in_one_process(pretrained_model_name):
     """
     Predictors of both precisions alive at once each keep their own results.
     """
+    if _variant(False) is None:
+        pytest.skip("UMA Nitro has no FP32 variant for this GPU")
     tf32 = _predictor(pretrained_model_name, True)
     fp32 = _predictor(pretrained_model_name, False)
     data = batch((bulk("Cu", "fcc", a=3.6) * (2, 2, 2), "omat"))
@@ -428,10 +454,11 @@ def test_eager_memory_matches_arena(pretrained_model_name):
 
 def _with_and_without_activation_checkpointing(name, atoms, task, tf32, keep):
     """
-    Energy, forces and stress (None without a cell) from the unchunked and the
-    chunked-edge program (16,384 edges a chunk, same roll-angle draw), and the
-    chunked predictor. Chunks keep their edge forward's outputs for the backward
-    ("all"), up to a 100 MB budget ("some"), or not at all ("none").
+    One call through the unchunked program and one through the chunked-edge
+    program (16,384 edges a chunk) from the same roll-angle draw: their energy,
+    forces and stress (None without a cell), and the chunked predictor. The
+    chunks keep their edge forward's outputs for the backward ("all"), up to a
+    100 MB budget ("some"), or not at all ("none", the full recompute).
     """
     plain = _predictor(name, tf32=tf32)
     ac = MLIPPredictUnit(
@@ -469,10 +496,12 @@ def _with_and_without_activation_checkpointing(name, atoms, task, tf32, keep):
 @pytest.mark.parametrize("keep", ["all", "some", "none"])
 def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, keep):
     """
-    With activation_checkpointing=True every variant runs its chunked-edge
-    program: at 864 Cu atoms over several chunks it gives the unchunked energy
-    and its forces and stress to the fast path's run-to-run spread, whether the
-    chunks keep all, some or none of their edge forward's outputs.
+    With activation_checkpointing=True every Nitro variant (GB300, GB200, H200, H100, A100) runs its chunked-edge
+    program: at 864 Cu atoms over several chunks of edges it gives the unchunked program's energy (the folds sum each
+    atom in one chunk, in the unchunked order) and its forces and stress to the fast path's run-to-run spread (on
+    A100, whose fast path is deterministic, to the re-association of conv1's node gradient over the chunks) --
+    whether the chunks keep their edge forward's outputs for the backward (all of them fit here), only some do (the
+    budget capped: one or two of the last block's chunks, their first part) or none (the full recompute).
     """
     atoms = bulk("Cu", "fcc", a=3.61, cubic=True) * (6, 6, 6)
     atoms.positions += np.random.default_rng(0).normal(
@@ -497,9 +526,7 @@ def test_activation_checkpointing_matches_nitro(pretrained_model_name, tf32, kee
 
 
 def _waters(n_side: int, cell: float | None = None) -> Atoms:
-    """
-    n_side**3 randomly oriented waters on a 3.1 A grid, periodic when given a cell.
-    """
+    """n_side**3 randomly oriented waters on a 3.1 A grid, in a periodic cubic cell of this edge when given."""
     rng = np.random.default_rng(0)
     atoms = Atoms()
     for i in range(n_side):
@@ -561,18 +588,35 @@ def test_esen_activation_checkpointing_matches_nitro(
 def test_activation_checkpointing_small_systems(pretrained_model_name, tf32, system):
     """
     A system too small for the per-atom kernels (a molecule, a four-atom cell)
-    still gets Nitro's energy and forces with activation_checkpointing=True.
+    still gets Nitro's energy and forces with activation_checkpointing=True
+    (the sm90 TF32 predictor runs the unchunked fast program there, eagerly:
+    TF32 agreement, not bitwise; the FP32 chunked program's backward takes
+    conv1's edge-parallel kernel).
     """
     if system == "H2O":
-        atoms, task = _waters(1), "omol"
+        atoms, task = molecule("H2O"), "omol"
+        atoms.info.update(charge=0, spin=1)
     else:
         atoms, task = bulk("Cu", "fcc", a=3.61, cubic=True), "omat"
         atoms.positions += np.random.default_rng(0).normal(
             scale=0.05, size=atoms.positions.shape
         )
-    (e0, f0, _), (e1, f1, _), _ = _with_and_without_activation_checkpointing(
-        pretrained_model_name, atoms, task, tf32, "all"
-    )
+
+    def run(activation_checkpointing):
+        predictor = MLIPPredictUnit(
+            checkpoint_path(pretrained_model_name),
+            "cuda",
+            inference_settings=nitro_settings(
+                tf32=tf32, activation_checkpointing=activation_checkpointing
+            ),
+        )
+        torch.cuda.manual_seed(0)  # the same roll-angle draw
+        a = atoms.copy()
+        a.info.update(atoms.info)
+        a.calc = FAIRChemCalculator(predictor, task_name=task)
+        return a.get_potential_energy(), a.get_forces()
+
+    (e0, f0), (e1, f1) = run(False), run(True)
     assert abs(e1 - e0) / len(atoms) < (1e-4 if tf32 else 1e-6)
     assert np.abs(f1 - f0).max() < (1e-3 if tf32 else 1e-4)
 

@@ -104,7 +104,11 @@ def test_name_and_path_forward_match(pretrained_checkpoint):
 def test_get_predict_unit_unknown_name_raises_keyerror():
     """Bare string that's not a file and not a registered name → KeyError."""
     with pytest.raises(KeyError, match="not found"):
-        pretrained_mlip.get_predict_unit("definitely-not-a-real-model", "single_point")
+        pretrained_mlip.get_predict_unit(
+            "definitely-not-a-real-model",
+            device="cpu",
+            inference_settings="single_point",
+        )
 
 
 def test_get_predict_unit_for_test_dispatches_on_path(pretrained_checkpoint):
@@ -146,7 +150,10 @@ def test_from_model_checkpoint_path_behavior_unchanged(pretrained_checkpoint):
     """
     checkpoint_path = pretrained_checkpoint_path_from_name(pretrained_checkpoint)
     calc = FAIRChemCalculator.from_model_checkpoint(
-        checkpoint_path, "omat", "single_point", device="cpu"
+        checkpoint_path,
+        task_name="omat",
+        device="cpu",
+        inference_settings="single_point",
     )
     assert calc.predictor.atom_refs == {}
     assert calc.predictor.form_elem_refs == {}

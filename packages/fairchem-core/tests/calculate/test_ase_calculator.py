@@ -351,10 +351,17 @@ def test_relaxation_final_energy(slab_atoms, all_models_predict_unit):
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
 @pytest.mark.compile_gpu()
 @pytest.mark.parametrize(
-    "inference_settings", ["md_multigpu", inference_settings_high_precision()]
+    ("inference_settings", "tf32"),
+    [
+        ("md_multigpu", True),
+        ("multigpu", True),  # the legacy name of md_multigpu
+        (inference_settings_high_precision(), False),
+    ],
+    ids=["md_multigpu", "multigpu", "merged-fp32"],
 )
 def test_calculator_configurations(
     inference_settings,
+    tf32,
     slab_atoms,
     pretrained_checkpoint,
     compile_reset_state,
@@ -367,7 +374,7 @@ def test_calculator_configurations(
     assert predict_unit.inference_settings.merge_mole is True
     assert predict_unit.inference_settings.compile is True
     assert predict_unit.inference_settings.nitro is False
-    assert predict_unit.inference_settings.tf32 is (inference_settings == "md_multigpu")
+    assert predict_unit.inference_settings.tf32 is tf32
 
     datasets = list(predict_unit.dataset_to_tasks.keys())
     calc = FAIRChemCalculator(

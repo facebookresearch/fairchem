@@ -363,9 +363,13 @@ def test_mole_merge_inference_raises_for_another_system(
     batch = data_list_collater(
         [sample], otf_graph=not inference_mode.external_graph_gen
     )
-    with pytest.raises(MergeMoleConsistencyError, match="same composition"):
+    with pytest.raises(MergeMoleConsistencyError) as error:
         predictor.predict(batch.clone())
+    assert "the merged MOLE model requires the same composition" in str(error.value)
+    assert str(error.value).endswith(inference_settings_help())
+    # Nothing fell back: the predictor keeps its settings and its first system.
     assert predictor.inference_settings.merge_mole is True
+    assert predictor.inference_settings.execution_mode == "umas_fast_gpu"
 
     sample = a2g(db.get_atoms(0), task_name="oc20")
     batch = data_list_collater(

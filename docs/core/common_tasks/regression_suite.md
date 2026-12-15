@@ -138,13 +138,13 @@ The `<profile>` argument selects an inference configuration. The preset
 profiles take their settings from FAIRChem's named inference settings
 (`preset:` in the profile YAML), so they follow the library:
 
-| Profile | TF32 | Merged MOLE | Compiled | Model or backend | Expected tier |
-| --- | --- | --- | --- | --- | --- |
-| `nitro-fp32` | no | yes | n/a | UMA Nitro | `PASS@FP32` |
-| `nitro-tf32` | yes | yes | n/a | UMA Nitro | `PASS@TF32` |
-| `high-precision` | no | yes | yes | `umas_fast_gpu` | `PASS@FP32` |
-| `multigpu` | yes | yes | yes | `umas_fast_gpu` | `PASS@TF32` |
-| `batch` | no | no | no | `general`, activation checkpointing | `PASS@FP32` |
+| Profile | Mode | TF32 | Merged MOLE | Compiled | Model or backend | Expected tier |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nitro-fp32` | `md_high_precision` | no | yes | n/a | UMA Nitro | `PASS@FP32` |
+| `nitro-tf32` | `md` | yes | yes | n/a | UMA Nitro | `PASS@TF32` |
+| `high-precision` | (explicit settings) | no | yes | yes | `umas_fast_gpu` | `PASS@FP32` |
+| `multigpu` | `md_multigpu` | yes | yes | yes | `umas_fast_gpu` | `PASS@TF32` |
+| `batch` | `single_point` | no | no | no | `general`, activation checkpointing | `PASS@FP32` |
 
 A mode that cannot serve a request raises instead of falling back, so a passing
 `nitro-fp32` or `nitro-tf32` run used UMA Nitro throughout.
@@ -783,9 +783,9 @@ new profile without a rebuild.
    hyphens (`my-profile`); `test_settings.py` checks it.
 2. Choose the settings in one of two ways:
    - `preset:` names a FAIRChem inference mode (`md`, `md_high_precision`,
-     `single_point`, `single_point_fp64`, `md_multigpu`, or `traineval`), and an
-     optional `inference_settings:` mapping overrides some of its fields.
-     The profile then follows the library's preset.
+     `single_point`, `single_point_fp64`, `md_multigpu`, or `traineval`), and
+     an optional `inference_settings:` mapping overrides some of its fields.
+     The profile then follows the library's mode.
    - `inference_settings:` alone, with
      `_target_: fairchem.core.units.mlip_unit.api.inference.InferenceSettings`,
      spells out every setting, as `fp32_eager.yaml` does.

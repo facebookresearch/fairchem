@@ -806,15 +806,16 @@ Loading now requires a `model_id` to be defined. UMA 1.1 (which ships without on
 
 ---
 
-## UMA Nitro for each GPU, and required inference_settings — December 2026
+## UMA Nitro: kernels for each GPU — December 2026
 
-- **UMA Nitro** runs kernels written and verified for each supported GPU, NVIDIA GB300, GB200, H200, H100 (SXM and NVL) and A100, for `uma-s-1p2p1`, its two fine-tunes and `esen-sm-conserving-all-omol`.
-- **`inference_settings` is now required**; there is no default mode. Choose `md` (UMA Nitro, TF32), `md_high_precision` (UMA Nitro, FP32), `single_point`, `single_point_fp64` or `md_multigpu`. See [Choosing inference_settings](common_tasks/ase_calculator.md#choosing-inference-settings).
-- **No mode falls back to another**: a request the mode cannot serve (another GPU or checkpoint for Nitro, a batch or a new system for an MD mode) raises with the actual error and the list of modes.
-- **Legacy names** (`nitro`, `nitro-tf32`, `nitro-fp32`, `high-precision`, `batch`, `multigpu`) select a mode and warn once; `default` is removed. See [Legacy inference settings](common_tasks/ase_calculator.md#legacy-inference-settings).
-- The batch server's `ModelSpec` and the torch-sim interface use `single_point`.
-- **Activation checkpointing**: `md` and `md_high_precision` accept `activation_checkpointing=True` for very large systems; `single_point_fp64` checkpoints activations by default, like `single_point`.
-- `md_multigpu` and custom settings with `tf32=True` build the edge rotations in FP32 on every GPU, which fixes finite-difference vibrational frequencies on H100 and H200.
+- **UMA Nitro** now runs kernels written and verified for each supported GPU, NVIDIA GB300, H200 and A100, for `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan`. On an H200, a step of periodic Cu takes 1.4 ms at 108 atoms and 6.8 ms at 864, 3.1x and 2.7x faster than before.
+- **H100** (SXM and NVL, 132 SMs) runs the H200 kernels, which pass the regression suite on an H100 SXM at both precisions; H100 PCIe has no Nitro kernels.
+- **GB200** (152 SMs) runs the GB300 kernels, which pass the regression suite on a GB200 at both precisions.
+- **eSEN-sm** (`esen-sm-conserving-all-omol`) runs on UMA Nitro in `md` and `md_high_precision` on GB300, GB200, H200, H100 and A100. Its backbone is a merged UMA-S's with 64 radial Gaussians, no dataset embedding and no charge-balanced channels. On each of these GPUs both modes pass the regression suite against an eSEN-sm baseline (tasks mapped to omol). On a GB300, a 1,029-atom water cluster takes 4.8 ms a step in `md` and 9.7 ms in `md_high_precision`. An isolated atom takes its reference energy, as in the other modes, and `activation_checkpointing=True` runs Nitro's chunked-edge program for it too.
+- **`inference_settings` is now required** for `get_predict_unit`, `load_predict_unit`, `MLIPPredictUnit` and `FAIRChemCalculator.from_model_checkpoint`: there is no default mode. Choose `md` (fixed-system MD with UMA Nitro, TF32), `md_high_precision` (UMA Nitro at FP32-level accuracy), `single_point` (FP32 for individual structures, mixed batches, or very large systems), `single_point_fp64` (FP64 for numerical checks) or `md_multigpu` (fixed-system MD with TF32 over multiple GPUs). Without one, the error lists the modes. See [Choosing inference_settings](common_tasks/ase_calculator.md#choosing-inference-settings).
+- **No mode falls back to another.** A request the selected mode cannot serve (UMA Nitro on another GPU or checkpoint, a batch or a change in composition, task, charge or spin for an MD mode, a Nitro that cannot start or fails on its first call) raises with the actual error first, then the list of modes. When Nitro cannot start (a missing package, an old NVIDIA driver, no C compiler), the error includes a suggested fix.
+- **Legacy names still work** and warn once with the mode they select: `nitro` and `nitro-tf32` select `md`, `nitro-fp32` and `high-precision` select `md_high_precision`, `batch` selects `single_point`, and `multigpu` selects `md_multigpu`. `default` and `turbo` are removed. `high-precision` used to run the merged, compiled FP32 model without Nitro; pass `inference_settings_high_precision()` for those settings. See [Legacy inference settings](common_tasks/ase_calculator.md#legacy-inference-settings).
+- **TF32 modes (`md_multigpu` and custom settings with `tf32=True`) build the edge rotations at full FP32 precision.** Whether cuBLAS runs the small GEMMs that build the l=2 Wigner blocks and reorder the rotations on TF32 tensor cores depends on the GPU: H100 and H200 did, GB300 did not. TF32 rounding made the rotations, and the forces, jump as atoms moved, so finite-difference vibrational frequencies on H100 and H200 failed the regression suite (median error 4.7 cm⁻¹ against a 3.5 cm⁻¹ limit). They now run in FP32 on every GPU (1.1 cm⁻¹ on H200, 1.2 cm⁻¹ on GB300), with no measurable runtime cost.
 
 ---
 
@@ -1229,12 +1230,30 @@ os.environ['HF_TOKEN'] = 'MY_TOKEN'
 (choosing-inference-settings)=
 ## Choosing inference_settings
 
-`inference_settings` is required; there is no default mode. Choose `md` or `md_high_precision` (UMA Nitro, below), `single_point`, `single_point_fp64` or `md_multigpu`, or pass an `InferenceSettings` object ([custom modes](#custom-modes-for-advanced-users)). Without one, the predictor raises with the list of modes. No mode falls back to another: a request the selected mode cannot serve raises with the actual error, then the list of modes.
+`inference_settings` is required for `get_predict_unit`, `load_predict_unit`,
+`MLIPPredictUnit` and `FAIRChemCalculator.from_model_checkpoint`: there is no
+default mode, so a single point, a benchmark or an MD run never runs a mode it
+did not ask for. Choose one of these modes:
+
+| Mode | Use it for | Precision | What runs |
+| --- | --- | --- | --- |
+| `md` | Fixed-system MD (and relaxations) with UMA Nitro | TF32 | UMA Nitro |
+| `md_high_precision` | Fixed-system MD with UMA Nitro at FP32-level accuracy | FP32 | UMA Nitro |
+| `single_point` | Individual structures, mixed batches, or very large systems | FP32 | The general model: MOLE unmerged, not compiled, activation checkpointing to save GPU memory |
+| `single_point_fp64` | Numerical checks | FP64 | The general model in float64, with activation checkpointing as in `single_point` |
+| `md_multigpu` | Fixed-system MD over multiple GPUs (`workers=N`) | TF32 | Merged MOLE and `torch.compile` |
 
 (uma-nitro)=
-## UMA Nitro (md and md_high_precision)
+### UMA Nitro: md and md_high_precision
 
-We recommend `md` for MD and other standard single-system workflows such as relaxations. For `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and `esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL) and A100 GPUs, it runs UMA Nitro, a standalone model with fused Triton and CuTe kernels for single-system energy, force, and stress evaluation. Nitro is much faster than `md_multigpu` for single-GPU MD and relaxations. Anything Nitro cannot serve (another checkpoint or GPU, the CPU, multi-worker inference with `workers > 1`, a batch, a change in composition, task, charge, or spin, Hessians) raises.
+`md` and `md_high_precision` run UMA Nitro: fused kernels written for each GPU,
+for single-system energy, force, and stress evaluation. Nitro serves
+`uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
+`esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL),
+and A100 GPUs. GB200 runs the GB300
+kernels and H100 runs the H200 kernels. `md` uses TF32 matrix multiplies, which
+is faster; `md_high_precision` runs at FP32-level accuracy. We recommend them for
+MD and other single-system workflows such as relaxations.
 
 ```{code-cell} python3
 :tags: [skip-execution]
@@ -1244,20 +1263,29 @@ predictor = pretrained_mlip.get_predict_unit(
 )
 ```
 
-`md` computes with TF32 matrix multiplies (as does `md_multigpu`), so the predictor warns once that higher-order derivatives such as phonons are less accurate. Use `inference_settings="md_high_precision"` for Nitro at FP32 precision.
+A Nitro predictor serves the composition, task, charge, and spin of its first
+call, one system per call. Anything Nitro cannot serve raises: another checkpoint
+or GPU, the CPU, multi-worker inference with `workers > 1`, a batch, a change in
+composition, task, charge, or spin, Hessians, model `overrides`, or
+`assert_on_nans=True`. For fixed-system MD with a checkpoint Nitro does not
+serve, use `md_multigpu`.
+
+TF32 modes warn once that higher-order derivatives such as phonons are less
+accurate. Nitro compiles its kernels when a process first uses it, which takes
+about half a minute, so it pays off over runs of a few thousand steps or more.
 
 :::{admonition} Acknowledgement
 :class: tip
 Special thanks to Emanuele Arcelli and Max Zhdanov (for their [FlashUMA work](https://github.com/ArcelliEmanuele/flash-uma)), Carole-Jean Wu, Christian Puhrsch, Zachary DeVito, Aditya Venkataraman, Michael Lazos, and Animesh Jain, all of whom contributed to and helped improve UMA Nitro.
 :::
 
-:::{note}
-The `turbo` mode is no longer available. Please use `md` instead; for multi-worker inference, use `md_multigpu`, which has turbo's former settings.
-:::
+### single_point
 
-## Single-point modes
-
-Use `single_point` for individual structures, for heterogeneous batches whose systems differ in composition, task, charge, or spin, and for very large systems. It keeps MOLE unmerged, leaves compilation disabled, and uses activation checkpointing to save GPU memory. `single_point_fp64` runs the same model in float64 for numerical checks. The named mode provides a stable entry point for future batch-specific optimizations, such as compilation without MOLE merging.
+`single_point` runs the general model in FP32: MOLE unmerged, not compiled, and
+activation checkpointing to save GPU memory. It serves any structure, mixed
+batches whose systems differ in composition, task, charge, or spin, and very
+large systems. The named mode provides a stable entry point for future
+optimizations of heterogeneous inputs, such as compilation without MOLE merging.
 
 ```{code-cell} python3
 predictor = pretrained_mlip.get_predict_unit(
@@ -1265,9 +1293,14 @@ predictor = pretrained_mlip.get_predict_unit(
 )
 ```
 
-## md_multigpu mode
+### md_multigpu
 
-Like `md`, `md_multigpu` (formerly `multigpu` and `turbo`) is a reduced-precision mode: merged MOLE weights and `torch.compile`, with TF32 matrix multiplies for speed. Use it with `workers > 1` (Nitro runs on a single GPU), or for MD with a checkpoint or GPU Nitro does not serve. It raises if composition, task, charge, or spin changes.
+`md_multigpu` (formerly `multigpu` and `turbo`) is a reduced-precision mode:
+merged MOLE weights and `torch.compile`, with TF32 matrix multiplies for speed.
+Use it with `workers > 1` (UMA Nitro runs on a single GPU; see
+[Multi-GPU Inference](#multi-gpu-inference)) or for fixed-system MD with a
+checkpoint Nitro does not serve. Like the Nitro modes, it serves the composition,
+task, charge, and spin of its first call and raises for another one.
 
 ```{code-cell} python3
 predictor = pretrained_mlip.get_predict_unit(
@@ -1276,18 +1309,28 @@ predictor = pretrained_mlip.get_predict_unit(
 ```
 
 (legacy-inference-settings)=
-## Legacy inference settings
+### Legacy inference settings
 
-The names used before these modes still work: each selects a mode and warns once.
+The names used before these modes still work: each selects a mode and logs a
+one-time warning naming it.
 
 | Legacy name | Mode |
 | --- | --- |
 | `nitro`, `nitro-tf32` | `md` |
-| `nitro-fp32`, `high-precision` | `md_high_precision` |
+| `nitro-fp32` | `md_high_precision` |
+| `high-precision` | `md_high_precision` |
 | `batch` | `single_point` |
 | `multigpu` | `md_multigpu` |
+| `default` | removed: choose a mode |
+| `turbo` | removed: use `md`, or `md_multigpu` for multi-worker inference |
 
-`default` is removed. `high-precision` used to run the merged, compiled FP32 model without Nitro; for those settings pass `inference_settings_high_precision()` from `fairchem.core.units.mlip_unit.api.inference`.
+`high-precision` used to run the merged, compiled FP32 model without Nitro. It
+now selects `md_high_precision`, which needs a GPU and checkpoint UMA Nitro
+supports. For the former behavior, pass the settings themselves:
+`inference_settings=inference_settings_high_precision()` (from
+`fairchem.core.units.mlip_unit.api.inference`). Previously, the default
+(`nitro-fp32`) and the Nitro modes fell back to another mode when they could not
+serve a request; they now raise instead.
 
 ## Custom modes for advanced users
 
@@ -1438,8 +1481,8 @@ See the [installation guide](../install.md) for complete environment and access
 instructions.
 
 The checked-in configurations target a CUDA GPU. To run one on CPU, override
-the launcher device, the calculator device and the inference mode (CPU
-inference is much slower):
+the launcher device, the calculator device, and the inference mode (UMA Nitro
+needs a GPU; CPU inference is much slower):
 
 ```bash
 fairchem -c packages/fairchem-core/configs/uma/md/nvt.yaml \
@@ -1447,11 +1490,14 @@ fairchem -c packages/fairchem-core/configs/uma/md/nvt.yaml \
   runner.calculator.inference_settings=single_point
 ```
 
-The examples select `inference_settings: md`, UMA Nitro with TF32, which runs on
-NVIDIA GB300, GB200, H200, H100 and A100 GPUs. On other GPUs, or when the TF32
-precision trade-off is not appropriate, choose another
-[mode](ase_calculator.md#choosing-inference-settings) in Python or with the Hydra
-override `runner.calculator.inference_settings=<mode>`.
+The examples select `inference_settings: md`, UMA Nitro with TF32 matrix
+multiplies, which runs on the GPUs Nitro supports (GB300, GB200, H200, H100,
+and A100). On other GPUs use `md_multigpu`; hardware-accelerated TF32 requires
+an NVIDIA GPU with compute capability 8.0 or newer (Ampere or a later
+architecture). For FP32 use `md_high_precision` on a GPU Nitro supports, or
+`single_point` elsewhere, in Python or with the Hydra override
+`runner.calculator.inference_settings=<mode>`. See
+[Choosing inference_settings](ase_calculator.md#choosing-inference-settings).
 
 ## Run NVT directly with ASE
 
@@ -1498,9 +1544,9 @@ trajectory.close()
 ```
 
 `md` inference is a good fit for MD because composition, task, charge, and
-spin normally remain fixed throughout a trajectory. It runs UMA Nitro with
-TF32; the hardware requirement and alternatives are
-described in [Prerequisites](#prerequisites).
+spin normally remain fixed throughout a trajectory. It runs UMA Nitro with TF32;
+the GPUs it needs and the alternatives are described in
+[Prerequisites](#prerequisites).
 
 The explicit `FixCom` constraint with `fixcm=False` follows ASE's recommended
 Langevin behavior. ASE's legacy internal `fixcm=True` correction does not
@@ -2645,13 +2691,13 @@ The `<profile>` argument selects an inference configuration. The preset
 profiles take their settings from FAIRChem's named inference settings
 (`preset:` in the profile YAML), so they follow the library:
 
-| Profile | TF32 | Merged MOLE | Compiled | Model or backend | Expected tier |
-| --- | --- | --- | --- | --- | --- |
-| `nitro-fp32` | no | yes | n/a | UMA Nitro | `PASS@FP32` |
-| `nitro-tf32` | yes | yes | n/a | UMA Nitro | `PASS@TF32` |
-| `high-precision` | no | yes | yes | `umas_fast_gpu` | `PASS@FP32` |
-| `multigpu` | yes | yes | yes | `umas_fast_gpu` | `PASS@TF32` |
-| `batch` | no | no | no | `general`, activation checkpointing | `PASS@FP32` |
+| Profile | Mode | TF32 | Merged MOLE | Compiled | Model or backend | Expected tier |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nitro-fp32` | `md_high_precision` | no | yes | n/a | UMA Nitro | `PASS@FP32` |
+| `nitro-tf32` | `md` | yes | yes | n/a | UMA Nitro | `PASS@TF32` |
+| `high-precision` | (explicit settings) | no | yes | yes | `umas_fast_gpu` | `PASS@FP32` |
+| `multigpu` | `md_multigpu` | yes | yes | yes | `umas_fast_gpu` | `PASS@TF32` |
+| `batch` | `single_point` | no | no | no | `general`, activation checkpointing | `PASS@FP32` |
 
 A mode that cannot serve a request raises instead of falling back, so a passing
 `nitro-fp32` or `nitro-tf32` run used UMA Nitro throughout.
@@ -3290,9 +3336,9 @@ new profile without a rebuild.
    hyphens (`my-profile`); `test_settings.py` checks it.
 2. Choose the settings in one of two ways:
    - `preset:` names a FAIRChem inference mode (`md`, `md_high_precision`,
-     `single_point`, `single_point_fp64`, `md_multigpu`, or `traineval`), and an
-     optional `inference_settings:` mapping overrides some of its fields.
-     The profile then follows the library's preset.
+     `single_point`, `single_point_fp64`, `md_multigpu`, or `traineval`), and
+     an optional `inference_settings:` mapping overrides some of its fields.
+     The profile then follows the library's mode.
    - `inference_settings:` alone, with
      `_target_: fairchem.core.units.mlip_unit.api.inference.InferenceSettings`,
      spells out every setting, as `fp32_eager.yaml` does.
@@ -5766,9 +5812,7 @@ from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
 traj = read("desorption_id_83_2409_9_111-4_neb1.0.traj", ":")
 images = traj[0:10]
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 
 neb = DyNEB(images, k=1)
 for image in images:
@@ -6205,9 +6249,7 @@ from __future__ import annotations
 
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 ```
 
@@ -6753,9 +6795,7 @@ Running the model with QuasiNewton prints at each relaxation step which is a lot
 os.makedirs(f"data/{bulk_src_id}_{adsorbate_smiles_h}", exist_ok=True)
 
 # Define the
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 ```
 
@@ -7185,9 +7225,7 @@ from ase.optimize import LBFGS
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from fairchem.core.components.calculate.recipes.adsorbml import run_adsorbml
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 
 outputs = run_adsorbml(
@@ -7368,9 +7406,7 @@ product2_configs = AdsorbateSlabConfig(
 
 ```{code-cell} ipython3
 # Instantiate the calculator
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 ```
 
@@ -8213,9 +8249,7 @@ A pre-trained model can be loaded using `FAIRChemCalculator`. In this example, w
 ```{code-cell}
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="odac")
 ```
 
@@ -8514,9 +8548,7 @@ We don't set a device here, so we get a warning about using a CPU device. You ca
 ```{code-cell}
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 ```
 
 ```{code-cell}
@@ -8550,9 +8582,7 @@ from ase.build import add_adsorbate, fcc100, molecule
 from ase.optimize import LBFGS
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 
 # Set up your system as an ASE atoms object
@@ -8580,9 +8610,7 @@ from ase.filters import FrechetCellFilter
 from ase.optimize import FIRE
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="omat")
 
 atoms = bulk("Fe")
@@ -8605,9 +8633,7 @@ from ase.io import Trajectory
 from ase.md.langevin import Langevin
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
 atoms = molecule("H2O")
@@ -8671,9 +8697,7 @@ from ase.build import add_adsorbate, fcc111
 from ase.optimize import BFGS
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 ```
 
@@ -8755,9 +8779,7 @@ axs[1].set_axis_off()
 from ase import Atoms
 from ase.optimize import BFGS
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
 from ase.vibrations import Vibrations
@@ -8787,9 +8809,7 @@ from ase.filters import FrechetCellFilter
 from ase.optimize import FIRE
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 
 cu = Atoms(
     [Atom("Cu", [0.000, 0.000, 0.000])],
@@ -8892,9 +8912,7 @@ Phonons have applications in computing the stability and free energy of solids. 
 from ase.build import bulk
 from ase.phonons import Phonons
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="omat")
 
 # Setup crystal
@@ -8965,9 +8983,7 @@ from ase.build import add_adsorbate, fcc111, molecule
 from ase.optimize import LBFGS
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 
 # Set up your system as an ASE atoms object
@@ -9236,9 +9252,7 @@ for facet in ["111", "100", "110", "211"]:
 
 # Initialize the UMA-S-1P2P1 predictor
 print("\nLoading UMA-S-1P2P1 model...")
-predictor = pretrained_mlip.get_predict_unit(
-    "uma-s-1p2p1", inference_settings="single_point"
-)
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 print("✓ Model loaded successfully!")
 ```
 

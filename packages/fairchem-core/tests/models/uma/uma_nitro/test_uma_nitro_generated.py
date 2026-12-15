@@ -19,7 +19,7 @@ import pytest
 from fairchem.core.models.uma.uma_nitro import NITRO_VARIANTS
 from fairchem.core.scripts import flatten_uma_nitro
 
-NAMES = sorted(set(NITRO_VARIANTS.values()))
+NAMES = sorted(NITRO_VARIANTS.values())
 
 
 def _module(name):

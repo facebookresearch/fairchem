@@ -18,6 +18,7 @@ from e3nn.math import direct_sum
 from e3nn.o3 import matrix_to_angles, spherical_harmonics, wigner_D
 
 from fairchem.core.datasets.atomic_data import AtomicData, atomicdata_list_to_batch
+from fairchem.core.models.uma import escn_md
 from fairchem.core.models.uma.escn_md import (
     MLP_EFS_Head,
     eSCNMDBackbone,
@@ -267,6 +268,9 @@ def test_force_only_hessian_inference(hessian_vmap):
     )
 
 
+AC_CHUNK = 97  # edges per chunk, so every layer runs many chunks
+
+
 def _small_backbone(num_experts: int, activation_checkpointing: bool):
     torch.manual_seed(0)
     kwargs = dict(
@@ -286,7 +290,9 @@ def _small_backbone(num_experts: int, activation_checkpointing: bool):
 
 
 def _two_cu_systems():
-    # Rattled 32- and 8-atom Cu cells in one batch (~2,000 edges).
+    """
+    Rattled 32- and 8-atom Cu cells in one batch (~2,000 edges).
+    """
     data = []
     for repeats, seed in (((2, 2, 2), 0), ((1, 1, 2), 1)):
         atoms = bulk("Cu", "fcc", a=3.61, cubic=True).repeat(repeats)
@@ -314,11 +320,8 @@ def test_activation_checkpointing_matches_full_graph(monkeypatch, num_experts):
     embeddings and position gradients as the full graph. With MoLE experts, the
     two systems' edge ranges straddle chunk boundaries.
     """
-    # 97 edges a chunk, so every layer runs many chunks.
     monkeypatch.setattr(
-        "fairchem.core.models.uma.escn_md."
-        "ESCNMD_DEFAULT_EDGE_ACTIVATION_CHECKPOINT_CHUNK_SIZE",
-        97,
+        escn_md, "ESCNMD_DEFAULT_EDGE_ACTIVATION_CHECKPOINT_CHUNK_SIZE", AC_CHUNK
     )
     batch = _two_cu_systems()
     reference = _small_backbone(num_experts, activation_checkpointing=False)
