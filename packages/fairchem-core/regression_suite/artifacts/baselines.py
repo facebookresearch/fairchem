@@ -47,16 +47,6 @@ def point_current_baseline(baseline: str | Path, link: str | Path) -> None:
     os.replace(temporary, link)
 
 
-def smoke_scope_error(path: str | Path) -> RegressionSchemaError:
-    """
-    Return the one-line refusal of a smoke-scope baseline at ``path``.
-    """
-    return RegressionSchemaError(
-        f"{path} is a smoke-scope baseline, and smoke-scope baselines were "
-        "removed; build a full-scope one with `python -m regression_suite baseline`"
-    )
-
-
 class BaselineUnavailableError(RuntimeError):
     """
     Raised when a candidate's baseline cannot be read or is not the one expected.
@@ -80,7 +70,10 @@ def check_baseline(
             f"baseline {path} is not available on {socket.gethostname()}: {error}"
         ) from error
     if baseline["scope"] == "smoke":
-        raise smoke_scope_error(path)
+        raise RegressionSchemaError(
+            f"{path} is a smoke-scope baseline, and smoke-scope baselines were "
+            "removed; build a full-scope one with `python -m regression_suite baseline`"
+        )
     if baseline_id is not None and baseline["baseline_id"] != baseline_id:
         raise BaselineUnavailableError(
             f"baseline {path} on {socket.gethostname()} is "
