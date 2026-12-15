@@ -29,11 +29,11 @@ from monty.dev import requires
 from fairchem.core.common.utils import StrEnum
 
 try:
-    from pymatgen.io.ase import AseAtomsAdaptor
+    from pymatgen.optimization.neighbors import find_points_in_spheres
 
     pmg_installed = True
 except ImportError:
-    AseAtomsAdaptor = None
+    find_points_in_spheres = None
     pmg_installed = False
 
 from fairchem.core.graph.radius_graph_pbc_nvidia import get_neighbors_nvidia_atoms
@@ -110,28 +110,34 @@ def size_repr(key: str, item: torch.Tensor, indent=0) -> str:
 
 @requires(pmg_installed, message="Requires `pymatgen` to be installed")
 def get_neighbors_pymatgen(atoms: ase.Atoms, cutoff, max_neigh):
-    """Performs nearest neighbor search and returns edge index, distances,
-    and cell offsets"""
-    struct = AseAtomsAdaptor.get_structure(atoms)
+    """
+    Performs nearest neighbor search and returns center index, neighbor index,
+    distances and cell offsets, sorted by center and then distance.
 
-    # tol of 1e-8 should remove all self loops
-    _c_index, _n_index, _offsets, n_distance = struct.get_neighbor_list(
-        r=cutoff, numerical_tol=1e-8, exclude_self=True
+    Each center keeps its max_neigh nearest neighbors (all if None). Equal
+    distances are ordered by neighbor index, then cell offset.
+    """
+    if (atoms.pbc & ~atoms.cell.any(1)).any():
+        raise ValueError("Every periodic direction needs a cell vector.")
+    positions = np.ascontiguousarray(atoms.positions, dtype=np.float64)
+    c_index, n_index, offsets, n_distance = find_points_in_spheres(
+        positions,
+        positions,
+        r=float(cutoff),
+        pbc=np.ascontiguousarray(atoms.pbc, dtype=np.int64),
+        # a molecule may have no cell: fill in the non-periodic vectors
+        lattice=np.ascontiguousarray(atoms.cell.complete(), dtype=np.float64),
+        tol=1e-8,
     )
-    _nonmax_idx = []
-    for i in range(len(atoms)):
-        idx_i = (_c_index == i).nonzero()[0]
-        # sort neighbors by distance, remove edges larger than max_neighbors
-        idx_sorted = np.argsort(n_distance[idx_i])[:max_neigh]
-        _nonmax_idx.append(idx_i[idx_sorted])
-    _nonmax_idx = np.concatenate(_nonmax_idx)
 
-    _c_index = _c_index[_nonmax_idx]
-    _n_index = _n_index[_nonmax_idx]
-    n_distance = n_distance[_nonmax_idx]
-    _offsets = _offsets[_nonmax_idx]
+    order = np.lexsort((*offsets.T[::-1], n_index, n_distance, c_index))
+    # drop each atom's zero-distance pair with itself
+    order = order[(c_index[order] != n_index[order]) | (n_distance[order] > 1e-8)]
+    if max_neigh is not None:
+        first = np.searchsorted(c_index[order], c_index[order])
+        order = order[np.arange(len(order)) - first < max_neigh]
 
-    return _c_index, _n_index, n_distance, _offsets
+    return c_index[order], n_index[order], n_distance[order], offsets[order]
 
 
 def reshape_features(
@@ -392,7 +398,8 @@ class AtomicData:
             ), "cutoff must be specified for cpu graph construction."
             assert (
                 max_neigh is not None
-            ), "max_neigh must be specified for cpu graph construction."
+                or external_graph_method == ExternalGraphMethod.PYMATGEN
+            ), "max_neigh must be specified for nvidia graph construction."
 
             if external_graph_method == ExternalGraphMethod.PYMATGEN:
                 split_idx_dist = get_neighbors_pymatgen(atoms, radius, max_neigh)
