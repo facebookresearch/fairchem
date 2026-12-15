@@ -30,14 +30,21 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
 
 from fairchem.core.models.uma.uma_nitro import admit
 from fairchem.core.models.uma.uma_nitro._checkpoints import (
-    compatible_checkpoints,
     config_mismatches,
+    user_checkpoints,
     user_list,
 )
 from fairchem.core.units.mlip_unit.api.inference import (
     MLIPInferenceCheckpoint,
     UMANitroNotSupportedError,
 )
+
+
+def _uma_s(**backbone_changes) -> dict:
+    """
+    uma-s-1p2p1's config: model_config with its 64 experts.
+    """
+    return model_config(**{"num_experts": 64, **backbone_changes})
 
 
 def _head(config: dict) -> dict:
@@ -65,6 +72,14 @@ _CHANGES = {
         lambda config, tasks: config["backbone"].pop("use_composition_embedding"),
         "backbone.use_composition_embedding missing",
     ),
+    "experts": (
+        lambda config, tasks: config["backbone"].update(num_experts=8),
+        "backbone.num_experts=8 (expected 64)",
+    ),
+    "no-single-atoms": (
+        lambda config, tasks: config.update(supports_single_atoms=False),
+        "supports_single_atoms=False (expected True)",
+    ),
     "two-heads": (_second_head, "heads has 2 entries"),
     "dipole-task": (
         lambda config, tasks: tasks.append(_task("omat", "dipole", "system", False)),
@@ -78,23 +93,21 @@ _CHANGES = {
 
 
 def test_uma_s_config_matches():
-    assert config_mismatches(model_config(), TASKS) == []
+    assert config_mismatches(_uma_s(), TASKS) == []
 
 
 def test_data_keys_may_change():
     """
     Keys fine-tunes change without changing what Nitro computes.
     """
-    config = model_config(
+    config = _uma_s(
         otf_graph=True,
         always_use_pbc=False,
         composition_dropout=0.5,
         moe_dropout=0.5,
         dataset_emb_grad=False,
         cs_emb_grad=False,
-        num_experts=8,
     )
-    config["supports_single_atoms"] = False
     config["backbone"]["dataset_mapping"] = {"omat": "omat", "omol": "omol", "x": "x"}
     _head(config)["dataset_mapping"] = {"omat": "omat", "omol": "omol", "y": "y"}
     assert config_mismatches(config, TASKS) == []
@@ -102,7 +115,7 @@ def test_data_keys_may_change():
 
 @pytest.mark.parametrize(("change", "named"), _CHANGES.values(), ids=_CHANGES)
 def test_config_change_is_a_mismatch(change, named):
-    config, tasks = model_config(), copy.deepcopy(TASKS)
+    config, tasks = _uma_s(), copy.deepcopy(TASKS)
     change(config, tasks)
     mismatches = config_mismatches(config, tasks)
     assert any(named in mismatch for mismatch in mismatches), mismatches
@@ -114,7 +127,7 @@ def _fine_tune(path: Path, **backbone_changes) -> MLIPInferenceCheckpoint:
     weights, so it has none.
     """
     checkpoint = MLIPInferenceCheckpoint(
-        model_config=model_config(**backbone_changes),
+        model_config=_uma_s(**backbone_changes),
         model_state_dict={},
         ema_state_dict={},
         tasks_config=copy.deepcopy(TASKS),
@@ -164,13 +177,13 @@ def test_reads_md5sum_lines():
         f"# my fine-tunes\n\n{plain}  my_ft.pt\n{binary} *my_ft.pt\n"
         f"{upper.upper()}  my_ft.pt\n{bare}\n"
     )
-    assert {plain, binary, upper, bare} <= compatible_checkpoints()
+    assert {plain, binary, upper, bare} <= user_checkpoints()
 
 
 def test_malformed_user_list_raises_naming_the_line():
     user_list().write_text(f"{_DIGEST}  ok.pt\nmy_ft.pt\n")
     with pytest.raises(ValueError, match=re.escape(f"{user_list()}:2")):
-        compatible_checkpoints()
+        user_checkpoints()
 
 
 @pytest.mark.parametrize(

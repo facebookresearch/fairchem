@@ -40,8 +40,8 @@ import torch
 
 from fairchem.core.common.checksums import cached_file_md5
 from fairchem.core.models.uma.uma_nitro._checkpoints import (
-    compatible_checkpoints,
     config_mismatches,
+    user_checkpoints,
     user_list,
 )
 from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
@@ -119,7 +119,7 @@ def admit(checkpoint, path) -> None:
             f"which Nitro's kernels hard-code: {'; '.join(mismatches)}"
         )
     listing = user_list()
-    if digest not in compatible_checkpoints():
+    if digest not in user_checkpoints():
         command = (
             f"mkdir -p {shlex.quote(str(listing.parent))} && md5sum "
             f"{shlex.quote(os.path.abspath(path))} >> {shlex.quote(str(listing))}"

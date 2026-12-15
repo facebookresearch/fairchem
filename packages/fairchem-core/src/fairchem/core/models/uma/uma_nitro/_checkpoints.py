@@ -8,26 +8,23 @@ The fine-tunes of uma-s-1p2p1 a user lists for UMA Nitro.
 
 Nitro's kernels hard-code uma-s-1p2p1's architecture, so ``uma_nitro.admit``
 runs a checkpoint it does not ship only when its MD5 is in the user's list
-(``compatible_checkpoints``) and the config HydraModel would build from it
+(``user_checkpoints``) and the config HydraModel would build from it
 matches that architecture (``config_mismatches``).
 """
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from fairchem.core._config import config_dir
 from fairchem.core.units.mlip_unit.api.inference import NITRO_MODEL_ID
-
-LIST_NAME = "nitro_compatible_checkpoints.txt"
-SHIPPED_LIST = Path(__file__).with_name(LIST_NAME)
 
 # An md5sum output line; md5sum prefixes a backslash when it escapes the name.
 _LIST_LINE = re.compile(r"\\?(?P<digest>[0-9a-fA-F]{32})(?:\s+\*?.*)?")
 
-SUPPORTED_PROPERTIES = frozenset({"energy", "forces", "stress"})
+_SUPPORTED_PROPERTIES = frozenset({"energy", "forces", "stress"})
 
 _ANY = object()
 
@@ -35,7 +32,7 @@ _REFERENCE_CONFIG = {
     "_target_": "fairchem.core.models.base.HydraModel",
     "model_id": NITRO_MODEL_ID,
     "pass_through_head_outputs": True,
-    "supports_single_atoms": _ANY,
+    "supports_single_atoms": True,
     "backbone": {
         "model": "fairchem.core.models.uma.escn_moe.eSCNMDMoeBackbone",
         "max_num_elements": 100,
@@ -69,7 +66,7 @@ _REFERENCE_CONFIG = {
         "moe_dropout": _ANY,
         "dataset_emb_grad": _ANY,
         "cs_emb_grad": _ANY,
-        "num_experts": _ANY,
+        "num_experts": 64,
     },
 }
 
@@ -128,7 +125,7 @@ def config_mismatches(model_config: Mapping, tasks_config: Sequence) -> list[str
     if shape is _WRAPPED_HEAD:
         mappings.append(head.get("dataset_mapping") or {})
     for task in tasks_config:
-        if task["property"] not in SUPPORTED_PROPERTIES:
+        if task["property"] not in _SUPPORTED_PROPERTIES:
             mismatches.append(
                 f"task {task['name']!r} predicts {task['property']!r} (expected "
                 "energy, forces or stress)"
@@ -144,19 +141,22 @@ def config_mismatches(model_config: Mapping, tasks_config: Sequence) -> list[str
 
 def user_list() -> Path:
     """
-    The user's list of Nitro-compatible checkpoints, which may not exist.
+    The user's list of Nitro-compatible checkpoints, which may not exist:
+    ``$FAIRCHEM_CONFIG_DIR``, else ``~/.fairchem``, read on each call.
     """
-    return Path(config_dir()) / LIST_NAME
+    directory = os.environ.get("FAIRCHEM_CONFIG_DIR") or "~/.fairchem"
+    return Path(directory).expanduser() / "nitro_compatible_checkpoints.txt"
 
 
-def _read_list(path: Path) -> set[str]:
+def user_checkpoints() -> set[str]:
     """
-    Read the lowercase MD5 digests of an md5sum-format list, skipping blank
-    lines and ``#`` comments; empty if the file does not exist.
+    The lowercase MD5 digests in the user's list, an md5sum-format file whose
+    blank lines and ``#`` comments are skipped; empty if it does not exist.
 
     Raises:
         ValueError: If a line is not an md5sum line.
     """
+    path = user_list()
     try:
         text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
@@ -174,10 +174,3 @@ def _read_list(path: Path) -> set[str]:
             )
         digests.add(match["digest"].lower())
     return digests
-
-
-def compatible_checkpoints() -> set[str]:
-    """
-    The MD5 digests in the shipped and the user's checkpoint lists.
-    """
-    return _read_list(SHIPPED_LIST) | _read_list(user_list())
