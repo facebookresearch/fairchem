@@ -130,17 +130,11 @@ def selected_suites(
     unsupported = unsupported_suites_for_profile(profile)
     if configured is None:
         skipped = off_domain_skips(configured, available, map_tasks_to)
-        chosen = tuple(
+        return tuple(
             suite
             for suite in available
             if suite not in unsupported and suite not in skipped
         )
-        if skipped and not chosen:
-            raise CommandError(
-                f"every suite left to run is off-domain for {map_tasks_to} "
-                f"({', '.join(skipped)}); name the ones to run with --suite"
-            )
-        return chosen
     selected = {str(suite).replace("_", "-") for suite in configured}
     unknown = selected - set(SUITES)
     if unknown:
