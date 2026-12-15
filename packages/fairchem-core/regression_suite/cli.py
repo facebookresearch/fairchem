@@ -638,7 +638,7 @@ def _finetune(args: argparse.Namespace, settings: DictConfig) -> int:
         # Fine-tunes share file names such as inference_ckpt.pt, so the identity
         # names the contents and a retrained file gets its own baseline.
         digest = cached_file_md5(args.checkpoint)
-        checkpoint_id = f"{args.checkpoint_name}-{digest[:8]}"
+        checkpoint_id = f"{Path(args.checkpoint).stem}-{digest[:8]}"
         model += ["--checkpoint-id", checkpoint_id]
     # A baseline keeps one head, so each head of a checkpoint gets its own.
     name = args.name or f"{checkpoint_id}-{head}-{_short_commit(checkout_root())}"
@@ -1049,9 +1049,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Jobs run in the source checkout, so a relative path must not reach them.
     checkpoint = getattr(args, "checkpoint", None)
     if checkpoint and checkpoint not in pretrained_mlip.available_models:
-        # Identities name the file typed, not a symlink's target such as an HF blob.
-        args.checkpoint_name = Path(checkpoint).stem
-        args.checkpoint = str(Path(checkpoint).expanduser().resolve())
+        args.checkpoint = str(Path(checkpoint).expanduser().absolute())
     try:
         return _COMMANDS[args.command](args, load_settings())
     except DeviceUnavailableError as error:

@@ -3014,10 +3014,9 @@ runs them in order. The `full` step prints the report's overviews, with one
 verdict per suite, and the report paths. `--suite`, `--name`, `--device`,
 `--wandb`, and `--dry-run` work as for `baseline`, and `--suite` also limits
 the `full` check. `--profile` selects the graded profile, and `--run-on`
-defaults to `auto`, as for checks. A checkpoint file's identity is the file
-name as typed, so a Hugging Face snapshot link keeps its own name, and the first
-eight hex digits of its MD5, such as `ft-01e296c3`, so a retrained file gets
-its own baseline. The default baseline name is the identity, the head, and the
+defaults to `auto`, as for checks. A checkpoint file's identity is its file
+name and the first eight hex digits of its MD5, such as `ft-01e296c3`, so a
+retrained file gets its own baseline. The default baseline name is the identity, the head, and the
 commit, such as `ft-01e296c3-omat-f5facda5`, so each head gets its own
 baseline. A rerun from the same commit, or with the same `--name`, resumes the
 baseline and, once it is sealed, reuses it; a rerun from another commit builds

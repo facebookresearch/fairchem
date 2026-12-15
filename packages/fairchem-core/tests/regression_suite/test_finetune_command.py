@@ -205,7 +205,7 @@ def test_a_symlinked_checkpoint_is_named_after_the_link(root, tmp_path, capsys):
     assert cli.main(command) == 0
 
     step = capsys.readouterr().out.splitlines()[1]
-    model = f"--checkpoint {blob.resolve()} --checkpoint-id {identity}"
+    model = f"--checkpoint {link} --checkpoint-id {identity}"
     assert f"{model} --map-tasks-to omat --name {identity}-omat-abc12345" in step
 
 
