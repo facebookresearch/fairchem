@@ -1,3 +1,6 @@
 _target_: fairchem.core.FAIRChemCalculator.from_model_checkpoint
 name_or_path: ${checkpoint.ckpt_path}
 task_name: ???
+# Benchmarks evaluate many different structures; override for MD, e.g.
+# calculator.inference_settings=md
+inference_settings: single_point

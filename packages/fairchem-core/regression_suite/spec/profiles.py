@@ -28,6 +28,7 @@ PROFILE_ALIASES = {
     "tf32": "tf32_eager",
     "fp32": "fp32_eager",
     "fp64": "fp64_eager",
+    "nitro": "nitro_tf32",
 }
 
 

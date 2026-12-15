@@ -196,6 +196,9 @@ You must use the same task that you used for fine-tuning!
 from fairchem.core.units.mlip_unit import load_predict_unit
 from fairchem.core import FAIRChemCalculator
 
-predictor = load_predict_unit("/tmp/finetune_dir/some_id/checkpoints/final/inference_ckpt.pt")
+predictor = load_predict_unit(
+    "/tmp/finetune_dir/some_id/checkpoints/final/inference_ckpt.pt",
+    inference_settings="single_point",
+)
 calc = FAIRChemCalculator(predictor, task_name="omat")
 ```

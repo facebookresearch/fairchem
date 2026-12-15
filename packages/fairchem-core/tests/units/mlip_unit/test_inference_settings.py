@@ -8,25 +8,34 @@ LICENSE file in the root directory of this source tree.
 from __future__ import annotations
 
 import dataclasses
+import logging
 
 import pytest
 import torch
 
+from fairchem.core.units.mlip_unit.api import inference
 from fairchem.core.units.mlip_unit.api.inference import (
+    INFERENCE_MODES,
+    LEGACY_INFERENCE_SETTINGS,
     NAME_TO_INFERENCE_SETTING,
     InferenceSettings,
     describe_inference_settings,
     guess_inference_settings,
     inference_settings_batch,
-    inference_settings_default,
+    inference_settings_error,
+    inference_settings_help,
     inference_settings_high_precision,
+    inference_settings_md,
+    inference_settings_md_high_precision,
+    inference_settings_md_multigpu,
     inference_settings_multigpu,
     inference_settings_nitro,
+    inference_settings_single_point,
+    inference_settings_single_point_fp64,
     inference_settings_traineval,
 )
 from fairchem.core.units.mlip_unit.predict import (
     _REDUCED_PRECISION_WARNING,
-    _describe_settings_change,
     _uses_reduced_precision,
 )
 
@@ -38,74 +47,177 @@ def test_default_dtype_is_float32():
     assert settings.base_precision_dtype is torch.float32
 
 
-def test_named_modes_use_expected_paths():
-    high_precision = inference_settings_high_precision()
-    batch = inference_settings_batch()
-    multigpu = inference_settings_multigpu()
+# --- the modes ---
 
-    assert high_precision.merge_mole is True
-    assert high_precision.compile is True
-    assert high_precision.tf32 is False
-    assert high_precision.activation_checkpointing is False
-    assert batch.merge_mole is False
-    assert batch.compile is False
-    assert batch.tf32 is False
-    assert batch.activation_checkpointing is True
+
+def test_the_help_lists_the_five_modes_one_per_line():
+    assert list(INFERENCE_MODES) == [
+        "md",
+        "md_high_precision",
+        "single_point",
+        "single_point_fp64",
+        "md_multigpu",
+    ]
+    lines = inference_settings_help().splitlines()
+    assert lines[0] == "Choose one:"
+    assert lines[1] == "  md                \u2014 Fixed-system MD with Nitro v2 TF32."
+    assert lines[2] == (
+        "  md_high_precision \u2014 Fixed-system MD with Nitro v2 at FP32-level "
+        "accuracy."
+    )
+    assert lines[3].startswith("  single_point      \u2014 FP32 for individual")
+    assert lines[4] == "  single_point_fp64 \u2014 FP64 for numerical checks."
+    assert lines[5] == (
+        "  md_multigpu       \u2014 Fixed-system MD with TF32 over multiple GPUs."
+    )
+    assert lines[6] == "For legacy inference_settings please see documentation."
+    assert len(lines) == 7
+
+
+def test_each_mode_is_named_and_listed():
+    assert set(INFERENCE_MODES) <= set(NAME_TO_INFERENCE_SETTING)
+    for name in INFERENCE_MODES:
+        assert guess_inference_settings(name) is NAME_TO_INFERENCE_SETTING[name]
+
+
+def test_md_is_nitro_tf32():
+    md = inference_settings_md()
+    assert md.nitro is True
+    assert md.tf32 is True
+    assert dataclasses.replace(md, nitro=False) == inference_settings_md_multigpu()
+
+
+def test_md_high_precision_is_nitro_fp32():
+    md = inference_settings_md_high_precision()
+    assert md.nitro is True
+    assert md.tf32 is False
+    assert dataclasses.replace(md, nitro=False) == (inference_settings_high_precision())
+
+
+def test_single_point_saves_memory_on_the_general_path():
+    single_point = inference_settings_single_point()
+    assert single_point.tf32 is False
+    assert single_point.activation_checkpointing is True
+    assert single_point.merge_mole is False
+    assert single_point.compile is False
+    assert single_point.nitro is False
+
+
+def test_single_point_fp64_is_the_general_path_in_float64():
+    fp64 = inference_settings_single_point_fp64()
+    assert fp64.base_precision_dtype is torch.float64
+    assert fp64.tf32 is False
+    assert fp64.activation_checkpointing is True
+    assert fp64.merge_mole is False
+    assert fp64.compile is False
+    assert fp64.nitro is False
+
+
+def test_md_multigpu_is_merged_compiled_tf32():
+    multigpu = inference_settings_md_multigpu()
     assert multigpu.merge_mole is True
     assert multigpu.compile is True
     assert multigpu.tf32 is True
     assert multigpu.activation_checkpointing is False
+    assert multigpu.nitro is False
 
 
-def test_batch_is_a_named_inference_mode():
-    assert guess_inference_settings("batch") == inference_settings_batch()
-
-
-def test_turbo_is_no_longer_available_and_points_to_nitro():
-    with pytest.raises(ValueError, match="no longer available. Use the default"):
-        guess_inference_settings("turbo")
-
-
-def test_default_mode_is_nitro():
-    assert inference_settings_default() == inference_settings_nitro()
-    assert guess_inference_settings("default") == inference_settings_nitro()
-
-
-def test_multigpu_is_the_reduced_precision_tf32_counterpart_of_high_precision():
-    """
-    The two presets differ only in tf32: multigpu trades precision for speed.
-    """
-    import dataclasses
-
-    high_precision = guess_inference_settings("high-precision")
-    assert high_precision == inference_settings_high_precision()
-    assert dataclasses.replace(inference_settings_multigpu(), tf32=False) == (
-        high_precision
-    )
-
-
-def test_nitro_mode_is_multigpu_plus_nitro():
-    """
-    Turning nitro off, as every Nitro fallback does, gives exactly multigpu.
-    """
-    import dataclasses
-
-    nitro = inference_settings_nitro()
-
-    assert nitro.nitro is True
-    assert dataclasses.replace(nitro, nitro=False) == inference_settings_multigpu()
-    assert guess_inference_settings("nitro").nitro is True
-    assert guess_inference_settings("default").nitro is True
-    for name in ("high-precision", "batch", "multigpu", "traineval"):
+def test_only_the_md_modes_run_nitro():
+    for name in ("single_point", "single_point_fp64", "md_multigpu", "traineval"):
         assert guess_inference_settings(name).nitro is False
+    for name in ("md", "md_high_precision"):
+        assert guess_inference_settings(name).nitro is True
 
 
-def test_uma_nitro_survives_omegaconf_roundtrip():
+@pytest.mark.parametrize("name", ["md", "md_high_precision"])
+def test_uma_nitro_survives_omegaconf_roundtrip(name):
     import hydra
 
-    config = inference_settings_nitro().to_omegaconf()
+    config = guess_inference_settings(name).to_omegaconf()
     assert config["nitro"] is True
-    assert hydra.utils.instantiate(config) == inference_settings_nitro()
+    assert hydra.utils.instantiate(config) == guess_inference_settings(name)
+
+
+# --- no default ---
+
+
+@pytest.mark.parametrize("value", [None, "default"])
+def test_there_is_no_default_mode(value):
+    with pytest.raises(ValueError, match="inference_settings is required") as error:
+        guess_inference_settings(value)
+    assert inference_settings_help() in str(error.value)
+
+
+@pytest.mark.parametrize("value", ["turbo", "fast_md", "nitro-fp64"])
+def test_an_unknown_name_lists_the_modes(value):
+    with pytest.raises(ValueError, match=f"Unknown inference_settings '{value}'") as e:
+        guess_inference_settings(value)
+    assert inference_settings_help() in str(e.value)
+
+
+def test_another_type_lists_the_modes():
+    with pytest.raises(ValueError, match="got int") as error:
+        guess_inference_settings(3)
+    assert inference_settings_help() in str(error.value)
+
+
+def test_a_settings_object_is_used_as_given():
+    settings = InferenceSettings(tf32=True, merge_mole=False)
+    assert guess_inference_settings(settings) is settings
+
+
+# --- legacy names ---
+
+
+@pytest.mark.parametrize(
+    ("legacy", "mode"),
+    [
+        ("nitro", "md"),
+        ("nitro-tf32", "md"),
+        ("nitro-fp32", "md_high_precision"),
+        ("high-precision", "md_high_precision"),
+        ("batch", "single_point"),
+        ("multigpu", "md_multigpu"),
+    ],
+)
+def test_legacy_names_select_their_mode(legacy, mode, caplog, monkeypatch):
+    assert LEGACY_INFERENCE_SETTINGS[legacy] == mode
+    monkeypatch.setattr(inference, "_WARNED_LEGACY", set())
+    with caplog.at_level(logging.WARNING):
+        assert guess_inference_settings(legacy) is NAME_TO_INFERENCE_SETTING[mode]
+        guess_inference_settings(legacy)
+    assert caplog.text.count(f"inference_settings={legacy!r} is a legacy name") == 1
+    assert f"it selects {mode!r}" in caplog.text
+
+
+def test_legacy_factories_build_their_mode():
+    assert inference_settings_batch() == inference_settings_single_point()
+    assert inference_settings_multigpu() == inference_settings_md_multigpu()
+    assert inference_settings_nitro() == inference_settings_md()
+
+
+# --- errors ---
+
+
+def test_an_error_shows_the_actual_error_first_then_the_modes():
+    message = inference_settings_error(
+        "md", "UMA Nitro requires the same composition, charge, spin, and task"
+    )
+    first, rest = message.split("\n\n", 1)
+    assert first == (
+        "Cannot run with inference_settings='md': UMA Nitro requires the same "
+        "composition, charge, spin, and task"
+    )
+    assert rest == inference_settings_help()
+
+
+def test_an_error_for_custom_settings_names_them():
+    settings = InferenceSettings(tf32=True, merge_mole=False)
+    message = inference_settings_error(describe_inference_settings(settings), "x")
+    assert message.startswith(f"Cannot run with inference_settings={settings!r}: x")
+
+
+# --- dtype ---
 
 
 @pytest.mark.parametrize(
@@ -171,8 +283,10 @@ def test_to_omegaconf_roundtrip():
 @pytest.mark.parametrize(
     "settings",
     [
+        inference_settings_md_high_precision(),
         inference_settings_high_precision(),
-        inference_settings_batch(),
+        inference_settings_single_point(),
+        inference_settings_single_point_fp64(),
         inference_settings_traineval(),
         InferenceSettings(tf32=True, base_precision_dtype=torch.float64),
     ],
@@ -184,10 +298,9 @@ def test_standard_precision_modes_do_not_warn(settings):
 @pytest.mark.parametrize(
     "settings",
     [
-        inference_settings_default(),
-        inference_settings_multigpu(),
+        inference_settings_md_multigpu(),
         InferenceSettings(tf32=True),
-        inference_settings_nitro(),
+        inference_settings_md(),
     ],
 )
 def test_reduced_precision_modes_warn_on_cuda_only(settings):
@@ -200,62 +313,39 @@ def test_reduced_precision_modes_warn_on_cuda_only(settings):
 def test_reduced_precision_warning_is_short_and_says_how_to_get_fp32():
     assert "higher-order derivatives" in _REDUCED_PRECISION_WARNING
     assert "phonon" in _REDUCED_PRECISION_WARNING
-    assert "inference_settings='high-precision'" in _REDUCED_PRECISION_WARNING
+    assert "inference_settings='md_high_precision'" in _REDUCED_PRECISION_WARNING
     assert len(_REDUCED_PRECISION_WARNING) < 220
-
-
-# --- fallback messages ---
-
-
-def test_settings_change_names_changed_fields_and_precision():
-    import dataclasses
-
-    nitro = inference_settings_nitro()
-    from fairchem.core.models.uma.nn.execution_backends import ExecutionMode
-
-    multigpu = dataclasses.replace(
-        nitro, nitro=False, execution_mode=ExecutionMode.UMAS_FAST_GPU
-    )
-    assert _describe_settings_change(nitro, multigpu, "cuda") == (
-        "Now running with nitro=False, execution_mode='umas_fast_gpu' (TF32)."
-    )
-    general = dataclasses.replace(multigpu, merge_mole=False, compile=False)
-    assert _describe_settings_change(multigpu, general, "cpu") == (
-        "Now running with merge_mole=False, compile=False (FP32)."
-    )
-    fp64 = InferenceSettings(base_precision_dtype=torch.float64)
-    assert _describe_settings_change(fp64, fp64, "cuda") == (
-        "Now running with unchanged settings (FP64)."
-    )
 
 
 # --- describe_inference_settings ---
 
 
-@pytest.mark.parametrize("name", sorted(set(NAME_TO_INFERENCE_SETTING) - {"default"}))
-def test_presets_describe_as_their_name(name):
+@pytest.mark.parametrize("name", sorted(NAME_TO_INFERENCE_SETTING))
+def test_modes_describe_as_their_name(name):
     assert describe_inference_settings(guess_inference_settings(name)) == name
 
 
-def test_default_describes_as_nitro():
-    assert describe_inference_settings(inference_settings_default()) == "nitro"
+@pytest.mark.parametrize(("legacy", "mode"), sorted(LEGACY_INFERENCE_SETTINGS.items()))
+def test_legacy_names_describe_as_their_mode(legacy, mode):
+    assert describe_inference_settings(guess_inference_settings(legacy)) == mode
 
 
-def test_preset_with_a_selected_backend_keeps_its_name():
+def test_mode_with_a_selected_backend_keeps_its_name():
     from fairchem.core.models.uma.nn.execution_backends import ExecutionMode
 
     settings = dataclasses.replace(
-        inference_settings_high_precision(),
+        inference_settings_md_multigpu(),
         execution_mode=ExecutionMode.UMAS_FAST_GPU,
     )
-    assert describe_inference_settings(settings) == "high-precision"
+    assert describe_inference_settings(settings) == "md_multigpu"
 
 
 @pytest.mark.parametrize(
     "settings",
     [
         InferenceSettings(tf32=True, merge_mole=False),
-        dataclasses.replace(inference_settings_multigpu(), compile=False),
+        dataclasses.replace(inference_settings_md_multigpu(), compile=False),
+        inference_settings_high_precision(),
     ],
 )
 def test_custom_settings_describe_as_their_full_repr(settings):

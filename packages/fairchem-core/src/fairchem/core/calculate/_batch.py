@@ -79,16 +79,22 @@ class InferenceBatcher:
 
     This class provides a high-level API for running concurrent simulations
     with batched inference calls to an AI model. It supports multiple
-    concurrency backends for different use cases.
+    concurrency backends for different use cases. The predict unit serves
+    batches of different systems, so use a mode such as ``single_point``: the
+    UMA Nitro modes serve one system per call and raise here.
 
     Example:
-        >>> predict_unit = MLIPPredictUnit(model_path, device="cuda")
+        >>> predict_unit = MLIPPredictUnit(
+        ...     model_path, device="cuda", inference_settings="single_point"
+        ... )
         >>> with InferenceBatcher(predict_unit, max_batch_size=1024) as batcher:
         ...     # Run concurrent simulations using batcher.executor
         ...     futures = [batcher.executor.submit(run_sim, atoms) for atoms in systems]
 
     Example with autobatching:
-        >>> predict_unit = MLIPPredictUnit(model_path, device="cuda")
+        >>> predict_unit = MLIPPredictUnit(
+        ...     model_path, device="cuda", inference_settings="single_point"
+        ... )
         >>> data = [AtomicData.from_ase(bulk("Cu"), task_name="omat")]
         >>> with InferenceBatcher(predict_unit) as batcher:
         ...     # Probe for optimal batch size using representative data

@@ -68,15 +68,11 @@ def _simstate_to_atomicdata_batch(
             .expand(n_systems, -1, -1)
         )
 
-    pbc = sim_state.pbc.bool()  # Already a tensor, shape (3,)
-    pbc = pbc.unsqueeze(0).expand(n_systems, 3)  # (n_systems, 3)
+    pbc = sim_state.pbc.bool()  # (n_systems, 3)
 
     if torch.any(pbc):
         cell_col = cell.transpose(-2, -1)  # (n_systems, 3, 3) column vectors
-        pbc_single = pbc[0] if pbc.ndim > 0 else pbc  # (3,) or bool
-        positions = pbc_wrap_batched(
-            positions, cell_col, sim_state.system_idx, pbc_single
-        )
+        positions = pbc_wrap_batched(positions, cell_col, sim_state.system_idx, pbc)
 
     natoms = n_atoms_per_system  # (n_systems,)
 
@@ -246,13 +242,13 @@ class FairChemModel(_TSModelInterface):
         if model_cache_dir and os.path.exists(model_cache_dir):
             self.predictor = pretrained_mlip.get_predict_unit(
                 model,
-                inference_settings="batch",
+                inference_settings="single_point",
                 device=device_str,
                 cache_dir=model_cache_dir,
             )
         else:
             self.predictor = pretrained_mlip.get_predict_unit(
-                model, inference_settings="batch", device=device_str
+                model, inference_settings="single_point", device=device_str
             )
 
         self.implemented_properties = ["energy", "forces"]

@@ -1,6 +1,9 @@
-# FAIRChem's default inference preset (nitro): UMA Nitro where it can run.
-label: default
-preset: default
+# FAIRChem's md mode (legacy names nitro-tf32 and nitro): UMA Nitro with TF32
+# matrix multiplies on the GPUs it has a variant for (GB300, GB200, H200, H100,
+# A100). A request Nitro cannot serve raises instead of falling back, so a
+# passing run used Nitro throughout.
+label: nitro-tf32
+preset: md
 # Nitro serves one system per call, so each structure gets its own predictor.
 predictor_scope: structure
 # Nitro's custom backward has no double backward, so it has no autograd Hessian

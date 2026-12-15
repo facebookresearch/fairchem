@@ -51,7 +51,9 @@ from fairchem.core.datasets import AseDBDataset
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
 ### Define your MLIP calculator
-predictor = pretrained_mlip.get_predict_unit(args.checkpoint, device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    args.checkpoint, device="cuda", inference_settings="single_point"
+)
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
 ### Read in the dataset you wish to submit predictions to
@@ -121,7 +123,9 @@ from fairchem.core import pretrained_mlip, FAIRChemCalculator
 from fairchem.core.components.calculate.recipes.omol import ligand_pocket
 
 ### Define your MLIP calculator
-predictor = pretrained_mlip.get_predict_unit(args.checkpoint, device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    args.checkpoint, device="cuda", inference_settings="single_point"
+)
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
 ### Load the desired evaluation task input data

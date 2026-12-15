@@ -28,7 +28,7 @@ class ASELangevinUMARunner(Runner):
         self,
         atoms_list: list[ase.Atoms],  # Changed to list of atoms
         model_name: str = "uma-s-1p1",
-        settings: InferenceSettings | str = "default",
+        settings: InferenceSettings | str = "md_multigpu",
         task_name: str = "omat",
         timestep_fs: float = 1.0,
         temp_k: float = 300.0,

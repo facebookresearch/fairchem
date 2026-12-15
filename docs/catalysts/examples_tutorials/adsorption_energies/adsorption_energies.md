@@ -168,7 +168,7 @@ Running the model with QuasiNewton prints at each relaxation step which is a lot
 os.makedirs(f"data/{bulk_src_id}_{adsorbate_smiles_h}", exist_ok=True)
 
 # Define the
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1")
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", inference_settings="single_point")
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 ```
 

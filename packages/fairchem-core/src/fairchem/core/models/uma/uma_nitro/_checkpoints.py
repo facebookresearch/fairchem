@@ -4,30 +4,22 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
-Which checkpoints UMA Nitro admits.
+The fine-tunes of uma-s-1p2p1 a user lists for UMA Nitro.
 
-Nitro's kernels hard-code uma-s-1p2p1's architecture, so a checkpoint is
-admitted only when the config HydraModel would build from it matches that
-architecture (``config_mismatches``) and its MD5 is in the shipped list or the
-user's list (``compatible_checkpoints``). ``admit`` decides.
+Nitro's kernels hard-code uma-s-1p2p1's architecture, so ``uma_nitro.admit``
+runs a checkpoint it does not ship only when its MD5 is in the user's list
+(``compatible_checkpoints``) and the config HydraModel would build from it
+matches that architecture (``config_mismatches``).
 """
 
 from __future__ import annotations
 
-import os
 import re
-import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from fairchem.core._config import config_dir
-from fairchem.core.common.checksums import cached_file_md5
-from fairchem.core.units.mlip_unit.api.inference import (
-    NITRO_CHECKPOINT,
-    NITRO_MODEL_ID,
-    UMANitroNotSupportedError,
-)
-from fairchem.core.units.mlip_unit.utils import update_configs
+from fairchem.core.units.mlip_unit.api.inference import NITRO_MODEL_ID
 
 LIST_NAME = "nitro_compatible_checkpoints.txt"
 SHIPPED_LIST = Path(__file__).with_name(LIST_NAME)
@@ -189,50 +181,3 @@ def compatible_checkpoints() -> set[str]:
     The MD5 digests in the shipped and the user's checkpoint lists.
     """
     return _read_list(SHIPPED_LIST) | _read_list(user_list())
-
-
-def admit(checkpoint, path, overrides: dict | None = None) -> None:
-    """
-    Decide whether Nitro runs this checkpoint: its config, with ``overrides``
-    applied, must match uma-s-1p2p1's architecture and its MD5 must be listed.
-
-    Args:
-        checkpoint: The loaded ``MLIPInferenceCheckpoint``.
-        path: The checkpoint file; its MD5 is cached in a ``<path>.md5`` sidecar.
-        overrides: Config overrides the predictor applies to HydraModel.
-
-    Raises:
-        UMANitroNotSupportedError: If Nitro should not run this checkpoint, so
-            the predictor falls back.
-        ValueError: If the file is listed but its own config is one Nitro
-            cannot compute, or a list has a malformed line.
-    """
-    model_config, tasks = checkpoint.model_config, checkpoint.tasks_config
-    architecture = (
-        f"{NITRO_CHECKPOINT}'s architecture, which UMA Nitro's kernels hard-code"
-    )
-    digest = cached_file_md5(path)
-    listed = digest in compatible_checkpoints()
-    mismatches = config_mismatches(model_config, tasks)
-    if listed and mismatches:
-        raise ValueError(
-            f"{path} is listed for UMA Nitro, but it differs from {architecture}: "
-            f"{'; '.join(mismatches)}. Remove its line from {user_list()}"
-        )
-    if overrides:
-        mismatches = config_mismatches(update_configs(model_config, overrides), tasks)
-    if mismatches:
-        raise UMANitroNotSupportedError(
-            f"{path} differs from {architecture}: {'; '.join(mismatches)}"
-        )
-    if not listed:
-        listing = user_list()
-        command = (
-            f"mkdir -p {shlex.quote(str(listing.parent))} && md5sum "
-            f"{shlex.quote(os.path.abspath(path))} >> {shlex.quote(str(listing))}"
-        )
-        raise UMANitroNotSupportedError(
-            f"{path} (md5 {digest}) is not in Nitro's checkpoint lists. If it is "
-            f"a fine-tune of {NITRO_CHECKPOINT}, list it to run it with Nitro: "
-            f"`{command}`"
-        )
