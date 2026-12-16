@@ -49,37 +49,25 @@ from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedErro
 if TYPE_CHECKING:
     from types import ModuleType
 
-# (GPU, precision) -> the file that serves it. Each file holds the kernels of
-# one CUDA architecture, which names it: sm100 (compute capability 10.0 and
-# 10.3, tuned on GB300), sm90 (9.0, tuned on H200) and sm80 (8.0, tuned on
-# A100). The GPU is a whole word of torch.cuda.get_device_name(): "H200" is
-# "NVIDIA H200" or "NVIDIA H200 NVL", not "NVIDIA GH200". Every GPU listed passed
-# the regression suite with its files; H100 and GB200 run files tuned on another
-# GPU (BORROWED_SMS). Every other GPU is refused, including ones of a listed
-# architecture (GH200 is 9.0 like H200, A30 and A800 8.0 like A100, B300 10.3
-# like GB300, B200 10.0 like GB200).
+# The GPUs Nitro passed the regression suite on: name word -> (compute
+# capability, SM count, CUDA architecture of its _inference_<arch>_* files).
+NITRO_GPUS = {
+    "GB300": ((10, 3), 152, "sm100"),
+    "GB200": ((10, 0), 152, "sm100"),
+    "H200": ((9, 0), 132, "sm90"),
+    "H100": ((9, 0), 132, "sm90"),
+    "A100": ((8, 0), 108, "sm80"),
+}
+
 NITRO_VARIANTS = {
-    ("GB300", "tf32"): "_inference_sm100_tf32",
-    ("GB300", "fp32"): "_inference_sm100_fp32",
-    ("GB200", "tf32"): "_inference_sm100_tf32",
-    ("GB200", "fp32"): "_inference_sm100_fp32",
-    ("H200", "tf32"): "_inference_sm90_tf32",
-    ("H200", "fp32"): "_inference_sm90_fp32",
-    ("H100", "tf32"): "_inference_sm90_tf32",
-    ("H100", "fp32"): "_inference_sm90_fp32",
-    ("A100", "tf32"): "_inference_sm80_tf32",
-    ("A100", "fp32"): "_inference_sm80_fp32",
+    (gpu, precision): f"_inference_{arch}_{precision}"
+    for gpu, (_, _, arch) in NITRO_GPUS.items()
+    for precision in ("tf32", "fp32")
 }
 
 # Boards some hosts name by NVIDIA board number rather than product: A100 SXM4
 # modules report "NVIDIA PG509-200" (40 GB) or "NVIDIA PG509-210" (80 GB).
 BOARD_NAMES = {"PG509": "A100"}
-
-# GPUs that run files tuned on another GPU of their architecture, and the SM
-# count those files were tuned at: H100 SXM and NVL (132 SMs, like H200), not
-# H100 PCIe (114) or MIG slices, and GB200 (152 SMs, like GB300), not its MIG
-# slices.
-BORROWED_SMS = {"H100": 132, "GB200": 152}
 
 # The checkpoints Nitro serves, by MD5: uma-s-1p2p1 and its two fine-tunes,
 # which share its backbone, and esen-sm-conserving-all-omol, whose backbone is
@@ -206,15 +194,20 @@ def private_cache_dir(name: str) -> Path:
 
 def nitro_gpu(device) -> str | None:
     """
-    The GPU of ``NITRO_VARIANTS`` that ``device`` is, by a whole word of its
-    name (or of the product its board number names, ``BOARD_NAMES``) and, for a
-    GPU that runs another GPU's files, its SM count; or None.
+    The GPU of ``NITRO_GPUS`` that ``device`` is, by a whole word of its name
+    (or of the product its board number names, ``BOARD_NAMES``), its compute
+    capability and its SM count; or None.
     """
     words = set(re.split(r"[^0-9A-Z]+", torch.cuda.get_device_name(device).upper()))
     words |= {BOARD_NAMES[word] for word in words & BOARD_NAMES.keys()}
-    gpu = next((gpu for gpu, _ in NITRO_VARIANTS if gpu in words), None)
-    sms = BORROWED_SMS.get(gpu)
-    if sms and torch.cuda.get_device_properties(device).multi_processor_count != sms:
+    gpu = next((gpu for gpu in NITRO_GPUS if gpu in words), None)
+    if gpu is None:
+        return None
+    capability, sms, _ = NITRO_GPUS[gpu]
+    if (
+        torch.cuda.get_device_capability(device) != capability
+        or torch.cuda.get_device_properties(device).multi_processor_count != sms
+    ):
         return None
     return gpu
 
@@ -244,17 +237,11 @@ def nitro_module(settings, checkpoint, path, device) -> ModuleType:
     name = NITRO_VARIANTS.get((nitro_gpu(device), precision))
     if name is None:
         supported = ", ".join(
-            f"{gpu}{f' ({BORROWED_SMS[gpu]} SMs)' if gpu in BORROWED_SMS else ''} {p}"
-            for gpu, p in NITRO_VARIANTS
+            f"{gpu} ({sms} SMs)" for gpu, (_, sms, _) in NITRO_GPUS.items()
         )
         raise UMANitroNotSupportedError(
             f"no Nitro variant for {torch.cuda.get_device_name(device)} at "
             f"{precision}; Nitro runs on {supported}"
-            + (
-                "; inference_settings='md' runs Nitro on this GPU"
-                if (nitro_gpu(device), "tf32") in NITRO_VARIANTS
-                else ""
-            )
         )
     admit(checkpoint, path)
     return importlib.import_module(f"{__name__}.{name}")
@@ -358,8 +345,8 @@ def startup_failure(error: BaseException, when: str) -> UMANitroNotSupportedErro
 
 
 __all__ = [
-    "BORROWED_SMS",
     "NITRO_CHECKPOINTS",
+    "NITRO_GPUS",
     "NITRO_VARIANTS",
     "UMANitroNotSupportedError",
     "admit",
