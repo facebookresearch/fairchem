@@ -33,6 +33,15 @@ as they are. Your own fine-tune takes three steps:
    this step without a fine-tune of your own, pass `uma-s-1p2p1-ft-r2scan`
    instead of the path. To read the results, see
    [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
+
+   The baseline is most of the cost: about 6 to 8 GPU-hours on a GB300,
+   depending on the head, and more on older GPUs. Each Nitro grade adds about a
+   quarter of a GPU-hour. On a SLURM login node the command submits its tasks as
+   SLURM jobs that run in parallel, so with enough GPUs it finishes well under
+   an hour after they start. Inside a SLURM job, or without `sbatch`, it runs
+   them one after another on the local GPU. Pass `--run-on slurm` or
+   `--run-on local` to choose, and `--dry-run` to print the plan without
+   starting anything.
 3. **Add the checkpoint's MD5 to the Nitro list,**
    `~/.fairchem/nitro_compatible_checkpoints.txt`. If `FAIRCHEM_CONFIG_DIR` is
    set, the list is in that directory instead. A retrained checkpoint has a new

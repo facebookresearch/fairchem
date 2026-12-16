@@ -164,14 +164,24 @@ Create a predictor in the mode that fits the work instead, for example
 ### UMA Nitro: md and md_high_precision
 
 `md` and `md_high_precision` run UMA Nitro: fused kernels written for each GPU,
-for single-system energy, force, and stress evaluation. Nitro serves
-`uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
-`esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL),
-and A100 GPUs. It also runs [your own fine-tunes of `uma-s-1p2p1`](./nitro_fine_tunes.md).
-GB200 runs the GB300
-kernels and H100 runs the H200 kernels. `md` uses TF32 matrix multiplies, which
-is faster; `md_high_precision` runs at FP32-level accuracy. We recommend them for
-MD and other single-system workflows such as relaxations.
+for single-system energy, force, and stress evaluation, on NVIDIA GB300, GB200,
+H200, H100 (SXM or NVL), and A100 GPUs. GB200 runs the GB300 kernels and H100
+runs the H200 kernels. `md` uses TF32 matrix multiplies, which is faster;
+`md_high_precision` runs at FP32-level accuracy. We recommend them for MD and
+other single-system workflows such as relaxations.
+
+(uma-nitro-checkpoints)=
+#### Checkpoints
+
+UMA Nitro runs these checkpoints in both modes:
+
+| Checkpoint | Tasks |
+|---|---|
+| `uma-s-1p2p1` | all of its tasks |
+| `uma-s-1p2p1-ft-d4rev` | `omol` |
+| `uma-s-1p2p1-ft-r2scan` | `omat` |
+| `esen-sm-conserving-all-omol` | `omol` |
+| [Your own fine-tunes of `uma-s-1p2p1`](./nitro_fine_tunes.md) | the tasks you fine-tuned |
 
 ```{code-cell} python3
 :tags: [skip-execution]

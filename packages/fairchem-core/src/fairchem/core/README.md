@@ -60,15 +60,17 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
 
 ### December 2026
 
-- **Faster UMA Nitro.** Nitro now has kernels written for each GPU. At 1,000 atoms, an MD step takes
+- **UMA Nitro.** Nitro now has kernels written for each GPU. At 1,000 atoms, an MD step takes
   6.5 ms on GB300, 8.0 ms on H200 and 25.9 ms on A100 in `md` (TF32), and 9.7, 14.5 and 53.5 ms
   in `md_high_precision` (FP32-level accuracy). With `activation_checkpointing=True`, one GB300 runs
   MD on over a million atoms. See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#uma-nitro).
 - **`inference_settings` is now required.** Pick `md`, `md_high_precision`, `single_point`,
   `single_point_fp64` or `md_multigpu`. A mode that cannot serve a request raises an error instead
   of falling back. Legacy names still work. See [Choosing inference_settings](https://facebookresearch.github.io/fairchem/ase-calculator#choosing-inference-settings).
-- **More models on Nitro.** eSEN-sm (`esen-sm-conserving-all-omol`) and your own fine-tunes of
-  `uma-s-1p2p1` now run on Nitro. See [Run your own fine-tune with UMA Nitro](https://facebookresearch.github.io/fairchem/nitro-fine-tunes).
+- **Checkpoints on UMA Nitro.** `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
+  eSEN-sm (`esen-sm-conserving-all-omol`) run on UMA Nitro, and so do your own fine-tunes of
+  `uma-s-1p2p1`. See [UMA Nitro checkpoints](https://facebookresearch.github.io/fairchem/ase-calculator#uma-nitro-checkpoints)
+  and [Run your own fine-tune with UMA Nitro](https://facebookresearch.github.io/fairchem/nitro-fine-tunes).
 
 ### October 2026
 

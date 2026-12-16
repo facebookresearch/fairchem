@@ -197,6 +197,48 @@ def test_other_checkpoints_match_general(pretrained_model_name, index, tf32):
         _check(output, general.predict(batch(moved_system)), tf32)
 
 
+# A small system on the task of each checkpoint UMA Nitro ships.
+MD_SYSTEMS = {
+    "uma-s-1p2p1": (bulk("Cu", "fcc", a=3.61, cubic=True).repeat((2, 2, 2)), "omat"),
+    "uma-s-1p2p1-ft-d4rev": (molecule("CH3CH2OH"), "omol"),
+    "uma-s-1p2p1-ft-r2scan": (bulk("NaCl", "rocksalt", a=5.6) * (2, 2, 2), "omat"),
+    ESEN: (molecule("CH3CH2OH"), "omol"),
+}
+
+
+@pytest.mark.pretrained(
+    "uma-s-1p2p1", "uma-s-1p2p1-ft-d4rev", "uma-s-1p2p1-ft-r2scan", ESEN
+)
+@pytest.mark.parametrize("tf32", PRECISIONS)
+def test_each_shipped_checkpoint_runs_md(pretrained_model_name, tf32):
+    """
+    Each checkpoint UMA Nitro ships loads by name in md and md_high_precision
+    and runs a few NVE steps through the ASE calculator, served by Nitro, with
+    its total energy conserved.
+    """
+    from fairchem.core import pretrained_mlip
+
+    atoms, task = MD_SYSTEMS[pretrained_model_name]
+    atoms = atoms.copy()
+    if task == "omol":
+        atoms.info.update(charge=0, spin=1)
+    predictor = pretrained_mlip.get_predict_unit(
+        pretrained_model_name,
+        device="cuda",
+        inference_settings="md" if tf32 else "md_high_precision",
+    )
+    atoms.calc = FAIRChemCalculator(predictor, task_name=task)
+    MaxwellBoltzmannDistribution(
+        atoms, temperature_K=300.0, force_temp=True, rng=np.random.RandomState(0)
+    )
+    start = atoms.get_potential_energy() + atoms.get_kinetic_energy()
+    VelocityVerlet(atoms, 0.5 * units.fs).run(10)
+    end = atoms.get_potential_energy() + atoms.get_kinetic_energy()
+    assert _served_by_nitro(predictor, tf32)
+    assert np.isfinite(end)
+    assert abs(end - start) / len(atoms) < 5e-3
+
+
 @pytest.fixture(scope="module")
 def fine_tune_path(tmp_path_factory) -> str:
     """

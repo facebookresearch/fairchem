@@ -1291,14 +1291,24 @@ Create a predictor in the mode that fits the work instead, for example
 ### UMA Nitro: md and md_high_precision
 
 `md` and `md_high_precision` run UMA Nitro: fused kernels written for each GPU,
-for single-system energy, force, and stress evaluation. Nitro serves
-`uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
-`esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL),
-and A100 GPUs. It also runs [your own fine-tunes of `uma-s-1p2p1`](./nitro_fine_tunes.md).
-GB200 runs the GB300
-kernels and H100 runs the H200 kernels. `md` uses TF32 matrix multiplies, which
-is faster; `md_high_precision` runs at FP32-level accuracy. We recommend them for
-MD and other single-system workflows such as relaxations.
+for single-system energy, force, and stress evaluation, on NVIDIA GB300, GB200,
+H200, H100 (SXM or NVL), and A100 GPUs. GB200 runs the GB300 kernels and H100
+runs the H200 kernels. `md` uses TF32 matrix multiplies, which is faster;
+`md_high_precision` runs at FP32-level accuracy. We recommend them for MD and
+other single-system workflows such as relaxations.
+
+(uma-nitro-checkpoints)=
+#### Checkpoints
+
+UMA Nitro runs these checkpoints in both modes:
+
+| Checkpoint | Tasks |
+|---|---|
+| `uma-s-1p2p1` | all of its tasks |
+| `uma-s-1p2p1-ft-d4rev` | `omol` |
+| `uma-s-1p2p1-ft-r2scan` | `omat` |
+| `esen-sm-conserving-all-omol` | `omol` |
+| [Your own fine-tunes of `uma-s-1p2p1`](./nitro_fine_tunes.md) | the tasks you fine-tuned |
 
 ```{code-cell} python3
 :tags: [skip-execution]
@@ -3855,6 +3865,15 @@ as they are. Your own fine-tune takes three steps:
    this step without a fine-tune of your own, pass `uma-s-1p2p1-ft-r2scan`
    instead of the path. To read the results, see
    [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
+
+   The baseline is most of the cost: about 6 to 8 GPU-hours on a GB300,
+   depending on the head, and more on older GPUs. Each Nitro grade adds about a
+   quarter of a GPU-hour. On a SLURM login node the command submits its tasks as
+   SLURM jobs that run in parallel, so with enough GPUs it finishes well under
+   an hour after they start. Inside a SLURM job, or without `sbatch`, it runs
+   them one after another on the local GPU. Pass `--run-on slurm` or
+   `--run-on local` to choose, and `--dry-run` to print the plan without
+   starting anything.
 3. **Add the checkpoint's MD5 to the Nitro list,**
    `~/.fairchem/nitro_compatible_checkpoints.txt`. If `FAIRCHEM_CONFIG_DIR` is
    set, the list is in that directory instead. A retrained checkpoint has a new
