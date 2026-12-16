@@ -44,7 +44,9 @@ SUMMARY_STATISTICS = (
 DECISION_STATISTICS = ("median_absolute", "p95")
 # Independent calibration runs per profile. GPU nondeterminism moves a run's
 # statistics by up to about 2x, so each limit scales the worst of these runs.
-CALIBRATION_RUNS = 3
+# With three, a p95 limit over few clusters moved by a quarter between two
+# baselines of one checkpoint built from the same code.
+CALIBRATION_RUNS = 5
 # The summary statistics and decision-cluster mean field of each error channel.
 CHANNEL_FIELDS = {
     "primary": ("statistics", "primary_mean"),

@@ -323,9 +323,9 @@ python -m regression_suite baseline             # submit to SLURM
 python -m regression_suite status
 ```
 
-The standard campaign submits 110 GPU tasks and a CPU finalizer: 8 FP64
-reference tasks, 78 calibration tasks (three independent FP64, FP32, and TF32
-runs of each suite, five of `edge-cases`), and 24 held-out verification tasks;
+The standard campaign submits 152 GPU tasks and a CPU finalizer: 8 FP64
+reference tasks, 120 calibration tasks (five independent FP64, FP32, and TF32
+runs of each suite), and 24 held-out verification tasks;
 it takes about 50 minutes with enough GPUs. The finalizer seals the baseline into
 one file, makes it the current local baseline, publishes the three verification
 reports, and, when W&B publication is on, uploads the sealed file to W&B as a
@@ -349,8 +349,8 @@ creation time, each suite's commit, and, for baselines sealed from now on, the
 fairchem and torch versions and the device name of the reference runs. Older
 baselines without these fields still load.
 
-A baseline always calibrates on every case, with three independent
-calibration runs per profile (five for `edge-cases` and one for `nve-md`)
+A baseline always calibrates on every case, with five independent
+calibration runs per profile (one for `nve-md`)
 from the same commit and seed. Each limit scales the worst of those runs,
 because GPU nondeterminism alone moves some statistics between identical runs,
 so a limit scaled from one quiet run could fail a correct candidate by chance.
@@ -811,7 +811,7 @@ its structures from a file.
    | Attribute | Effect |
    | --- | --- |
    | `decision_statistics`, `safety_factor` | grade on other statistics or with another factor than the campaign's |
-   | `calibration_runs` | calibrate each profile on another number of independent runs than the campaign's three |
+   | `calibration_runs` | calibrate each profile on another number of independent runs than the campaign's five |
    | `merge_unresolved_tiers` | let a tier take its looser neighbour's limit where the two cannot be told apart |
    | `inference_settings_overrides` | settings applied over every profile's, such as `{"hessian_vmap": False}` |
    | `structures_directory` | read structure files from another suite's directory |

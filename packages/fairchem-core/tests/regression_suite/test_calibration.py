@@ -78,7 +78,7 @@ def test_a_tier_merges_only_when_the_worst_looser_run_stays_within_its_limit():
     assert limits((1.0, 5.0, 2.0)) == {"FP64": 10.0, "FP32": 10.0, "TF32": 200.0}
 
 
-def test_campaign_schedules_three_calibration_runs_per_profile_into_own_directories(
+def test_campaign_schedules_five_calibration_runs_per_profile_into_own_directories(
     tmp_path,
 ):
     suites = ["elastic", "nve-md"]
@@ -86,7 +86,7 @@ def test_campaign_schedules_three_calibration_runs_per_profile_into_own_director
 
     counts = Counter((task.suite, task.profile) for task in calibration)
     assert counts == {
-        (suite, profile): 3 if suite == "elastic" else 1
+        (suite, profile): 5 if suite == "elastic" else 1
         for suite in suites
         for profile, _tier in PROFILE_TIERS
     }
@@ -148,4 +148,4 @@ def test_status_resumes_a_single_run_campaign_with_only_its_later_runs(tmp_path)
     assert states["elastic/fp32-eager/run-2"] == "missing"
     assert states["elastic/fp32-eager/run-3"] == "missing"
     assert states["elastic/tf32-eager/run-3"] == "invalid"
-    assert len(states) == 3 * len(PROFILE_TIERS)
+    assert len(states) == 5 * len(PROFILE_TIERS)
