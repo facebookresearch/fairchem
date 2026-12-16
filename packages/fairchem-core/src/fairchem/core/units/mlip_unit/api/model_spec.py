@@ -137,7 +137,7 @@ class ModelSpec:
     checkpoint: str
     # The server batches requests from different systems, so the default is the
     # batch preset rather than the single-system fast paths.
-    inference_settings: InferenceSettings | str = "batch"
+    inference_settings: InferenceSettings | str = "single_point"
     device: str | None = None
     overrides: dict | None = None
     # ``"auto"`` is an input convenience only; it is resolved to ``"path"`` or

@@ -41,7 +41,11 @@ from fairchem.core.calculate.ase_calculator import (
     AllZeroUnitCellError,
     FormationEnergyCalculator,
 )
-from fairchem.core.units.mlip_unit.api.inference import InferenceSettings, UMATask
+from fairchem.core.units.mlip_unit.api.inference import (
+    InferenceSettings,
+    UMATask,
+    inference_settings_high_precision,
+)
 
 if TYPE_CHECKING:
     from fairchem.core.units.mlip_unit import MLIPPredictUnit
@@ -221,7 +225,7 @@ def test_calculator_from_checkpoint(pretrained_checkpoint):
     calc = FAIRChemCalculator.from_model_checkpoint(
         pretrained_checkpoint,
         task_name="omol",
-        inference_settings=inference_settings_for_test("default"),
+        inference_settings=inference_settings_for_test("single_point"),
     )
     assert "energy" in calc.implemented_properties
     assert "forces" in calc.implemented_properties
@@ -234,12 +238,12 @@ def test_calculator_with_task_names_matches_uma_task(
     calc_omol = FAIRChemCalculator.from_model_checkpoint(
         pretrained_checkpoint,
         task_name="omol",
-        inference_settings=inference_settings_for_test("default"),
+        inference_settings=inference_settings_for_test("single_point"),
     )
     calc_omol_uma_task = FAIRChemCalculator.from_model_checkpoint(
         pretrained_checkpoint,
         task_name=UMATask.OMOL,
-        inference_settings=inference_settings_for_test("default"),
+        inference_settings=inference_settings_for_test("single_point"),
     )
     calculators = [calc_omol, calc_omol_uma_task]
     energies = []
@@ -279,7 +283,7 @@ def test_calculator_unknown_task_raises_error(pretrained_checkpoint):
         FAIRChemCalculator.from_model_checkpoint(
             pretrained_checkpoint,
             task_name="ommmmmol",
-            inference_settings=inference_settings_for_test("default"),
+            inference_settings=inference_settings_for_test("single_point"),
         )
 
 
@@ -347,10 +351,17 @@ def test_relaxation_final_energy(slab_atoms, all_models_predict_unit):
 @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
 @pytest.mark.compile_gpu()
 @pytest.mark.parametrize(
-    "inference_settings", ["default", "high-precision", "multigpu"]
+    ("inference_settings", "tf32"),
+    [
+        ("md_multigpu", True),
+        ("multigpu", True),  # the legacy name of md_multigpu
+        (inference_settings_high_precision(), False),
+    ],
+    ids=["md_multigpu", "multigpu", "merged-fp32"],
 )
 def test_calculator_configurations(
     inference_settings,
+    tf32,
     slab_atoms,
     pretrained_checkpoint,
     compile_reset_state,
@@ -362,11 +373,8 @@ def test_calculator_configurations(
 
     assert predict_unit.inference_settings.merge_mole is True
     assert predict_unit.inference_settings.compile is True
-    # The default (nitro) runs multigpu for checkpoints other than uma-s-1p2p1.
     assert predict_unit.inference_settings.nitro is False
-    assert predict_unit.inference_settings.tf32 is (
-        inference_settings != "high-precision"
-    )
+    assert predict_unit.inference_settings.tf32 is tf32
 
     datasets = list(predict_unit.dataset_to_tasks.keys())
     calc = FAIRChemCalculator(

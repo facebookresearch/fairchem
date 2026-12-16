@@ -216,7 +216,13 @@ def compute_forces_and_stress(
         grad_pos, grad_cell = grads[0], grads[1]
 
     forces = torch.neg(grad_pos)
-    cell_virial = cell.mT @ grad_cell  # [B, 3, 3]
+    # The cell virial cell^T @ grad_cell, formed as products and a sum like
+    # pos_virial rather than as a matmul. Under TF32, cuBLAS runs this [3, 3]
+    # product on TF32 tensor cores on A100, rounding the cell and its gradient
+    # to 10 mantissa bits. The position virial cancels most of the cell virial,
+    # so that ~2^-11 relative error dominates the stress on periodic cells (on
+    # A100 it failed the regression suite's TF32 stress check by about 2x).
+    cell_virial = (cell.unsqueeze(-1) * grad_cell.unsqueeze(-2)).sum(-3)  # [B, 3, 3]
 
     virial = (pos_virial + pos_virial.mT + cell_virial + cell_virial.mT) / 2
     volume = torch.det(cell).abs().unsqueeze(-1)

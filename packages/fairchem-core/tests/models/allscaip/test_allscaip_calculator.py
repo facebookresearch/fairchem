@@ -19,12 +19,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from ase.build import molecule
+from tests.conftest import inference_settings_for_test
 
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.calculate import pretrained_mlip
 from fairchem.core.models.allscaip.AllScAIP import AllScAIPBackbone
 from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
-from tests.conftest import inference_settings_for_test
 
 ALLSCAIP_MODEL = "allscaip-md-conserving-all-omol"
 
@@ -39,7 +39,7 @@ def allscaip_predict_unit():
     return pretrained_mlip.get_predict_unit(
         ALLSCAIP_MODEL,
         device="cuda",
-        inference_settings=inference_settings_for_test("default"),
+        inference_settings=inference_settings_for_test("single_point"),
     )
 
 

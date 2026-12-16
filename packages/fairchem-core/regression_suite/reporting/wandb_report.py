@@ -272,6 +272,8 @@ def write_check_report(
         key: report[key]
         for key in ("mode", "profile", "reference", "checkpoint", "created_at")
     }
+    if "map_tasks_to" in report:
+        config["map_tasks_to"] = report["map_tasks_to"]
     if report["baseline"] is not None:
         config["baseline"] = report["baseline"]
     summary: dict[str, Any] = {}
@@ -335,6 +337,8 @@ def publish_baseline(
         ),
         "sha256": file_sha256(path),
     }
+    if "map_tasks_to" in baseline:
+        metadata["map_tasks_to"] = baseline["map_tasks_to"]
     record = {"artifact": baseline_artifact_name(str(baseline["checkpoint"]))}
     try:
         wandb = _wandb_module()

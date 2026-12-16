@@ -7,6 +7,7 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import TYPE_CHECKING, Any
 
 from regression_suite.artifacts.baselines import BaselineUnavailableError
@@ -28,6 +29,12 @@ if TYPE_CHECKING:
 
     from fairchem.core.units.mlip_unit import InferenceSettings
     from regression_suite.suites.base import Suite
+
+_UNTRAINED_SETTINGS = (
+    "predict_untrained_forces",
+    "predict_untrained_stress",
+    "predict_untrained_hessian",
+)
 
 
 def validate_identity(
@@ -76,13 +83,38 @@ def expected_identity(
     }
 
 
-def suite_expectation(suite_name: str, profile: DictConfig) -> dict[str, Any]:
+def suite_settings(
+    suite: Suite, profile: DictConfig, map_tasks_to: str | None = None
+) -> InferenceSettings:
     """
-    Describe the plan, contract, and settings that a suite's runs record.
+    Build a suite's inference settings under a profile.
+
+    With ``map_tasks_to`` every case runs on that dataset's head, so settings
+    that request untrained properties for a dataset, such as the autograd
+    suite's omol Hessian, request them for that dataset instead.
+    """
+    settings = build_inference_settings(profile, suite.inference_settings_overrides)
+    if map_tasks_to is None:
+        return settings
+    return dataclasses.replace(
+        settings,
+        **{
+            name: {map_tasks_to} if getattr(settings, name) else set()
+            for name in _UNTRAINED_SETTINGS
+        },
+    )
+
+
+def suite_expectation(
+    suite_name: str, profile: DictConfig, map_tasks_to: str | None = None
+) -> dict[str, Any]:
+    """
+    Describe the plan, contract, and settings that a suite's runs record, with
+    every case on the ``map_tasks_to`` head when given.
     """
     suite = load_suite(suite_name)
     plan = suite.plan()
-    settings = build_inference_settings(profile, suite.inference_settings_overrides)
+    settings = suite_settings(suite, profile, map_tasks_to)
     return expected_identity(suite, plan, settings, profile)
 
 

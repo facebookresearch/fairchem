@@ -76,6 +76,7 @@ result = elastic_tensor_flow(
             library="fairchem",
             name_or_path="uma-s-1p2p1",
             task_name="omat",
+            inference_settings="single_point",
         ),
     },
 )

@@ -209,10 +209,12 @@ def test_hessian_symmetry(pretrained_checkpoint):
     preds = predict_unit.predict(batch)
     hessian = preds["hessian"].squeeze()
 
+    # In float32 the Hessian's entries reach about 60 eV/A^2, so rounding alone
+    # moves them by about 1e-5 from run to run; 1e-4 stays above that.
     npt.assert_allclose(
         hessian.detach().cpu().numpy(),
         hessian.T.detach().cpu().numpy(),
         rtol=1e-5,
-        atol=1e-5,
+        atol=1e-4,
         err_msg="Hessian matrix is not symmetric",
     )

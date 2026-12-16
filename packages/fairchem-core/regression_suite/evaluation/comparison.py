@@ -205,7 +205,7 @@ def summarize_run(
         raise RegressionSchemaError(
             "a compared run must be distinct from its FP64 reference"
         )
-    for field in ("plan_hash", "suite_contract_hash"):
+    for field in ("plan_hash", "suite_contract_hash", "map_tasks_to"):
         if identity.get(field) != reference_identity.get(field):
             raise RegressionSchemaError(f"run {field} differs from the FP64 reference")
     if identity.get("scope") == "smoke":

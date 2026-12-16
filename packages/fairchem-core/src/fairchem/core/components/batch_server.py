@@ -50,6 +50,11 @@ from fairchem.core.components.serve_utils import (
     wait_for_serve_ready,
 )
 from fairchem.core.datasets.atomic_data import atomicdata_list_to_batch
+from fairchem.core.units.mlip_unit.api.inference import (
+    UMANitroNotSupportedError,
+    describe_inference_settings,
+    inference_settings_error,
+)
 from fairchem.core.units.mlip_unit.api.model_spec import (
     ModelSpec,
     ModelSpecNotRegisteredError,
@@ -938,6 +943,33 @@ def _check_predict_unit_device(predict_unit: MLIPPredictUnit, num_gpus: float) -
         )
 
 
+def _check_predict_unit_batchable(predict_unit: MLIPPredictUnit) -> None:
+    """
+    Reject a UMA Nitro predict unit before it reaches the object store.
+
+    UMA Nitro serves one system per call, so it cannot serve the server's
+    batches. Its predictor is also a class of the GPU variant's generated
+    package, which a replica that has not imported the variant cannot
+    deserialize; Ray reports that only as a failed deployment.
+
+    Args:
+        predict_unit: The unit about to be placed in the object store.
+
+    Raises:
+        UMANitroNotSupportedError: If the predict unit runs UMA Nitro.
+    """
+    settings = getattr(predict_unit, "inference_settings", None)
+    if settings is None or not settings.nitro:
+        return
+    raise UMANitroNotSupportedError(
+        inference_settings_error(
+            describe_inference_settings(settings),
+            "UMA Nitro serves one system per call; it does not run behind the "
+            "batch server (InferenceBatcher)",
+        )
+    )
+
+
 def _infer_num_gpus_per_replica() -> tuple[float, str]:
     """
     Pick a default ``num_gpus`` per replica when there is no local model.
@@ -1108,6 +1140,7 @@ def update_served_predict_unit(
             "process, so its checkpoint cannot be updated."
         )
 
+    _check_predict_unit_batchable(predict_unit)
     predict_unit_ref = ray.put(predict_unit)
     _deploy_app(
         deployment=record.deployment,
@@ -1155,7 +1188,11 @@ def setup_batch_predict_server(
 
     Returns:
         Ray Serve deployment handle.
+
+    Raises:
+        UMANitroNotSupportedError: If ``predict_unit`` runs UMA Nitro.
     """
+    _check_predict_unit_batchable(predict_unit)
     if num_gpus is None:
         # Safe to infer here: the predict unit is a local object whose device is
         # ground truth for this deployment, unlike a driver-side CUDA probe.
