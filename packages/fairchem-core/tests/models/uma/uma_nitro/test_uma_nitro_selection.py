@@ -36,6 +36,18 @@ from fairchem.core.units.mlip_unit.api.inference import (
 )
 
 GB300 = "NVIDIA GB300"
+HARDWARE = {
+    "NVIDIA GB300": ((10, 3), 152),
+    "NVIDIA GB200": ((10, 0), 152),
+    "NVIDIA H200": ((9, 0), 132),
+    "NVIDIA H200 NVL": ((9, 0), 132),
+    "NVIDIA H100 80GB HBM3": ((9, 0), 132),
+    "NVIDIA H100 NVL": ((9, 0), 132),
+    "NVIDIA A100-SXM4-80GB": ((8, 0), 108),
+    "NVIDIA A100 80GB PCIe": ((8, 0), 108),
+    "NVIDIA PG509-210": ((8, 0), 108),
+    "NVIDIA PG509-200": ((8, 0), 108),
+}
 UMA_S_1P2P1_MD5 = next(iter(NITRO_CHECKPOINTS))
 
 
@@ -45,7 +57,12 @@ def gpu(monkeypatch):
     Pretend the device has a name and SM count, and the checkpoint an MD5.
     """
 
-    def set_device(name=GB300, md5=UMA_S_1P2P1_MD5, sms=132):
+    def set_device(name=GB300, md5=UMA_S_1P2P1_MD5, sms=None, cc=None):
+        cc = HARDWARE[name][0] if cc is None else cc
+        sms = HARDWARE[name][1] if sms is None else sms
+        monkeypatch.setattr(
+            uma_nitro.torch.cuda, "get_device_capability", lambda device: cc
+        )
         monkeypatch.setattr(
             uma_nitro.torch.cuda, "get_device_name", lambda device: name
         )
@@ -101,23 +118,29 @@ def test_gb200_runs_the_sm100_files(gpu, precision, variant):
 
 
 @pytest.mark.parametrize(
-    ("name", "tf32", "sms"),
+    ("name", "tf32", "cc", "sms"),
     [
-        ("NVIDIA H100 PCIe", True, 114),
-        ("NVIDIA H100 80GB HBM3 MIG 3g.40gb", True, 60),
-        ("NVIDIA GB200 MIG 3g.93gb", True, 66),
-        ("NVIDIA GH200 480GB", True, 132),
-        ("NVIDIA B300 SXM6 AC", True, 148),
-        ("NVIDIA B200", True, 148),
-        ("NVIDIA A30", True, 56),
-        ("NVIDIA A800-SXM4-80GB", True, 108),
-        ("NVIDIA L40S", True, 142),
-        ("NVIDIA GeForce RTX 5090", True, 170),
-        ("Tesla T4", True, 40),
+        ("NVIDIA H100 PCIe", True, (9, 0), 114),
+        ("NVIDIA H100 80GB HBM3 MIG 3g.40gb", True, (9, 0), 60),
+        ("NVIDIA H200 MIG 1g.18gb", True, (9, 0), 16),
+        ("NVIDIA A100-SXM4-40GB MIG 1g.5gb", True, (8, 0), 14),
+        ("NVIDIA GB300 MIG 1g.35gb", True, (10, 3), 20),
+        ("NVIDIA GB200 MIG 3g.93gb", True, (10, 0), 66),
+        ("NVIDIA GH200 480GB", True, (9, 0), 132),
+        ("NVIDIA B300 SXM6 AC", True, (10, 3), 148),
+        ("NVIDIA B200", True, (10, 0), 148),
+        ("NVIDIA A30", True, (8, 0), 56),
+        ("NVIDIA A800-SXM4-80GB", True, (8, 0), 108),
+        ("NVIDIA L40S", True, (8, 9), 142),
+        ("NVIDIA GeForce RTX 5090", True, (12, 0), 170),
+        ("Tesla T4", True, (7, 5), 40),
     ],
     ids=[
         "h100-pcie",
         "h100-mig",
+        "h200-mig",
+        "a100-mig",
+        "gb300-mig",
         "gb200-mig",
         "gh200",
         "b300",
@@ -129,8 +152,8 @@ def test_gb200_runs_the_sm100_files(gpu, precision, variant):
         "t4",
     ],
 )
-def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
-    gpu(name=name, sms=sms)
+def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, cc, sms):
+    gpu(name=name, sms=sms, cc=cc)
     settings = inference_settings_md()
     settings.tf32 = tf32
     with pytest.raises(UMANitroNotSupportedError, match="no Nitro variant"):
@@ -170,7 +193,7 @@ def test_unsupported_settings_raise(gpu, change, reason):
 @pytest.mark.parametrize(
     ("name", "sms", "arch"),
     [
-        (GB300, 132, "sm100"),
+        (GB300, 152, "sm100"),
         ("NVIDIA GB200", 152, "sm100"),
         ("NVIDIA H200", 132, "sm90"),
         ("NVIDIA H100 80GB HBM3", 132, "sm90"),
