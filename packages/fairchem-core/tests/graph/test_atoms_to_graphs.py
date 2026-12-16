@@ -13,8 +13,9 @@ import numpy as np
 import pytest
 import torch
 from ase import Atoms, db
+from ase.build import bulk, fcc111
 from ase.io import read
-from ase.neighborlist import NeighborList, NewPrimitiveNeighborList
+from ase.neighborlist import NeighborList, NewPrimitiveNeighborList, neighbor_list
 
 from fairchem.core.datasets.atomic_data import (
     AtomicData,
@@ -195,14 +196,14 @@ class TestAtomsToGraphs:
         # test converting a molecule with no unit cell
         molecule = Atoms("2N", [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0)])
 
-        # this will raise a Singular Matrix Error because the cell doesn't exist
-        with pytest.raises(np.linalg.LinAlgError):
-            AtomicData.from_ase(
-                molecule,
-                max_neigh=200,
-                radius=6,
-                r_edges=True,
-            )
+        # a non-periodic molecule needs no cell
+        converted_mol = AtomicData.from_ase(
+            molecule,
+            max_neigh=200,
+            radius=6,
+            r_edges=True,
+        )
+        assert torch.equal(converted_mol.edge_index, torch.tensor([[1, 0], [0, 1]]))
         # now add a molecular box
         cell_size = 120.0
         converted_mol = AtomicData.from_ase(
@@ -235,3 +236,97 @@ class TestAtomsToGraphs:
                 # r_edges=True,
                 molecule_cell_size=120.0,
             )
+
+
+def _edges(c_index, n_index, offsets) -> list[tuple]:
+    return list(
+        zip(c_index.tolist(), n_index.tolist(), *offsets.astype(int).T.tolist())
+    )
+
+
+def _neighbor_search_atoms(case: str) -> Atoms:
+    rng = np.random.default_rng(0)
+    if case == "small_triclinic":
+        # the cutoff reaches three cells away
+        cell = [[2.6, 0.0, 0.0], [1.1, 2.4, 0.0], [0.7, 0.9, 2.3]]
+        return Atoms("Cu3", scaled_positions=rng.random((3, 3)), cell=cell, pbc=True)
+    if case == "left_handed":
+        cell = [[4.5, 4.0, 0.0], [5.0, 0.0, 0.0], [2.0, 3.0, 6.0]]
+        return Atoms("Cu24", scaled_positions=rng.random((24, 3)), cell=cell, pbc=True)
+    if case == "slab_outside_cell":
+        slab = fcc111("Cu", size=(3, 3, 3), vacuum=5.0)
+        slab.positions[:, 2] += 25.0
+        return slab
+    if case == "unwrapped":
+        atoms = bulk("Cu", "fcc", a=3.6, cubic=True) * 2
+        atoms.rattle(0.1, seed=0)
+        atoms.positions[::3] += np.array([3, -2, 5]) @ atoms.cell
+        return atoms
+    # a non-periodic cluster with no cell
+    return Atoms("C40", positions=rng.random((40, 3)) * 8.0 + 50.0)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "small_triclinic",
+        "left_handed",
+        "slab_outside_cell",
+        "unwrapped",
+        "zero_cell_molecule",
+    ],
+)
+def test_get_neighbors_pymatgen_matches_ase(case) -> None:
+    atoms = _neighbor_search_atoms(case)
+    c_index, n_index, _, offsets = get_neighbors_pymatgen(atoms, 6.0, None)
+    i, j, shifts = neighbor_list("ijS", atoms, 6.0)
+    assert len(i) > 0
+    assert sorted(_edges(c_index, n_index, offsets)) == sorted(_edges(i, j, shifts))
+
+
+@pytest.mark.parametrize(
+    ("atoms", "cutoff", "max_neigh", "centers", "neighbors", "offsets"),
+    [
+        # four neighbors of atom 0 at 1 A, the others tie at sqrt(2) A
+        (
+            Atoms(
+                "C5",
+                [(0, 0, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0)],
+                cell=np.eye(3) * 10.0,
+            ),
+            1.5,
+            2,
+            [0, 0, 1, 1, 2, 2, 3, 3, 4, 4],
+            [1, 2, 0, 2, 0, 1, 0, 2, 0, 1],
+            [[0, 0, 0]] * 10,
+        ),
+        # six images at 2 A, then the first four of twelve at 2.83 A
+        (
+            Atoms("C", cell=np.eye(3) * 2.0, pbc=True),
+            3.0,
+            10,
+            [0] * 10,
+            [0] * 10,
+            [
+                [-1, 0, 0],
+                [0, -1, 0],
+                [0, 0, -1],
+                [0, 0, 1],
+                [0, 1, 0],
+                [1, 0, 0],
+                [-1, -1, 0],
+                [-1, 0, -1],
+                [-1, 0, 1],
+                [-1, 1, 0],
+            ],
+        ),
+    ],
+    ids=["neighbor_index", "offset"],
+)
+def test_get_neighbors_pymatgen_ties(
+    atoms, cutoff, max_neigh, centers, neighbors, offsets
+) -> None:
+    c_index, n_index, _, cell_offsets = get_neighbors_pymatgen(atoms, cutoff, max_neigh)
+    assert c_index.tolist() == centers
+    assert n_index.tolist() == neighbors
+    assert cell_offsets.tolist() == offsets
