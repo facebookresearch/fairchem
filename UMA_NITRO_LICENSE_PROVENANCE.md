@@ -20,6 +20,7 @@ It is not legal advice or a complete operating-system or container SBOM.
 | CUDA Python bindings | [NVIDIA/cuda-python](https://github.com/NVIDIA/cuda-python) | Apache-2.0 for cuda-python and cuda-bindings 13.x; NVIDIA Software License for 12.x |
 | Apache TVM FFI runtime | [apache/tvm-ffi](https://github.com/apache/tvm-ffi) | Apache-2.0 |
 | UMA checkpoint | [facebook/UMA](https://huggingface.co/facebook/UMA) | Gated model terms, separate from FairChem's MIT license |
+| eSEN-sm checkpoint | [facebook/OMol25](https://huggingface.co/facebook/OMol25) | Model terms of that repository, separate from FairChem's MIT license |
 
 The repository's MIT license does not relicense the adapted Apache-2.0 QuACK
 source, the vendored Apache-2.0 nvalchemi-models source, NVIDIA runtime packages,
@@ -90,7 +91,8 @@ that program imports it, at its first call. The module docstring lists each
 upstream file, the definitions each section drops, the one edit that goes beyond
 import rewiring, and the upstream commit. The whole module is licensed under the
 Apache License, Version 2.0, as its header states; the license text, with
-NVIDIA's copyright line, is in
+NVIDIA's copyright line, is at the end of the module's docstring, so it ships
+with the module, and in
 [`licenses/LICENSE.nvalchemi-models`](licenses/LICENSE.nvalchemi-models).
 nvalchemi-models ships no NOTICE file, and its source attributions
 (`.licenses/source-attributions.json` at that commit) name no third-party source
@@ -119,11 +121,12 @@ file and retain all notices supplied by binary distributions.
 
 ## Model terms
 
-UMA Nitro does not contain or distribute a checkpoint. It operates on the
-uma-s-1p2p1, uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan checkpoints loaded by
-FairChem. Checkpoint terms are governed by the
-gated license accepted from the model repository and are not covered by
-FairChem's MIT license.
+UMA Nitro does not contain or distribute a checkpoint. It operates on
+checkpoints loaded by FairChem: uma-s-1p2p1, uma-s-1p2p1-ft-d4rev and
+uma-s-1p2p1-ft-r2scan from facebook/UMA, esen-sm-conserving-all-omol from
+facebook/OMol25, and fine-tunes of uma-s-1p2p1 that a user lists, which FairChem
+does not distribute. Checkpoint terms are governed by the license accepted from
+each model repository and are not covered by FairChem's MIT license.
 
 ## Distribution requirements
 
@@ -136,4 +139,4 @@ When redistributing this source or a binary that contains it:
    `_nvalchemi_models.py` and `licenses/LICENSE.nvalchemi-models`.
 4. Comply separately with the licenses for CUDA, CUDA Python, CUTLASS/CuTe DSL,
    Apache TVM FFI, and bundled binary dependencies.
-5. Preserve and follow the applicable UMA checkpoint terms.
+5. Preserve and follow the applicable checkpoint terms.
