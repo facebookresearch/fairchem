@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from fairchem.core.regression_suite.spec import transforms as transforms_module
-from fairchem.core.regression_suite.spec.transforms import hashed_matrix
-from fairchem.core.regression_suite.suites import SUITES, load_suite
-from fairchem.core.regression_suite.suites.plan_digest import plan_digests
+from regression_suite.spec import transforms as transforms_module
+from regression_suite.spec.transforms import hashed_matrix
+from regression_suite.suites import SUITES, load_suite
+from regression_suite.suites.plan_digest import plan_digests
 
 
 def test_plan_digests_cover_structures_rotations_and_every_plan():

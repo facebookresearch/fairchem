@@ -191,11 +191,9 @@ class ChgSpinEmbedding(nn.Module):
             if self.embedding_target == "charge":
                 return torch.cat([torch.sin(x_proj), torch.cos(x_proj)], dim=-1)
             elif self.embedding_target == "spin":
-                zero_idxs = torch.where(x == 0)[0]
                 emb = torch.cat([torch.sin(x_proj), torch.cos(x_proj)], dim=-1)
-                # this sets the null spin embedding to zero
-                emb[zero_idxs] = 0
-                return emb
+                # Zero the null spin token without data-dependent indexing.
+                return emb.masked_fill((x == 0)[:, None], 0)
         elif self.embedding_type == "lin_emb":
             if self.embedding_target == "spin":
                 x[x == 0] = -100

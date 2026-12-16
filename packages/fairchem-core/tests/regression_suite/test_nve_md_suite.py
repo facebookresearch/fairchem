@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 from ase.calculators.calculator import Calculator, all_changes
 
-from fairchem.core.regression_suite.spec.transforms import apply_case_transform
-from fairchem.core.regression_suite.suites import load_suite
-from fairchem.core.regression_suite.suites.nve_md import suite as nve_module
+from regression_suite.spec.transforms import apply_case_transform
+from regression_suite.suites import load_suite
+from regression_suite.suites.nve_md import suite as nve_module
 
 _DRIFT_STEP_ANGSTROM = 1.0e-5
 

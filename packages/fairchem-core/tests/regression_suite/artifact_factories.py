@@ -9,13 +9,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from fairchem.core.regression_suite.artifacts.storage import (
+from regression_suite.artifacts.storage import (
     pack_baseline,
     sealed_baseline_path,
     write_json_atomic,
 )
-from fairchem.core.regression_suite.spec.hashing import stable_hash
-from fairchem.core.regression_suite.spec.schema import BASELINE_SCHEMA_VERSION
+from regression_suite.spec.hashing import stable_hash
+from regression_suite.spec.schema import BASELINE_SCHEMA_VERSION
 
 if TYPE_CHECKING:
     from pathlib import Path

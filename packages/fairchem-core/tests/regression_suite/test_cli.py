@@ -11,10 +11,10 @@ import shutil
 
 import huggingface_hub
 import pytest
-
-from fairchem.core.regression_suite import cli
-from fairchem.core.regression_suite.artifacts.baselines import point_current_baseline
 from tests.regression_suite.artifact_factories import sealed_baseline
+
+from regression_suite import cli
+from regression_suite.artifacts.baselines import point_current_baseline
 
 HF_FILE = "regression_baselines/uma-s-1p2p1-f00dcafe.baseline"
 HF_COMMIT = "0123456789abcdef0123456789abcdef01234567"

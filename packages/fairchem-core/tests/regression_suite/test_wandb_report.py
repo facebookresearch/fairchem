@@ -13,14 +13,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from fairchem.core.regression_suite.artifacts.storage import load_json
-from fairchem.core.regression_suite.reporting.check_report import build_check_report
-from fairchem.core.regression_suite.reporting.wandb_report import (
+from regression_suite.artifacts.storage import load_json
+from regression_suite.reporting.check_report import build_check_report
+from regression_suite.reporting.wandb_report import (
     WandBReportSettings,
     publish_baseline,
     write_check_report,
 )
-from fairchem.core.regression_suite.spec.hashing import file_sha256
+from regression_suite.spec.hashing import file_sha256
 
 
 def test_publish_baseline_uploads_a_versioned_full_scope_artifact(

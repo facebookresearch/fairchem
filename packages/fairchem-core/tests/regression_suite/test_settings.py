@@ -12,15 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from fairchem.core.regression_suite.execution import settings as settings_module
-from fairchem.core.regression_suite.execution.settings import selected_suites
-from fairchem.core.regression_suite.spec.profiles import (
+from regression_suite.execution import settings as settings_module
+from regression_suite.execution.settings import selected_suites
+from regression_suite.spec.profiles import (
     build_inference_settings,
     json_settings,
     profile_config,
     unsupported_suites_for_profile,
 )
-from fairchem.core.regression_suite.suites import load_suite
+from regression_suite.suites import load_suite
 
 _PROFILES = sorted(
     path.stem
