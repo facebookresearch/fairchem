@@ -344,7 +344,10 @@ class MLIPPredictUnit(PredictUnit[AtomicData], MLIPPredictUnitProtocol):
             ) from error
 
         nitro = nitro_module(
-            self.inference_settings, self._inference_model_path, self._requested_device
+            self.inference_settings,
+            checkpoint,
+            self._inference_model_path,
+            self._requested_device,
         )
         try:
             # The variant imports its kernels' dependencies, writes its resources

@@ -27,6 +27,7 @@ from tests.models.uma.uma_nitro.nitro_test_utils import (
     batch,
     checkpoint_path,
     general_predictor,
+    list_checkpoint,
     nitro_settings,
 )
 
@@ -194,6 +195,50 @@ def test_other_checkpoints_match_general(pretrained_model_name, index, tf32):
         output = predictor.predict(batch(moved_system))
         assert _served_by_nitro(predictor, tf32)
         _check(output, general.predict(batch(moved_system)), tf32)
+
+
+@pytest.fixture(scope="module")
+def fine_tune_path(tmp_path_factory) -> str:
+    """
+    uma-s-1p2p1 with each weight scaled by 1 + 1e-3 N(0, 1): a fine-tune with
+    its config and a new MD5.
+    """
+    checkpoint = torch.load(
+        checkpoint_path("uma-s-1p2p1"), map_location="cpu", weights_only=False
+    )
+    generator = torch.Generator().manual_seed(0)
+    for value in checkpoint.ema_state_dict.values():
+        if torch.is_tensor(value) and value.is_floating_point():
+            noise = torch.randn(value.shape, generator=generator, dtype=value.dtype)
+            value.mul_(1 + 1e-3 * noise)
+    path = tmp_path_factory.mktemp("fine_tune") / "fine_tune.pt"
+    torch.save(checkpoint, path)
+    return str(path)
+
+
+@pytest.mark.parametrize("tf32", PRECISIONS)
+@pytest.mark.parametrize("activation_checkpointing", [False, True], ids=["", "ac"])
+def test_listed_fine_tune_runs_nitro(fine_tune_path, tf32, activation_checkpointing):
+    """
+    A fine-tune of uma-s-1p2p1 raises with the command that lists it, and once
+    listed UMA Nitro serves it and agrees with the general backend.
+    """
+    settings = nitro_settings(
+        tf32=tf32, activation_checkpointing=activation_checkpointing
+    )
+    with pytest.raises(UMANitroNotSupportedError, match="md5sum"):
+        MLIPPredictUnit(fine_tune_path, "cuda", inference_settings=settings)
+    list_checkpoint(fine_tune_path)
+    general = general_predictor(fine_tune_path, tf32=False)
+    copper = bulk("Cu", "fcc", a=3.6) * (2, 2, 2)
+    copper.rattle(0.05, seed=0)
+    # A Nitro predictor serves the system of its first call. H2O+ is left out:
+    # its forces of about 10 eV/A put its FP32 difference at the limit.
+    for system in [(copper, "omat"), (molecule("H2O"), "omol", 0, 1)]:
+        predictor = MLIPPredictUnit(fine_tune_path, "cuda", inference_settings=settings)
+        output = predictor.predict(batch(system))
+        assert _served_by_nitro(predictor, tf32)
+        _check(output, general.predict(batch(system)), tf32)
 
 
 @pytest.mark.pretrained(ESEN)

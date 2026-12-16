@@ -1,0 +1,176 @@
+"""
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+This source code is licensed under the MIT license found in the
+LICENSE file in the root directory of this source tree.
+
+The fine-tunes of uma-s-1p2p1 a user lists for UMA Nitro.
+
+Nitro's kernels hard-code uma-s-1p2p1's architecture, so ``uma_nitro.admit``
+runs a checkpoint it does not ship only when its MD5 is in the user's list
+(``user_checkpoints``) and the config HydraModel would build from it
+matches that architecture (``config_mismatches``).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from fairchem.core.units.mlip_unit.api.inference import NITRO_MODEL_ID
+
+# An md5sum output line; md5sum prefixes a backslash when it escapes the name.
+_LIST_LINE = re.compile(r"\\?(?P<digest>[0-9a-fA-F]{32})(?:\s+\*?.*)?")
+
+_SUPPORTED_PROPERTIES = frozenset({"energy", "forces", "stress"})
+
+_ANY = object()
+
+_REFERENCE_CONFIG = {
+    "_target_": "fairchem.core.models.base.HydraModel",
+    "model_id": NITRO_MODEL_ID,
+    "pass_through_head_outputs": True,
+    "supports_single_atoms": True,
+    "backbone": {
+        "model": "fairchem.core.models.uma.escn_moe.eSCNMDMoeBackbone",
+        "max_num_elements": 100,
+        "sphere_channels": 128,
+        "hidden_channels": 128,
+        "edge_channels": 128,
+        "lmax": 2,
+        "mmax": 2,
+        "num_layers": 4,
+        "cutoff": 6,
+        "max_neighbors": 300,
+        "num_distance_basis": 32,
+        "distance_function": "gaussian",
+        "use_pbc": True,
+        "use_pbc_single": True,
+        "direct_forces": False,
+        "regress_forces": True,
+        "regress_stress": True,
+        "norm_type": "rms_norm_sh",
+        "act_type": "gate",
+        "ff_type": "spectral",
+        "chg_spin_emb_type": "rand_emb",
+        "charge_balanced_channels": [0, 1, 2],
+        "moe_layer_type": "pytorch",
+        "use_composition_embedding": True,
+        "use_global_embedding": False,
+        "dataset_mapping": _ANY,
+        "otf_graph": _ANY,
+        "always_use_pbc": _ANY,
+        "composition_dropout": _ANY,
+        "moe_dropout": _ANY,
+        "dataset_emb_grad": _ANY,
+        "cs_emb_grad": _ANY,
+        "num_experts": 64,
+    },
+}
+
+_WRAPPED_HEAD = {
+    "module": "fairchem.core.models.uma.escn_moe.DatasetSpecificMoEWrapper",
+    "head_cls": "fairchem.core.models.uma.escn_md.MLP_EFS_Head",
+    "head_kwargs": {"wrap_property": False},
+    "dataset_mapping": _ANY,
+}
+_BARE_HEAD = {"module": "fairchem.core.models.uma.escn_md.MLP_EFS_Head"}
+_HEAD_SHAPES = {head["module"]: head for head in (_WRAPPED_HEAD, _BARE_HEAD)}
+
+
+def _differences(config: Mapping, reference: Mapping, prefix: str = "") -> list[str]:
+    """
+    Describe each key of ``config`` that differs from ``reference``, is missing,
+    or is unexpected; ``prefix`` is ``config``'s dotted path.
+    """
+    differences = []
+    for key in sorted(set(config) | set(reference), key=str):
+        path = f"{prefix}{key}"
+        if key not in reference:
+            differences.append(f"{path}={config[key]!r} (unexpected)")
+        elif reference[key] is _ANY:
+            continue
+        elif key not in config:
+            differences.append(f"{path} missing (expected {reference[key]!r})")
+        elif isinstance(reference[key], Mapping) and isinstance(config[key], Mapping):
+            differences += _differences(config[key], reference[key], f"{path}.")
+        elif config[key] != reference[key]:
+            differences.append(f"{path}={config[key]!r} (expected {reference[key]!r})")
+    return differences
+
+
+def config_mismatches(model_config: Mapping, tasks_config: Sequence) -> list[str]:
+    """
+    Describe how a checkpoint's config differs from what Nitro computes.
+
+    Args:
+        model_config: The checkpoint's model config.
+        tasks_config: The checkpoint's task configs.
+
+    Returns:
+        Readable mismatches such as ``backbone.cutoff=5 (expected 6)``; empty
+        when Nitro computes what HydraModel would.
+    """
+    model = {key: value for key, value in model_config.items() if key != "heads"}
+    mismatches = _differences(model, _REFERENCE_CONFIG)
+    heads = model_config.get("heads") or {}
+    if len(heads) != 1:
+        return [*mismatches, f"heads has {len(heads)} entries (expected 1)"]
+    ((name, head),) = heads.items()
+    shape = _HEAD_SHAPES.get(head.get("module"), _WRAPPED_HEAD)
+    mismatches += _differences(head, shape, f"heads.{name}.")
+    mappings = [model_config.get("backbone", {}).get("dataset_mapping") or {}]
+    if shape is _WRAPPED_HEAD:
+        mappings.append(head.get("dataset_mapping") or {})
+    for task in tasks_config:
+        if task["property"] not in _SUPPORTED_PROPERTIES:
+            mismatches.append(
+                f"task {task['name']!r} predicts {task['property']!r} (expected "
+                "energy, forces or stress)"
+            )
+        mismatches += [
+            f"task {task['name']!r} uses dataset {dataset!r}, which a "
+            "dataset_mapping lacks"
+            for dataset in task["datasets"]
+            if not all(dataset in mapping for mapping in mappings)
+        ]
+    return mismatches
+
+
+def user_list() -> Path:
+    """
+    The user's list of Nitro-compatible checkpoints, which may not exist:
+    ``$FAIRCHEM_CONFIG_DIR``, else ``~/.fairchem``, read on each call.
+    """
+    directory = os.environ.get("FAIRCHEM_CONFIG_DIR") or "~/.fairchem"
+    return Path(directory).expanduser() / "nitro_compatible_checkpoints.txt"
+
+
+def user_checkpoints() -> set[str]:
+    """
+    The lowercase MD5 digests in the user's list, an md5sum-format file whose
+    blank lines and ``#`` comments are skipped; empty if it does not exist.
+
+    Raises:
+        ValueError: If a line is not an md5sum line.
+    """
+    path = user_list()
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return set()
+    digests = set()
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = _LIST_LINE.fullmatch(line)
+        if match is None:
+            raise ValueError(
+                f"{path}:{number}: expected an md5sum line, '<md5 digest>  <label>', "
+                f"got {line!r}"
+            )
+        digests.add(match["digest"].lower())
+    return digests

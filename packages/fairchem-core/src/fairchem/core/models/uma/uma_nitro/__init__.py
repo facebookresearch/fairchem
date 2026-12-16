@@ -5,9 +5,9 @@ This source code is licensed under the MIT license found in the
 LICENSE file in the root directory of this source tree.
 
 UMA Nitro: fast energy, force, and stress inference for uma-s-1p2p1, its
-fine-tunes uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and
-esen-sm-conserving-all-omol, on the GPUs and precisions it was built and
-verified for.
+fine-tunes uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, the fine-tunes of
+uma-s-1p2p1 a user lists (``admit``), and esen-sm-conserving-all-omol, on the
+GPUs and precisions it was built and verified for.
 
 Select it with ``inference_settings="md_high_precision"`` (FP32-level
 accuracy) or ``"md"`` (TF32 matrix multiplies, faster). Each variant is one
@@ -28,6 +28,7 @@ import importlib
 import logging
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -38,6 +39,11 @@ from typing import TYPE_CHECKING
 import torch
 
 from fairchem.core.common.checksums import cached_file_md5
+from fairchem.core.models.uma.uma_nitro._checkpoints import (
+    config_mismatches,
+    user_checkpoints,
+    user_list,
+)
 from fairchem.core.units.mlip_unit.api.inference import UMANitroNotSupportedError
 
 if TYPE_CHECKING:
@@ -85,6 +91,44 @@ NITRO_CHECKPOINTS = {
     "fc041fe67c6e1501bf8b71cc490826f7": "uma-s-1p2p1-ft-r2scan",
     "e6697a7a114c80d2809dc775ba587c33": "esen-sm-conserving-all-omol",
 }
+
+
+def admit(checkpoint, path) -> None:
+    """
+    Check that Nitro runs this checkpoint: one of ``NITRO_CHECKPOINTS``, or a
+    fine-tune of uma-s-1p2p1 in the user's list whose config matches that
+    architecture, which Nitro's kernels hard-code.
+
+    Args:
+        checkpoint: The loaded checkpoint; its config is read only for a file
+            Nitro does not ship.
+        path: The checkpoint file; its MD5 is cached in a ``<path>.md5`` sidecar.
+
+    Raises:
+        UMANitroNotSupportedError: For a file whose config differs, or an
+            unlisted one, with the command that lists it.
+    """
+    digest = cached_file_md5(path)
+    if digest in NITRO_CHECKPOINTS:
+        return
+    refusal = f"{path} is not supported in nitro mode (md5 {digest})"
+    mismatches = config_mismatches(checkpoint.model_config, checkpoint.tasks_config)
+    if mismatches:
+        raise UMANitroNotSupportedError(
+            f"{refusal}: its config differs from uma-s-1p2p1's architecture, "
+            f"which Nitro's kernels hard-code: {'; '.join(mismatches)}"
+        )
+    listing = user_list()
+    if digest not in user_checkpoints():
+        command = (
+            f"mkdir -p {shlex.quote(str(listing.parent))} && md5sum "
+            f"{shlex.quote(os.path.abspath(path))} >> {shlex.quote(str(listing))}"
+        )
+        raise UMANitroNotSupportedError(
+            f"{refusal}; Nitro runs {', '.join(NITRO_CHECKPOINTS.values())} and "
+            f"the fine-tunes of uma-s-1p2p1 listed in {listing}. To list this "
+            f"one: `{command}`"
+        )
 
 
 def validate_settings(settings) -> None:
@@ -175,12 +219,13 @@ def nitro_gpu(device) -> str | None:
     return gpu
 
 
-def nitro_module(settings, path, device) -> ModuleType:
+def nitro_module(settings, checkpoint, path, device) -> ModuleType:
     """
     The Nitro variant that serves this request.
 
     Args:
         settings: The request's inference settings (nitro mode).
+        checkpoint: The loaded checkpoint (``admit``).
         path: The checkpoint file.
         device: The CUDA device.
 
@@ -191,8 +236,8 @@ def nitro_module(settings, path, device) -> ModuleType:
 
     Raises:
         UMANitroNotSupportedError: For settings Nitro cannot honor, a GPU and
-            precision with no variant, or a checkpoint the variants were not
-            verified on.
+            precision with no variant, or a checkpoint that is neither shipped
+            nor a listed fine-tune of uma-s-1p2p1.
     """
     validate_settings(settings)
     precision = "tf32" if settings.tf32 else "fp32"
@@ -211,12 +256,7 @@ def nitro_module(settings, path, device) -> ModuleType:
                 else ""
             )
         )
-    digest = cached_file_md5(path)
-    if digest not in NITRO_CHECKPOINTS:
-        raise UMANitroNotSupportedError(
-            f"{path} is not supported in nitro mode (md5 {digest}); Nitro runs "
-            f"{', '.join(NITRO_CHECKPOINTS.values())}"
-        )
+    admit(checkpoint, path)
     return importlib.import_module(f"{__name__}.{name}")
 
 
@@ -322,6 +362,7 @@ __all__ = [
     "NITRO_CHECKPOINTS",
     "NITRO_VARIANTS",
     "UMANitroNotSupportedError",
+    "admit",
     "nitro_gpu",
     "nitro_module",
     "private_cache_dir",

@@ -19,7 +19,11 @@ from ase.stress import full_3x3_to_voigt_6_stress, voigt_6_to_full_3x3_stress
 
 from regression_suite.spec.hashing import stable_hash
 from regression_suite.spec.plan import declarative_plan
-from regression_suite.spec.schema import HistogramSpec, ObservableSpec
+from regression_suite.spec.schema import (
+    CALIBRATION_RUNS,
+    HistogramSpec,
+    ObservableSpec,
+)
 from regression_suite.spec.structures import (
     check_source_atoms,
     load_source_atoms,
@@ -91,10 +95,20 @@ class Suite(ABC):
     # scale them by its own safety factor; None keeps the campaign's.
     decision_statistics: ClassVar[tuple[str, ...] | None] = None
     safety_factor: ClassVar[float | None] = None
+    # A suite can calibrate on another number of independent runs per profile
+    # than the campaign's; None keeps the campaign's. This sets how a baseline
+    # is built, not how candidates are graded, so it is not hashed into the
+    # suite's contract.
+    calibration_runs: ClassVar[int | None] = None
     # A suite can let a tier share its looser neighbour's limit wherever that
     # neighbour's calibration run stays within the tier's own limit, so a value
     # that cannot tell the two precisions apart only passes or fails there.
     merge_unresolved_tiers: ClassVar[bool] = False
+    # False for suites that relax structures and take second derivatives,
+    # which are ill-conditioned on another task's head: a baseline or quick
+    # check that maps every case to a task none of the suite's cases has
+    # skips the suite unless --suite names it.
+    runs_off_domain: ClassVar[bool] = True
     # What the suite checks and how it is graded, in plain language, as
     # (heading, paragraph) pairs that open the suite's section of a report.
     explanation: ClassVar[tuple[tuple[str, str], ...]] = ()
@@ -226,6 +240,14 @@ def static_predictions(
             canonicalize_rank_two(transformed, case)
         )
     return predictions
+
+
+def suite_calibration_runs(suite: Suite) -> int:
+    """
+    Return how many independent calibration runs per profile a suite's
+    baseline takes.
+    """
+    return suite.calibration_runs or CALIBRATION_RUNS
 
 
 def suite_contract_hash(suite: Suite) -> str:

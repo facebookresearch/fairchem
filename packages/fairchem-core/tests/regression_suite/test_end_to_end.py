@@ -7,12 +7,15 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
 import shutil
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import huggingface_hub
 import pytest
@@ -20,6 +23,7 @@ import torch
 from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
 import fairchem.core
+from fairchem.core.common.checksums import file_md5
 from regression_suite import cli
 from regression_suite.artifacts import storage
 from regression_suite.artifacts.storage import (
@@ -28,19 +32,23 @@ from regression_suite.artifacts.storage import (
     write_json_atomic,
 )
 from regression_suite.execution.source import SOURCE_MARKER
+from regression_suite.reporting.formatting import display_name
+from regression_suite.spec.hashing import stable_hash
 from regression_suite.suites import STANDARD_SUITES
 
-# Calibrate a tiny random-weight UMA end to end on CPU. One sealed smoke-scope
-# baseline per module grades every candidate. On CPU, FP64 reruns are bitwise
-# identical and a TF32 profile computes in plain FP32, so FP64 candidates must
-# reach the FP64 tier and FP32 and TF32 candidates exactly the FP32 tier. GPU
-# FP32 is not bitwise reproducible, so a smoke baseline does not seal reliably
-# there; the TF32 tier is covered by real-model campaigns.
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+# Calibrate a tiny random-weight UMA end to end on CPU. One sealed baseline per
+# module grades every candidate of the multi-task model; a single-task
+# fine-tune seals its own. On CPU, FP64 reruns are bitwise identical and a TF32
+# profile computes in plain FP32, so FP64 candidates must reach the FP64 tier
+# and FP32 and TF32 candidates exactly the FP32 tier. The TF32 tier is covered
+# by real-model campaigns on the GPU.
 pytestmark = pytest.mark.serial
 
 # Workers record this commit only if they read it from the snapshot marker.
 _SNAPSHOT_COMMIT = "e2e0" * 10
-_PASSING = {"PASS", "PASS@FP32", "PASS@TF32"}
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -77,14 +85,12 @@ def _working_tree_snapshot(_repo_dir, commit, destination) -> Path:
     return root
 
 
-@pytest.fixture(scope="module")
-def tiny(tmp_path_factory):
+@contextlib.contextmanager
+def _cli_sandbox(scratch: Path) -> Iterator[Path]:
     """
-    Point the CLI at a scratch artifact root and a tiny random-weight UMA,
-    launch from a clean snapshot of the working tree, and seal one CPU smoke
-    baseline for the module.
+    Point the CLI at a scratch artifact root, which is yielded, and launch
+    from a clean snapshot of the working tree.
     """
-    scratch = tmp_path_factory.mktemp("tiny")
     root = scratch / "root"
     threads = torch.get_num_threads()
     with pytest.MonkeyPatch.context() as patch:
@@ -113,20 +119,32 @@ def tiny(tmp_path_factory):
             patch.setenv(variable, str(scratch / variable.lower()))
         torch.set_num_threads(4)
         try:
-            checkpoint = write_tiny_checkpoint(scratch / "tiny.pt")
-            command = ["baseline", "--scope", "smoke", "--device", "cpu", "--no-wandb"]
-            assert cli.main([*command, "--name", "tiny", *_model(checkpoint)]) == 0
-            yield SimpleNamespace(
-                root=root,
-                checkpoint=checkpoint,
-                sealed=root / "baselines" / "tiny-smoke.baseline",
-            )
+            yield root
         finally:
             torch.set_num_threads(threads)
 
 
-def _model(checkpoint: Path) -> list[str]:
-    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", "tiny-uma"]
+_BASELINE = ["baseline", "--device", "cpu", "--no-wandb"]
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    """
+    Seal one CPU baseline of a tiny random-weight UMA for the module.
+    """
+    scratch = tmp_path_factory.mktemp("tiny")
+    with _cli_sandbox(scratch) as root:
+        checkpoint = write_tiny_checkpoint(scratch / "tiny.pt")
+        assert cli.main([*_BASELINE, "--name", "tiny", *_model(checkpoint)]) == 0
+        yield SimpleNamespace(
+            root=root,
+            checkpoint=checkpoint,
+            sealed=root / "baselines" / "tiny.baseline",
+        )
+
+
+def _model(checkpoint: Path, checkpoint_id: str = "tiny-uma") -> list[str]:
+    model = ["--checkpoint", str(checkpoint), "--checkpoint-id", checkpoint_id]
     return [*model, "--run-on", "local"]
 
 
@@ -211,10 +229,11 @@ def test_quick_compares_fp32_with_fp64_on_every_standard_suite(tiny, capsys):
     )
 
 
-def test_smoke_baseline_separates_fp32_limits_from_fp64(tiny):
+def test_baseline_separates_fp32_limits_from_fp64(tiny):
     baseline = load_json(open_artifact(tiny.sealed) / "baseline.json")
 
-    assert (baseline["scope"], baseline["device"]) == ("smoke", "cpu")
+    assert (baseline["scope"], baseline["device"]) == ("full", "cpu")
+    assert "map_tasks_to" not in baseline
     assert sorted(baseline["suites"]) == sorted(STANDARD_SUITES)
     runs = [
         run
@@ -225,11 +244,12 @@ def test_smoke_baseline_separates_fp32_limits_from_fp64(tiny):
     assert {(run["git_commit"], run["git_dirty"]) for run in runs} == {
         (_SNAPSHOT_COMMIT, False)
     }
-    verification = tiny.root / "baselines" / "tiny-smoke" / "reports"
+    verification = tiny.root / "baselines" / "tiny" / "reports"
     assert {path.parent.name for path in verification.glob("*/index.html")} == {
         f"verification-{profile}-eager" for profile in ("fp64", "fp32", "tf32")
     }
-    assert not (tiny.root / "baselines" / "current").exists()
+    current = tiny.root / "baselines" / "current"
+    assert current.resolve() == tiny.sealed.resolve()
 
     # Limits never decrease toward lower tiers by construction, so only strict
     # separation shows that FP32 noise was measured above the FP64 floor.
@@ -245,6 +265,63 @@ def test_smoke_baseline_separates_fp32_limits_from_fp64(tiny):
     assert all(any(flags) for flags in separated.values()), separated
     flags = list(itertools.chain.from_iterable(separated.values()))
     assert sum(flags) >= 0.8 * len(flags)
+
+
+def test_baseline_calibrates_on_independent_runs_per_profile(tiny):
+    baseline = load_json(open_artifact(tiny.sealed) / "baseline.json")
+
+    assert baseline["calibration_policy"] == {
+        "safety_factor": 2.0,
+        "calibration_runs": 3,
+    }
+    for name, suite in baseline["suites"].items():
+        count = 5 if name == "edge-cases" else 3
+        assert suite["calibration_runs"] == count, name
+        for profile, first in suite["profiles"].items():
+            runs = [first, *suite["calibration_repeats"][profile]]
+            assert len({run["run_id"] for run in runs}) == count
+            assert len({run["fragment"] for run in runs}) == count
+            assert all(
+                len(observable["calibration_repeats"][profile]) == count - 1
+                for observable in suite["observables"].values()
+            )
+
+
+def _single_run_baseline(sealed: Path, destination: Path) -> Path:
+    """
+    Rewrite a sealed baseline as baselines were finalized before repeated
+    calibration, at schema version 8 with one calibration run per profile.
+    """
+    with zipfile.ZipFile(sealed) as source:
+        payload = json.loads(source.read("baseline.json"))
+        del payload["baseline_id"], payload["calibration_policy"]["calibration_runs"]
+        payload["schema_version"] = 8
+        for entry in payload["suites"].values():
+            del entry["calibration_runs"], entry["calibration_repeats"]
+            for observable in entry["observables"].values():
+                del observable["calibration_repeats"]
+        payload["baseline_id"] = stable_hash(payload)
+        with zipfile.ZipFile(destination, "w") as target:
+            for member in source.namelist():
+                if member == "baseline.json":
+                    target.writestr(member, json.dumps(payload))
+                elif "/calibration-" not in member:
+                    target.writestr(member, source.read(member))
+    return destination
+
+
+def test_baseline_calibrated_on_one_run_still_grades(tiny, tmp_path):
+    old = _single_run_baseline(tiny.sealed, tmp_path / "single-run.baseline")
+    command = ["full", "fp32", "--baseline", str(old), "--suite", "inference"]
+    before = set(tiny.root.glob("reports/fp32/full/*/"))
+
+    assert cli.main([*command, "--no-wandb", *_model(tiny.checkpoint)]) == 0
+
+    (report_dir,) = set(tiny.root.glob("reports/fp32/full/*/")) - before
+    report = load_json(report_dir / "report.json")
+    assert [(suite["suite"], suite["status"]) for suite in report["suites"]] == [
+        ("inference", "PASS@FP32")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -287,7 +364,8 @@ def test_fast_fp32_smoke_passes_at_fp32(tiny, capsys):
     )
     report = _check_report(tiny, "fast", "fp32")
     assert (report["mode"], report["exit_code"]) == ("fast", 0)
-    assert report["baseline"]["name"] == "tiny-smoke"
+    assert report["baseline"]["name"] == "tiny"
+    assert "map_tasks_to" not in report["baseline"]
     assert json.loads(capsys.readouterr().out) == report
     assert {suite["suite"]: suite["status"] for suite in report["suites"]} == (
         dict.fromkeys(STANDARD_SUITES, "SMOKE_PASS@FP32")
@@ -301,9 +379,14 @@ def test_full_fails_a_model_with_different_weights(tiny):
 
     assert code == 1
     statuses = {
-        suite["status"] for suite in load_json(report_dir / "report.json")["suites"]
+        suite["suite"]: suite["status"]
+        for suite in load_json(report_dir / "report.json")["suites"]
     }
-    assert statuses - _PASSING
+    # The other seed's weights crash phonon-crystal on its full plan.
+    not_run = {suite for suite, status in statuses.items() if status == "NOT RUN"}
+    assert sorted(statuses) == sorted(STANDARD_SUITES)
+    assert not_run <= {"phonon-crystal"}
+    assert {statuses[suite] for suite in statuses.keys() - not_run} == {"FAIL"}
 
 
 def test_report_json_output_parses_despite_output_while_building(
@@ -311,7 +394,7 @@ def test_report_json_output_parses_despite_output_while_building(
 ):
     capsys.readouterr()
     code, candidate, report_dir = _full(
-        tiny, "fp64", tiny.checkpoint, "--format", "json"
+        tiny, "fp64", tiny.checkpoint, "--suite", "inference", "--format", "json"
     )
     assert json.loads(capsys.readouterr().out) == load_json(report_dir / "report.json")
     build = cli.candidate_run_report
@@ -334,3 +417,103 @@ def test_report_json_output_parses_despite_output_while_building(
     assert cli.main([*command, str(candidate)]) == code
     assert json.loads(output.read_text()) == load_json(report_dir / "report.json")
     assert capsys.readouterr().out == ""
+
+
+def _verdicts(printed: str) -> dict[str, str]:
+    """
+    Return each suite's status in the last printed suite qualification table.
+    """
+    lines = printed[printed.rindex("Suite qualification") :].splitlines()[3:]
+    rows = (line.split(" | ") for line in itertools.takewhile(bool, lines))
+    return {cells[0].strip(): cells[1].strip() for cells in rows}
+
+
+def test_a_fine_tune_baseline_grows_and_checks_grade_the_suites_it_holds(
+    tmp_path, capsys
+):
+    # On an oc20-only checkpoint every elastic and phonon-crystal case, all
+    # omat, runs off-domain, and the autograd suite's omol Hessian must move to
+    # the oc20 head, in its runs and in the settings full checks expect.
+    checkpoint = write_tiny_checkpoint(tmp_path / "oc20.pt", datasets=("oc20",))
+    model = _model(checkpoint, f"oc20-{file_md5(checkpoint)[:8]}")
+    reason = "skipped: off-domain for oc20 (use --suite to run it)"
+    suites = ["autograd-frequencies", "elastic"]
+    finetune = ["finetune", str(checkpoint), "--suite", suites[0], "--profile", "fp32"]
+    finetune += ["--device", "cpu", "--run-on", "local", "--no-wandb"]
+    with _cli_sandbox(tmp_path) as root:
+        quick = ["quick", "fp32", "--reference", "fp64", "--device", "cpu"]
+        assert cli.main([*quick, "--map-tasks-to", "oc20", *model]) == 0
+        printed = capsys.readouterr().out
+        assert "Tasks mapped to oc20" in printed
+        assert [line for line in printed.splitlines() if "skipped" in line] == [
+            f"{suite} {reason}" for suite in ("elastic", "phonon-crystal")
+        ]
+        _assert_mapped_check_report(root, "quick", "oc20")
+
+        assert cli.main(finetune) == 0
+        printed = capsys.readouterr().out
+        assert "Tasks mapped to oc20" in printed
+        (sealed,) = root.glob("baselines/*.baseline")
+        assert f"Finalized; {sealed} is now the current baseline." in printed
+        baseline = load_json(open_artifact(sealed) / "baseline.json")
+        assert (baseline["map_tasks_to"], [*baseline["suites"]]) == (
+            "oc20",
+            suites[:1],
+        )
+        reports = root.glob("baselines/*/reports/verification-*/index.html")
+        assert len([*reports]) == 3
+        assert _verdicts(printed) == {display_name(suites[0]): "PASS@FP32"}
+        (report_dir,) = root.glob("reports/fp32/full/*/")
+        assert f"JSON report: {report_dir / 'report.json'}" in printed
+        report = load_json(report_dir / "report.json")
+        assert report["baseline"]["map_tasks_to"] == "oc20"
+        assert {suite["status"] for suite in report["suites"]} == {"PASS@FP32"}
+        assert "tasks mapped to oc20" in (report_dir / "index.html").read_text()
+        launches = sorted(root.glob("baselines/*/launches/*"))
+
+        # A rerun reuses the sealed baseline and starts no launch.
+        assert cli.main([*finetune, "--dry-run"]) == 0
+        assert "Status: already_complete" in capsys.readouterr().out
+        assert sorted(root.glob("baselines/*/launches/*")) == launches
+
+        # A later launch under its name adds a suite without --map-tasks-to.
+        command = [*_BASELINE, "--name", sealed.stem]
+        assert cli.main([*command, *model, "--suite", "elastic"]) == 0
+        assert cli.main([*command, "--finalize"]) == 0
+        baseline = load_json(open_artifact(sealed) / "baseline.json")
+        assert (sorted(baseline["suites"]), baseline["campaign"]) == (
+            suites,
+            "partial",
+        )
+        capsys.readouterr()
+
+        # fast and full grade every suite the baseline holds without --suite.
+        check = ["fp32", "--baseline", str(sealed), "--no-wandb", *model]
+        assert cli.main(["fast", *check]) == 0
+        printed = capsys.readouterr().out
+        assert "  tasks mapped to oc20" in printed
+        assert "skipped" not in printed
+        fast = _assert_mapped_check_report(root, "fast", "oc20")
+        assert fast["baseline"]["map_tasks_to"] == "oc20"
+        assert "skipped_suites" not in fast
+        statuses = {suite["suite"]: suite["status"] for suite in fast["suites"]}
+        assert statuses == dict.fromkeys(suites, "SMOKE_PASS@FP32")
+        before = set(root.glob("reports/fp32/full/*/"))
+        assert cli.main(["full", *check]) == 0
+        (report_dir,) = set(root.glob("reports/fp32/full/*/")) - before
+        report = load_json(report_dir / "report.json")
+        statuses = {suite["suite"]: suite["status"] for suite in report["suites"]}
+        assert statuses == dict.fromkeys(suites, "PASS@FP32")
+
+
+def _assert_mapped_check_report(root: Path, mode: str, dataset: str) -> dict:
+    """
+    Check that a check's reports show its mapping to ``dataset`` once, and
+    return the JSON report.
+    """
+    (run,) = root.glob(f"reports/fp32/{mode}/*/")
+    report = load_json(run / "report.json")
+    assert report["map_tasks_to"] == dataset
+    page = (run / "index.html").read_text().lower()
+    assert page.count(f"tasks mapped to {dataset}") == 1
+    return report

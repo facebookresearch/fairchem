@@ -10,7 +10,9 @@ Shared helpers for the UMA Nitro and inference tests.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
+from pathlib import Path
 
 import hydra
 import torch
@@ -20,6 +22,7 @@ from fairchem.core.calculate.pretrained_mlip import (
 )
 from fairchem.core.datasets import data_list_collater
 from fairchem.core.datasets.atomic_data import AtomicData
+from fairchem.core.models.uma.uma_nitro._checkpoints import user_list
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     InferenceSettings,
@@ -80,7 +83,10 @@ def model_config(model_id: str | None = "UMA-S-1.2.1", **backbone_changes) -> di
         "lmax": 2,
         "mmax": 2,
         "otf_graph": False,
+        "use_pbc": True,
+        "use_pbc_single": True,
         "cutoff": 6,
+        "max_neighbors": 300,
         "num_distance_basis": 32,
         "num_layers": 4,
         "ff_type": "spectral",
@@ -95,6 +101,7 @@ def model_config(model_id: str | None = "UMA-S-1.2.1", **backbone_changes) -> di
         "dataset_mapping": dict(_DATASETS),
         "moe_layer_type": "pytorch",
         "use_composition_embedding": True,
+        "use_global_embedding": False,
         "sphere_channels": 128,
         "edge_channels": 128,
         "norm_type": "rms_norm_sh",
@@ -150,6 +157,17 @@ def _loadable(config: dict) -> dict:
     if "model_id" not in config:
         config = {**config, "model_id": "UMA-1.1"}
     return config
+
+
+def list_checkpoint(path) -> None:
+    """
+    Add ``path`` to the user's Nitro list, as ``md5sum path >> list`` would.
+    """
+    listing = user_list()
+    listing.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.md5(Path(path).read_bytes(), usedforsecurity=False)
+    with open(listing, "a") as f:
+        f.write(f"{digest.hexdigest()}  {path}\n")
 
 
 def batch(*systems):

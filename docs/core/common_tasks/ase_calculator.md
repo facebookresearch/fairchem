@@ -187,6 +187,24 @@ server (`InferenceBatcher`), a change in composition, task, charge, or spin,
 Hessians, model `overrides`, or `assert_on_nans=True`. For fixed-system MD with a
 checkpoint Nitro does not serve, use `md_multigpu`.
 
+Nitro also runs your own fine-tunes of `uma-s-1p2p1`: list each checkpoint's MD5
+in `~/.fairchem/nitro_compatible_checkpoints.txt` (`$FAIRCHEM_CONFIG_DIR`
+replaces `~/.fairchem` if set).
+
+```bash
+mkdir -p ~/.fairchem
+md5sum /runs/my_ft/inference_ckpt.pt >> ~/.fairchem/nitro_compatible_checkpoints.txt
+```
+
+The checkpoint's config must also match the architecture of `uma-s-1p2p1`:
+create the fine-tuning config with `create_uma_finetune_dataset.py --base-model
+uma-s-1p2p1` and keep `max_neighbors: 300`. An unlisted checkpoint raises with
+the command above, and a listed one whose config differs raises with the
+differences. To check Nitro's numbers on your checkpoint, run
+`python -m regression_suite finetune /runs/my_ft/inference_ckpt.pt` from a
+fairchem clone; see
+[Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
+
 TF32 modes warn once that higher-order derivatives such as phonons are less
 accurate. Nitro compiles its kernels when a process first uses it, which takes
 about half a minute, so it pays off over runs of a few thousand steps or more.

@@ -83,7 +83,7 @@ def test_each_gpu_picks_its_variant(gpu, name, precision, variant):
     gpu(name=name)
     settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
-    module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
+    module = nitro_module(settings, None, "uma-s-1p2p1.pt", "cuda")
     assert module.__name__.endswith(f"_inference_{variant.replace('/', '_')}")
     assert variant == module._VARIANT
 
@@ -95,7 +95,7 @@ def test_gb200_runs_the_sm100_files(gpu, precision, variant):
     gpu(name="NVIDIA GB200", sms=152)
     settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
-    module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
+    module = nitro_module(settings, None, "uma-s-1p2p1.pt", "cuda")
     assert module.__name__.endswith(f"_inference_{variant.replace('/', '_')}")
     assert variant == module._VARIANT
 
@@ -134,20 +134,20 @@ def test_other_gpus_and_precisions_are_not_supported(gpu, name, tf32, sms):
     settings = inference_settings_md()
     settings.tf32 = tf32
     with pytest.raises(UMANitroNotSupportedError, match="no Nitro variant"):
-        nitro_module(settings, "x.pt", "cuda")
+        nitro_module(settings, None, "x.pt", "cuda")
 
 
 @pytest.mark.parametrize(("md5", "name"), NITRO_CHECKPOINTS.items())
 def test_nitro_checkpoints_are_supported(gpu, md5, name):
     gpu(md5=md5)
-    module = nitro_module(inference_settings_md(), f"{name}.pt", "cuda")
+    module = nitro_module(inference_settings_md(), None, f"{name}.pt", "cuda")
     assert module._VARIANT == "sm100/tf32"
 
 
 def test_other_checkpoints_are_not_supported(gpu):
     gpu(md5="0" * 32)
     with pytest.raises(UMANitroNotSupportedError, match="not supported in nitro"):
-        nitro_module(inference_settings_md(), "x.pt", "cuda")
+        nitro_module(inference_settings_md(), random_checkpoint(), "x.pt", "cuda")
 
 
 @pytest.mark.parametrize(
@@ -164,7 +164,7 @@ def test_unsupported_settings_raise(gpu, change, reason):
     for name, value in change.items():
         setattr(settings, name, value)
     with pytest.raises(UMANitroNotSupportedError, match=reason):
-        nitro_module(settings, "x.pt", "cuda")
+        nitro_module(settings, None, "x.pt", "cuda")
 
 
 @pytest.mark.parametrize(
@@ -184,7 +184,7 @@ def test_activation_checkpointing_runs_on_its_files(gpu, name, sms, arch, precis
     settings = inference_settings_md()
     settings.tf32 = precision == "tf32"
     settings.activation_checkpointing = True
-    module = nitro_module(settings, "uma-s-1p2p1.pt", "cuda")
+    module = nitro_module(settings, None, "uma-s-1p2p1.pt", "cuda")
     assert f"{arch}/{precision}" == module._VARIANT
 
 

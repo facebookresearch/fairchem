@@ -27,8 +27,11 @@ CANDIDATE_REPORT_SCHEMA = "fairchem-regression-candidate-report"
 # qualification gained separate primary and absolute-error channels,
 # baseline-fitted report axes, execution-platform provenance, per-suite source
 # commits, and independent finite-difference and autograd frequency suites.
+# Version 9 calibrates on several runs per profile; version 8 baselines, which
+# calibrated on one, still load and grade.
 SCHEMA_VERSION = 1
-BASELINE_SCHEMA_VERSION = 8
+BASELINE_SCHEMA_VERSION = 9
+SUPPORTED_BASELINE_SCHEMA_VERSIONS = (8, BASELINE_SCHEMA_VERSION)
 CANDIDATE_REPORT_SCHEMA_VERSION = 4
 PRECISION_TIERS = ("FP64", "FP32", "TF32")
 SUMMARY_STATISTICS = (
@@ -39,6 +42,9 @@ SUMMARY_STATISTICS = (
     "p99",
 )
 DECISION_STATISTICS = ("median_absolute", "p95")
+# Independent calibration runs per profile. GPU nondeterminism moves a run's
+# statistics by up to about 2x, so each limit scales the worst of these runs.
+CALIBRATION_RUNS = 3
 # The summary statistics and decision-cluster mean field of each error channel.
 CHANNEL_FIELDS = {
     "primary": ("statistics", "primary_mean"),
