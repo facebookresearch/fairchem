@@ -12,7 +12,7 @@ It is not legal advice or a complete operating-system or container SBOM.
 | --- | --- | --- |
 | FairChem and Meta-authored UMA Nitro code, CUDA C++ sources, and memory plans | [facebookresearch/fairchem](https://github.com/facebookresearch/fairchem) | MIT |
 | sm100 (GB300, GB200) TF32 grouped-GEMM and radial-MLP kernels, adapted | [Dao-AILab/quack](https://github.com/Dao-AILab/quack) (quack-kernels 0.6.5) | Apache-2.0 |
-| sm90 (H100, H200) fused radial-FC3/Wigner kernels of the experimental `NITRO_RW=1` program, vendored | [NVIDIA/nvalchemi-models](https://github.com/NVIDIA/nvalchemi-models) (commit 43a62f22) | Apache-2.0 |
+| sm90 (H100, H200) fused radial-FC3/Wigner kernels of the uma-s-1p2p1 `md_high_precision` program, vendored | [NVIDIA/nvalchemi-models](https://github.com/NVIDIA/nvalchemi-models) (commit 43a62f22) | Apache-2.0 |
 | NumPy | [numpy/numpy](https://github.com/numpy/numpy) | BSD-3-Clause |
 | PyTorch | [pytorch/pytorch](https://github.com/pytorch/pytorch) | BSD-3-Clause for the main project; binary distributions include additional notices |
 | Triton | [triton-lang/triton](https://github.com/triton-lang/triton) | MIT |
@@ -73,8 +73,8 @@ and the license text is also in
 [`licenses/LICENSE.quack`](licenses/LICENSE.quack). QuACK ships no NOTICE file.
 
 The other generated files (GB300 FP32, H200 TF32 and FP32, A100 TF32 and FP32)
-contain no third-party source. The H200 FP32 file's experimental `NITRO_RW=1`
-program imports the vendored nvalchemi-models kernels below.
+contain no third-party source. The H200 FP32 file's uma-s-1p2p1 program
+imports the vendored nvalchemi-models kernels below.
 
 ## Vendored nvalchemi-models source
 
@@ -83,7 +83,7 @@ vendors NVIDIA's fused radial-FC3/Wigner kernels for SM90 from
 [nvalchemi-models](https://github.com/NVIDIA/nvalchemi-models), pull request #3
 at commit `43a62f22af721b47ef8f5861fd908655e19c76d1` (Copyright (c) 2026 NVIDIA
 CORPORATION & AFFILIATES, Apache-2.0). It holds the definitions that the
-experimental `NITRO_RW=1` program of the H100/H200 `md_high_precision` variant
+uma-s-1p2p1 program of the H100/H200 `md_high_precision` variant
 (`_inference_sm90_fp32.py`) reaches, from 15 upstream files, one section each with
 NVIDIA's SPDX header kept. It is a plain module, not a generated one, and only
 that program imports it, at its first call. The module docstring lists each
@@ -104,7 +104,7 @@ UMA Nitro directly uses:
 - NumPy;
 - PyTorch;
 - Triton (GB300 FP32, H200 TF32, A100 TF32 and FP32);
-- CUTLASS/CuTe DSL (GB300, and the H100/H200 `NITRO_RW=1` program);
+- CUTLASS/CuTe DSL (GB300, and H100/H200 `md_high_precision` for uma-s-1p2p1);
 - CUDA Python driver bindings, including NVRTC, which compiles the embedded
   CUDA C++ sources at first use; and
 - the Apache TVM FFI runtime (`apache-tvm-ffi`), which the CuTe kernels are

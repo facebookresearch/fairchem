@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 
 NVIDIA's fused radial-FC3/Wigner kernels for SM90 (H100, H200), vendored from
-nvalchemi-models for UMA Nitro's experimental ``NITRO_RW=1`` program in
+nvalchemi-models for UMA Nitro's uma-s-1p2p1 program in
 ``_inference_sm90_fp32.py`` (``md_high_precision``). Only that program imports
 this module, at its first call; importing it loads no CuTe DSL.
 
@@ -17,7 +17,7 @@ that covers the rest of fairchem. See UMA_NITRO_LICENSE_PROVENANCE.md.
 Each upstream file below is one section, between ``# %% nvalchemi-models
 module:`` markers, run as its own module (``<this module>.<section>``) by the
 loader at the top; sections import each other as siblings. A section is the
-upstream file with the top-level definitions NITRO_RW=1 does not reach removed
+upstream file with the top-level definitions that program does not reach removed
 and its imports pruned to the names it keeps; package imports
 (``nvalchemi_models....``) are rewritten as imports of sibling sections. The
 code is otherwise unchanged. 7359 lines from 15 upstream files
