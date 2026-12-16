@@ -616,7 +616,7 @@ def _with_and_without_activation_checkpointing(name, atoms, task, tf32, keep):
     program (16,384 edges a chunk) from the same roll-angle draw: their energy,
     forces and stress (None without a cell), and the chunked predictor. The
     chunks keep their edge forward's outputs for the backward ("all"), up to a
-    100 MB budget ("some"), or not at all ("none", the full recompute).
+    150 MB budget ("some"), or not at all ("none", the full recompute).
     """
     plain = _predictor(name, tf32=tf32)
     ac = MLIPPredictUnit(
@@ -643,7 +643,9 @@ def _with_and_without_activation_checkpointing(name, atoms, task, tf32, keep):
         return a.get_potential_energy(), a.get_forces(), stress
 
     previous = acm.KEEP_MAX
-    acm.KEEP_MAX = 100 << 20 if keep == "some" else None
+    # "some": room for one or two of the last block's first parts on every variant (sm100 TF32's, its float32
+    # conv2 outputs with them, is ~116 MB here; the others' ~46 .. 92 MB), never for all of them
+    acm.KEEP_MAX = 150 << 20 if keep == "some" else None
     try:
         return run(plain), run(ac), ac._nitro
     finally:
