@@ -60,9 +60,11 @@ def test_the_help_lists_the_five_modes_one_per_line():
     ]
     lines = inference_settings_help().splitlines()
     assert lines[0] == "Choose one:"
-    assert lines[1] == "  md                \u2014 Fixed-system MD with Nitro v2 TF32."
+    assert (
+        lines[1] == "  md                \u2014 Fixed-system MD with UMA Nitro in TF32."
+    )
     assert lines[2] == (
-        "  md_high_precision \u2014 Fixed-system MD with Nitro v2 at FP32-level "
+        "  md_high_precision \u2014 Fixed-system MD with UMA Nitro at FP32-level "
         "accuracy."
     )
     assert lines[3].startswith("  single_point      \u2014 FP32 for individual")
