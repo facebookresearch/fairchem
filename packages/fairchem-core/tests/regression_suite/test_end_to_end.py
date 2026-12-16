@@ -272,10 +272,10 @@ def test_baseline_calibrates_on_independent_runs_per_profile(tiny):
 
     assert baseline["calibration_policy"] == {
         "safety_factor": 2.0,
-        "calibration_runs": 3,
+        "calibration_runs": 5,
     }
     for name, suite in baseline["suites"].items():
-        count = 5 if name == "edge-cases" else 3
+        count = 1 if name == "nve-md" else 5
         assert suite["calibration_runs"] == count, name
         for profile, first in suite["profiles"].items():
             runs = [first, *suite["calibration_repeats"][profile]]
