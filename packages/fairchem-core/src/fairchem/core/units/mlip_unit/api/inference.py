@@ -360,8 +360,8 @@ def inference_settings_nitro():
 # predictors require one, so a benchmark or a single point never runs a mode
 # it did not ask for.
 INFERENCE_MODES = {
-    "md": "Fixed-system MD with Nitro v2 TF32.",
-    "md_high_precision": "Fixed-system MD with Nitro v2 at FP32-level accuracy.",
+    "md": "Fixed-system MD with UMA Nitro in TF32.",
+    "md_high_precision": "Fixed-system MD with UMA Nitro at FP32-level accuracy.",
     "single_point": (
         "FP32 for individual structures, mixed batches, or very large systems."
     ),

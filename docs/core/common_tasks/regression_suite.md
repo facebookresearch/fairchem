@@ -368,9 +368,11 @@ by default, against it:
 
 ```bash
 # Print the head, the planned suites, and the two commands; start nothing:
-python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --dry-run
-# Build the baseline, then grade nitro-tf32 against it:
-python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --dry-run
+# Build the baseline, then grade nitro-tf32 (md) against it:
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan
+# Grade nitro-fp32 (md_high_precision) against the same baseline:
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --profile nitro-fp32
 # Choose the head of a checkpoint file with several datasets:
 python -m regression_suite finetune /path/to/ft.pt --head omat
 ```
@@ -389,6 +391,16 @@ each head gets its own baseline. A rerun from the same commit, or with the
 same `--name`, resumes the baseline and, once it is sealed, reuses it; a rerun
 from another commit builds a new baseline.
 
+The `full` step ends with a **Suite qualification** table that gives one
+verdict per suite. `nitro-tf32` is expected to reach `PASS@TF32`, and
+`nitro-fp32` to reach `PASS@FP32` (see [Candidate profiles](#candidate-profiles)).
+A `nitro-fp32` suite that reaches only TF32-level accuracy reports `PASS@TF32`,
+which passes.
+Nitro has no autograd Hessian, so `autograd-frequencies` reads `UNSUPPORTED`.
+That verdict does not fail the check. For `uma-s-1p2p1-ft-r2scan`, whose head
+is `omat`, the baseline has eight suites, and each Nitro profile grades seven
+of them.
+
 The command exits non-zero when either step fails. If the baseline does not
 seal, it does not run `full`; a failing suite in `full` also fails the
 command. Verification compares independent GPU runs, so a correct baseline
@@ -396,8 +408,11 @@ can still miss a limit by a small margin; if one does, rerun with a new
 `--name`, because a rerun under the same name reuses the failed runs. For
 `nitro-tf32` and `nitro-fp32`, the command stops before anything starts when
 the baseline would run on the CPU, since Nitro needs CUDA, or when UMA Nitro
-would not admit the checkpoint; the error names the fix, such as the `md5sum`
-command that lists an unlisted file, or `--profile fp32`.
+cannot run the checkpoint, such as a fine-tune whose config differs from the
+architecture of uma-s-1p2p1. The error names the cause and suggests
+`--profile fp32`. A fine-tune does not need to be on the UMA Nitro list. The
+suite lets UMA Nitro run the file it checks in its own runs only, and leaves
+your list unchanged, so you add the file to the list after the check passes.
 
 `--suite` also opts in a suite that the head skips by default, such as
 `elastic` or `phonon-crystal` on an omol head. They are skipped by default
@@ -425,10 +440,10 @@ python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
 ```
 
 UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
-uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
-list (see [UMA Nitro](./ase_calculator.md#uma-nitro)). To list a private file,
-append its `md5sum` line to `~/.fairchem/nitro_compatible_checkpoints.txt`.
-`finetune` then grades `nitro-tf32` on it.
+uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, esen-sm-conserving-all-omol,
+and the fine-tune files you list. `finetune` grades `nitro-tf32` on a private file before you list it, and
+you list the file after it passes (see
+[Run your own fine-tune with UMA Nitro](./nitro_fine_tunes.md)).
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`.

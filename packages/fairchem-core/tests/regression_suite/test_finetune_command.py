@@ -7,21 +7,35 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
+import copy
+import os
 import shlex
 import shutil
 from typing import TYPE_CHECKING
 
 import pytest
 import torch
+from tests.models.uma.uma_nitro.nitro_test_utils import TASKS as UMA_S_TASKS
+from tests.models.uma.uma_nitro.nitro_test_utils import model_config
 from tests.regression_suite.artifact_factories import sealed_baseline
 from tests.regression_suite.tiny_model import write_tiny_checkpoint
 
+from fairchem.core.calculate import pretrained_mlip
 from fairchem.core.common.checksums import file_md5
 from fairchem.core.models.uma import uma_nitro
+from fairchem.core.units.mlip_unit.api.inference import (
+    MLIPInferenceCheckpoint,
+    UMANitroNotSupportedError,
+)
 from regression_suite import cli
 from regression_suite.artifacts.storage import (
     load_json,
     write_json_atomic,
+)
+from regression_suite.execution.runner import (
+    listed_for_nitro,
+    run_suite,
+    task_config,
 )
 from regression_suite.suites import STANDARD_SUITES
 from regression_suite.suites.prediction_fidelity.suite import TASKS
@@ -263,6 +277,91 @@ def test_nitro_on_the_cpu_or_a_refused_checkpoint_starts_nothing(
     if run_on == "local":
         assert error.startswith("Error: UMA Nitro needs CUDA")
     else:
-        assert error.startswith("Error: UMA Nitro would not admit this checkpoint")
+        assert error.startswith("Error: UMA Nitro cannot run this checkpoint")
         assert f"{checkpoint} is not supported in nitro mode" in error
     assert not root.exists()
+
+
+def _uma_s_fine_tune(path) -> MLIPInferenceCheckpoint:
+    """
+    Save a fine-tune with uma-s-1p2p1's architecture and no weights, which
+    neither admission nor a dry run reads.
+    """
+    checkpoint = MLIPInferenceCheckpoint(
+        model_config=model_config(num_experts=64),
+        model_state_dict={},
+        ema_state_dict={},
+        tasks_config=copy.deepcopy(UMA_S_TASKS),
+    )
+    torch.save(checkpoint, path)
+    return checkpoint
+
+
+def test_nitro_checks_a_fine_tune_before_it_is_listed(
+    root, tmp_path, monkeypatch, capsys
+):
+    which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which", lambda name: "/bin/sbatch" if name == "sbatch" else which(name)
+    )
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    checkpoint = tmp_path / "ft.pt"
+    _uma_s_fine_tune(checkpoint)
+    config_dir = os.environ["FAIRCHEM_CONFIG_DIR"]
+    command = ["finetune", str(checkpoint), "--head", "omat", "--no-wandb"]
+
+    assert cli.main([*command, "--dry-run"]) == 0
+
+    assert capsys.readouterr().out.splitlines()[0] == "Head: omat"
+    assert os.environ["FAIRCHEM_CONFIG_DIR"] == config_dir
+    assert not uma_nitro.user_list().exists()
+
+
+def test_a_suite_run_lists_the_checked_file_only_while_it_runs(tmp_path):
+    path = tmp_path / "ft.pt"
+    checkpoint = _uma_s_fine_tune(path)
+
+    with listed_for_nitro(str(path)):
+        uma_nitro.admit(checkpoint, path)
+
+    with pytest.raises(UMANitroNotSupportedError):
+        uma_nitro.admit(checkpoint, path)
+
+
+class _Admitted(Exception):
+    """
+    Raised by the stand-in predictor once UMA Nitro admitted its checkpoint.
+    """
+
+
+def test_a_nitro_suite_run_admits_the_unlisted_fine_tune_it_checks(
+    tmp_path, monkeypatch
+):
+    """
+    The suite's Nitro runs build their predictor while the checked file counts
+    as listed. The stand-in predictor runs Nitro's admission, as the real one
+    does when it is built, and then stops the run.
+    """
+    checkpoint = tmp_path / "ft.pt"
+    _uma_s_fine_tune(checkpoint)
+
+    def build(path, inference_settings, **_kwargs):
+        assert inference_settings.nitro
+        loaded = torch.load(path, map_location="cpu", weights_only=False)
+        uma_nitro.admit(loaded, path)
+        raise _Admitted
+
+    monkeypatch.setattr(pretrained_mlip, "get_predict_unit", build)
+    values = {
+        "checkpoint": str(checkpoint),
+        "checkpoint_id": "ft",
+        "map_tasks_to": "omat",
+        "scope": "smoke",
+        "output_dir": str(tmp_path / "out"),
+        "device": "cpu",
+    }
+
+    with pytest.raises(_Admitted):
+        run_suite(task_config("inference", "comparison", "nitro-tf32", values))
+
+    assert not uma_nitro.user_list().exists()

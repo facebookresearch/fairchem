@@ -136,8 +136,8 @@ Without `inference_settings`, the predictor raises with the list of modes:
 inference_settings is required
 
 Choose one:
-  md                — Fixed-system MD with Nitro v2 TF32.
-  md_high_precision — Fixed-system MD with Nitro v2 at FP32-level accuracy.
+  md                — Fixed-system MD with UMA Nitro in TF32.
+  md_high_precision — Fixed-system MD with UMA Nitro at FP32-level accuracy.
   single_point      — FP32 for individual structures, mixed batches, or very large systems.
   single_point_fp64 — FP64 for numerical checks.
   md_multigpu       — Fixed-system MD with TF32 over multiple GPUs.
@@ -164,13 +164,24 @@ Create a predictor in the mode that fits the work instead, for example
 ### UMA Nitro: md and md_high_precision
 
 `md` and `md_high_precision` run UMA Nitro: fused kernels written for each GPU,
-for single-system energy, force, and stress evaluation. Nitro serves
-`uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
-`esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL),
-and A100 GPUs. GB200 runs the GB300
-kernels and H100 runs the H200 kernels. `md` uses TF32 matrix multiplies, which
-is faster; `md_high_precision` runs at FP32-level accuracy. We recommend them for
-MD and other single-system workflows such as relaxations.
+for single-system energy, force, and stress evaluation, on NVIDIA GB300, GB200,
+H200, H100 (SXM or NVL), and A100 GPUs. GB200 runs the GB300 kernels and H100
+runs the H200 kernels. `md` uses TF32 matrix multiplies, which is faster;
+`md_high_precision` runs at FP32-level accuracy. We recommend them for MD and
+other single-system workflows such as relaxations.
+
+(uma-nitro-checkpoints)=
+#### Checkpoints
+
+UMA Nitro runs these checkpoints in both modes:
+
+| Checkpoint | Tasks |
+|---|---|
+| `uma-s-1p2p1` | all of its tasks |
+| `uma-s-1p2p1-ft-d4rev` | `omol` |
+| `uma-s-1p2p1-ft-r2scan` | `omat` |
+| `esen-sm-conserving-all-omol` | `omol` |
+| [Your own fine-tunes of `uma-s-1p2p1`](./nitro_fine_tunes.md) | the tasks you fine-tuned |
 
 ```{code-cell} python3
 :tags: [skip-execution]
@@ -186,24 +197,6 @@ or GPU, the CPU, multi-worker inference with `workers > 1`, a batch or the batch
 server (`InferenceBatcher`), a change in composition, task, charge, or spin,
 Hessians, model `overrides`, or `assert_on_nans=True`. For fixed-system MD with a
 checkpoint Nitro does not serve, use `md_multigpu`.
-
-Nitro also runs your own fine-tunes of `uma-s-1p2p1`: list each checkpoint's MD5
-in `~/.fairchem/nitro_compatible_checkpoints.txt` (`$FAIRCHEM_CONFIG_DIR`
-replaces `~/.fairchem` if set).
-
-```bash
-mkdir -p ~/.fairchem
-md5sum /runs/my_ft/inference_ckpt.pt >> ~/.fairchem/nitro_compatible_checkpoints.txt
-```
-
-The checkpoint's config must also match the architecture of `uma-s-1p2p1`:
-create the fine-tuning config with `create_uma_finetune_dataset.py --base-model
-uma-s-1p2p1` and keep `max_neighbors: 300`. An unlisted checkpoint raises with
-the command above, and a listed one whose config differs raises with the
-differences. To check Nitro's numbers on your checkpoint, run
-`python -m regression_suite finetune /runs/my_ft/inference_ckpt.pt` from a
-fairchem clone; see
-[Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
 
 TF32 modes warn once that higher-order derivatives such as phonons are less
 accurate. Nitro compiles its kernels when a process first uses it, which takes
