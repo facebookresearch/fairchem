@@ -1286,7 +1286,8 @@ Create a predictor in the mode that fits the work instead, for example
 for single-system energy, force, and stress evaluation. Nitro serves
 `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
 `esen-sm-conserving-all-omol` on NVIDIA GB300, GB200, H200, H100 (SXM or NVL),
-and A100 GPUs. GB200 runs the GB300
+and A100 GPUs. It also runs [your own fine-tunes of `uma-s-1p2p1`](#nitro-fine-tunes).
+GB200 runs the GB300
 kernels and H100 runs the H200 kernels. `md` uses TF32 matrix multiplies, which
 is faster; `md_high_precision` runs at FP32-level accuracy. We recommend them for
 MD and other single-system workflows such as relaxations.
@@ -1306,24 +1307,6 @@ server (`InferenceBatcher`), a change in composition, task, charge, or spin,
 Hessians, model `overrides`, or `assert_on_nans=True`. For fixed-system MD with a
 checkpoint Nitro does not serve, use `md_multigpu`.
 
-Nitro also runs your own fine-tunes of `uma-s-1p2p1`: list each checkpoint's MD5
-in `~/.fairchem/nitro_compatible_checkpoints.txt` (`$FAIRCHEM_CONFIG_DIR`
-replaces `~/.fairchem` if set).
-
-```bash
-mkdir -p ~/.fairchem
-md5sum /runs/my_ft/inference_ckpt.pt >> ~/.fairchem/nitro_compatible_checkpoints.txt
-```
-
-The checkpoint's config must also match the architecture of `uma-s-1p2p1`:
-create the fine-tuning config with `create_uma_finetune_dataset.py --base-model
-uma-s-1p2p1` and keep `max_neighbors: 300`. An unlisted checkpoint raises with
-the command above, and a listed one whose config differs raises with the
-differences. To check Nitro's numbers on your checkpoint, run
-`python -m regression_suite finetune /runs/my_ft/inference_ckpt.pt` from a
-fairchem clone; see
-[Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
-
 TF32 modes warn once that higher-order derivatives such as phonons are less
 accurate. Nitro compiles its kernels when a process first uses it, which takes
 about half a minute, so it pays off over runs of a few thousand steps or more.
@@ -1332,6 +1315,63 @@ about half a minute, so it pays off over runs of a few thousand steps or more.
 :class: tip
 Special thanks to Emanuele Arcelli and Max Zhdanov (for their [FlashUMA work](https://github.com/ArcelliEmanuele/flash-uma)), Carole-Jean Wu, Christian Puhrsch, Zachary DeVito, Aditya Venkataraman, Michael Lazos, and Animesh Jain, all of whom contributed to and helped improve UMA Nitro.
 :::
+
+(nitro-fine-tunes)=
+#### Run your own fine-tune with UMA Nitro
+
+UMA Nitro runs a model that you [fine-tune on your own data](./fine_tuning.md)
+if the model starts from `uma-s-1p2p1` and keeps its architecture. The released
+`uma-s-1p2p1-ft-r2scan` is one such model. It is `uma-s-1p2p1` fine-tuned on
+r2SCAN data, with the single task `omat`. Nitro accepts the released fine-tunes
+as they are. List your own fine-tune before you load it:
+
+1. Fine-tune from `uma-s-1p2p1`. Pass `--base-model uma-s-1p2p1` to
+   `create_uma_finetune_dataset.py`, because Nitro does not run fine-tunes of
+   the default, `uma-s-1p1`. Keep `max_neighbors: 300` in the generated config.
+2. Add the checkpoint's MD5 to `~/.fairchem/nitro_compatible_checkpoints.txt`.
+   If `FAIRCHEM_CONFIG_DIR` is set, the file goes in that directory instead. A
+   retrained checkpoint has a new MD5, so add it again.
+
+   ```bash
+   mkdir -p ~/.fairchem
+   md5sum /runs/my_ft/checkpoints/final/inference_ckpt.pt >> ~/.fairchem/nitro_compatible_checkpoints.txt
+   ```
+
+3. Load the checkpoint in `md` or `md_high_precision`, with the task you
+   fine-tuned.
+
+   ```python
+   from fairchem.core import FAIRChemCalculator
+   from fairchem.core.units.mlip_unit import load_predict_unit
+
+   predictor = load_predict_unit(
+       "/runs/my_ft/checkpoints/final/inference_ckpt.pt",
+       device="cuda",
+       inference_settings="md",
+   )
+   calc = FAIRChemCalculator(predictor, task_name="omat")
+   ```
+
+If you skip step 1 or 2, `load_predict_unit` raises an error that names the
+fix. An unlisted checkpoint gets the `md5sum` command that lists it. A
+checkpoint whose config differs from the architecture of `uma-s-1p2p1` gets the
+list of differences. A fine-tune of another UMA model gets a message to use UMA
+1.2.1.
+
+To check that Nitro reproduces your fine-tune, build a regression-suite baseline
+for it and grade both Nitro modes against that baseline. Run these commands from
+a fairchem clone. They check `uma-s-1p2p1-ft-r2scan`, so you can try them
+without a fine-tune of your own:
+
+```bash
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --profile nitro-fp32
+```
+
+The first command builds the baseline and grades `md`. The second command
+reuses that baseline and grades `md_high_precision`. For your own fine-tune,
+pass the checkpoint path instead of the name. To read the results, see
+[Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
 
 ### single_point
 
@@ -2989,9 +3029,11 @@ by default, against it:
 
 ```bash
 # Print the head, the planned suites, and the two commands; start nothing:
-python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --dry-run
-# Build the baseline, then grade nitro-tf32 against it:
-python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --dry-run
+# Build the baseline, then grade nitro-tf32 (md) against it:
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan
+# Grade nitro-fp32 (md_high_precision) against the same baseline:
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --profile nitro-fp32
 # Choose the head of a checkpoint file with several datasets:
 python -m regression_suite finetune /path/to/ft.pt --head omat
 ```
@@ -3009,6 +3051,14 @@ identity, the head, and the commit, such as `ft-01e296c3-omat-f5facda5`, so
 each head gets its own baseline. A rerun from the same commit, or with the
 same `--name`, resumes the baseline and, once it is sealed, reuses it; a rerun
 from another commit builds a new baseline.
+
+The `full` step ends with a **Suite qualification** table that gives one
+verdict per suite. `nitro-tf32` is expected to reach `PASS@TF32`, and
+`nitro-fp32` to reach `PASS@FP32` (see [Candidate profiles](#candidate-profiles)).
+Nitro has no autograd Hessian, so `autograd-frequencies` reads `UNSUPPORTED`.
+That verdict does not fail the check. For `uma-s-1p2p1-ft-r2scan`, whose head
+is `omat`, the baseline has eight suites, and each Nitro profile grades seven
+of them.
 
 The command exits non-zero when either step fails. If the baseline does not
 seal, it does not run `full`; a failing suite in `full` also fails the
@@ -3047,9 +3097,11 @@ python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
 
 UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
 uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
-list (see [UMA Nitro](./ase_calculator.md#uma-nitro)). To list a private file,
-append its `md5sum` line to `~/.fairchem/nitro_compatible_checkpoints.txt`.
-`finetune` then grades `nitro-tf32` on it.
+list (see
+[Run your own fine-tune with UMA Nitro](./ase_calculator.md#nitro-fine-tunes)).
+To list a private file, append its `md5sum` line to
+`~/.fairchem/nitro_compatible_checkpoints.txt`. `finetune` then grades
+`nitro-tf32` on it.
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`.
@@ -3653,6 +3705,10 @@ repo_root = next(
 os.chdir(repo_root)
 ! python src/fairchem/core/scripts/create_uma_finetune_dataset.py --train-dir docs/core/common_tasks/finetune_assets/train/ --val-dir docs/core/common_tasks/finetune_assets/val --output-dir /tmp/bulk --uma-task=omat --regression-task e
 ```
+
+:::{tip}
+UMA Nitro runs a fine-tune only when it starts from `uma-s-1p2p1`. To run your fine-tuned model with Nitro, add `--base-model uma-s-1p2p1` to this command, then follow [Run your own fine-tune with UMA Nitro](./ase_calculator.md#nitro-fine-tunes).
+:::
 
 :::{warning}
 **Task Selection:** The `uma-task` can be one of: `omol`, `odac`, `oc20`, `oc22`, `oc25`, `omat`, `omc`. While UMA was trained in a multi-task fashion, we ONLY support fine-tuning on a single UMA task at a time. Multi-task training can become very complicated! Feel free to contact us on GitHub if you have a special use-case for multi-task fine-tuning, or refer to the training configs in `/training_release` to mimic the original UMA training configs.

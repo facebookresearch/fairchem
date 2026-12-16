@@ -368,9 +368,11 @@ by default, against it:
 
 ```bash
 # Print the head, the planned suites, and the two commands; start nothing:
-python -m regression_suite finetune uma-s-1p2p1-ft-d4rev --dry-run
-# Build the baseline, then grade nitro-tf32 against it:
-python -m regression_suite finetune uma-s-1p2p1-ft-d4rev
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --dry-run
+# Build the baseline, then grade nitro-tf32 (md) against it:
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan
+# Grade nitro-fp32 (md_high_precision) against the same baseline:
+python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --profile nitro-fp32
 # Choose the head of a checkpoint file with several datasets:
 python -m regression_suite finetune /path/to/ft.pt --head omat
 ```
@@ -388,6 +390,14 @@ identity, the head, and the commit, such as `ft-01e296c3-omat-f5facda5`, so
 each head gets its own baseline. A rerun from the same commit, or with the
 same `--name`, resumes the baseline and, once it is sealed, reuses it; a rerun
 from another commit builds a new baseline.
+
+The `full` step ends with a **Suite qualification** table that gives one
+verdict per suite. `nitro-tf32` is expected to reach `PASS@TF32`, and
+`nitro-fp32` to reach `PASS@FP32` (see [Candidate profiles](#candidate-profiles)).
+Nitro has no autograd Hessian, so `autograd-frequencies` reads `UNSUPPORTED`.
+That verdict does not fail the check. For `uma-s-1p2p1-ft-r2scan`, whose head
+is `omat`, the baseline has eight suites, and each Nitro profile grades seven
+of them.
 
 The command exits non-zero when either step fails. If the baseline does not
 seal, it does not run `full`; a failing suite in `full` also fails the
@@ -426,9 +436,11 @@ python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
 
 UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
 uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
-list (see [UMA Nitro](./ase_calculator.md#uma-nitro)). To list a private file,
-append its `md5sum` line to `~/.fairchem/nitro_compatible_checkpoints.txt`.
-`finetune` then grades `nitro-tf32` on it.
+list (see
+[Run your own fine-tune with UMA Nitro](./ase_calculator.md#nitro-fine-tunes)).
+To list a private file, append its `md5sum` line to
+`~/.fairchem/nitro_compatible_checkpoints.txt`. `finetune` then grades
+`nitro-tf32` on it.
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`.
