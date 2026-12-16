@@ -203,56 +203,58 @@ Special thanks to Emanuele Arcelli and Max Zhdanov (for their [FlashUMA work](ht
 UMA Nitro runs a model that you [fine-tune on your own data](./fine_tuning.md)
 if the model starts from `uma-s-1p2p1` and keeps its architecture. The released
 `uma-s-1p2p1-ft-r2scan` is one such model. It is `uma-s-1p2p1` fine-tuned on
-r2SCAN data, with the single task `omat`. Nitro accepts the released fine-tunes
-as they are. List your own fine-tune before you load it:
+r2SCAN data, with the single task `omat`. Nitro serves the released fine-tunes
+as they are. Your own fine-tune takes three steps:
 
-1. Fine-tune from `uma-s-1p2p1`. Pass `--base-model uma-s-1p2p1` to
+1. **Generate the checkpoint.** Pass `--base-model uma-s-1p2p1` to
    `create_uma_finetune_dataset.py`, because Nitro does not run fine-tunes of
    the default, `uma-s-1p1`. Keep `max_neighbors: 300` in the generated config.
-2. Add the checkpoint's MD5 to `~/.fairchem/nitro_compatible_checkpoints.txt`.
-   If `FAIRCHEM_CONFIG_DIR` is set, the file goes in that directory instead. A
-   retrained checkpoint has a new MD5, so add it again.
+   Training writes the checkpoint to `checkpoints/final/inference_ckpt.pt` in
+   its run directory.
+2. **Verify the checkpoint with the regression suite.** From a fairchem clone,
+   build a baseline for the checkpoint and grade both Nitro modes against it.
+   The suite runs Nitro on the checkpoint before you add its MD5 in step 3.
+
+   ```bash
+   python -m regression_suite finetune /runs/my_ft/checkpoints/final/inference_ckpt.pt
+   python -m regression_suite finetune /runs/my_ft/checkpoints/final/inference_ckpt.pt --profile nitro-fp32
+   ```
+
+   The first command builds the baseline and grades `md`. The second command
+   reuses that baseline and grades `md_high_precision`. Each command exits 0
+   when every suite passes. To try this step without a fine-tune of your own,
+   pass `uma-s-1p2p1-ft-r2scan` instead of the path. To read the results, see
+   [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
+3. **Add the checkpoint's MD5 to the Nitro list,**
+   `~/.fairchem/nitro_compatible_checkpoints.txt`. If `FAIRCHEM_CONFIG_DIR` is
+   set, the list is in that directory instead. A retrained checkpoint has a new
+   MD5, so verify it and add it again.
 
    ```bash
    mkdir -p ~/.fairchem
    md5sum /runs/my_ft/checkpoints/final/inference_ckpt.pt >> ~/.fairchem/nitro_compatible_checkpoints.txt
    ```
 
-3. Load the checkpoint in `md` or `md_high_precision`, with the task you
-   fine-tuned.
+Then load the checkpoint in `md` or `md_high_precision`, with the task you
+fine-tuned:
 
-   ```python
-   from fairchem.core import FAIRChemCalculator
-   from fairchem.core.units.mlip_unit import load_predict_unit
+```python
+from fairchem.core import FAIRChemCalculator
+from fairchem.core.units.mlip_unit import load_predict_unit
 
-   predictor = load_predict_unit(
-       "/runs/my_ft/checkpoints/final/inference_ckpt.pt",
-       device="cuda",
-       inference_settings="md",
-   )
-   calc = FAIRChemCalculator(predictor, task_name="omat")
-   ```
+predictor = load_predict_unit(
+    "/runs/my_ft/checkpoints/final/inference_ckpt.pt",
+    device="cuda",
+    inference_settings="md",
+)
+calc = FAIRChemCalculator(predictor, task_name="omat")
+```
 
-If you skip step 1 or 2, `load_predict_unit` raises an error that names the
-fix. An unlisted checkpoint gets the `md5sum` command that lists it. A
+When Nitro cannot run the checkpoint, `load_predict_unit` raises an error that
+names the fix. An unlisted checkpoint gets the `md5sum` command of step 3. A
 checkpoint whose config differs from the architecture of `uma-s-1p2p1` gets the
 list of differences. A fine-tune of another UMA model gets a message to use UMA
 1.2.1.
-
-To check that Nitro reproduces your fine-tune, build a regression-suite baseline
-for it and grade both Nitro modes against that baseline. Run these commands from
-a fairchem clone. They check `uma-s-1p2p1-ft-r2scan`, so you can try them
-without a fine-tune of your own:
-
-```bash
-python -m regression_suite finetune uma-s-1p2p1-ft-r2scan
-python -m regression_suite finetune uma-s-1p2p1-ft-r2scan --profile nitro-fp32
-```
-
-The first command builds the baseline and grades `md`. The second command
-reuses that baseline and grades `md_high_precision`. For your own fine-tune,
-pass the checkpoint path instead of the name. To read the results, see
-[Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).
 
 ### single_point
 

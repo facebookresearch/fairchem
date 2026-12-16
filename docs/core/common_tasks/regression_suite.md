@@ -406,8 +406,11 @@ can still miss a limit by a small margin; if one does, rerun with a new
 `--name`, because a rerun under the same name reuses the failed runs. For
 `nitro-tf32` and `nitro-fp32`, the command stops before anything starts when
 the baseline would run on the CPU, since Nitro needs CUDA, or when UMA Nitro
-would not admit the checkpoint; the error names the fix, such as the `md5sum`
-command that lists an unlisted file, or `--profile fp32`.
+cannot run the checkpoint, such as a fine-tune whose config differs from the
+architecture of uma-s-1p2p1. The error names the cause and suggests
+`--profile fp32`. A fine-tune does not need to be on the UMA Nitro list. The
+suite lists the file it checks for its own runs, so you add the file to the
+list after the check passes.
 
 `--suite` also opts in a suite that the head skips by default, such as
 `elastic` or `phonon-crystal` on an omol head. They are skipped by default
@@ -436,11 +439,9 @@ python -m regression_suite full fp32 --checkpoint /path/to/ft.pt \
 
 UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
 uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
-list (see
+list. `finetune` grades `nitro-tf32` on a private file before you list it, and
+you list the file after it passes (see
 [Run your own fine-tune with UMA Nitro](./ase_calculator.md#nitro-fine-tunes)).
-To list a private file, append its `md5sum` line to
-`~/.fairchem/nitro_compatible_checkpoints.txt`. `finetune` then grades
-`nitro-tf32` on it.
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`.

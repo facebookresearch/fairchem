@@ -9,9 +9,12 @@ from __future__ import annotations
 
 # Regression-suite records hold NumPy arrays, not pandas objects.
 # ruff: noqa: PD011
+import contextlib
 import copy
 import gc
 import json
+import os
+import tempfile
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,6 +26,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.calculate import pretrained_mlip
+from fairchem.core.common.checksums import cached_file_md5
 from regression_suite.artifacts.storage import (
     fragment_path,
     load_reference,
@@ -55,7 +59,7 @@ from regression_suite.spec.transforms import apply_case_transform
 from regression_suite.suites import load_suite
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Mapping, Sequence
+    from collections.abc import Hashable, Iterator, Mapping, Sequence
 
     from fairchem.core.units.mlip_unit import InferenceSettings
     from regression_suite.suites.base import Suite
@@ -108,6 +112,33 @@ def checkpoint_datasets(checkpoint: str) -> tuple[str, ...]:
             {dataset for task in loaded.tasks_config for dataset in task["datasets"]}
         )
     )
+
+
+@contextlib.contextmanager
+def listed_for_nitro(checkpoint: str) -> Iterator[None]:
+    """
+    Count a checkpoint file as listed for UMA Nitro while the block runs, so
+    the suite can check a fine-tune before its user lists it. The block points
+    FAIRCHEM_CONFIG_DIR at a list that holds only the file's MD5. UMA Nitro
+    still refuses a config that differs from uma-s-1p2p1's architecture. A
+    registered model name needs no list.
+    """
+    if checkpoint in pretrained_mlip.available_models:
+        yield
+        return
+    from fairchem.core.models.uma.uma_nitro import user_list
+
+    previous = os.environ.get("FAIRCHEM_CONFIG_DIR")
+    with tempfile.TemporaryDirectory() as directory:
+        os.environ["FAIRCHEM_CONFIG_DIR"] = directory
+        try:
+            user_list().write_text(f"{cached_file_md5(checkpoint)}  {checkpoint}\n")
+            yield
+        finally:
+            if previous is None:
+                del os.environ["FAIRCHEM_CONFIG_DIR"]
+            else:
+                os.environ["FAIRCHEM_CONFIG_DIR"] = previous
 
 
 def check_task_map(checkpoint: str, map_tasks_to: str | None) -> None:
@@ -387,12 +418,18 @@ def run_suite(config: DictConfig | Mapping[str, Any]) -> dict[str, Any]:
         else _predictor_groups(suite, case_specs)
     )
     for group in groups:
-        predictor = pretrained_mlip.get_predict_unit(
-            str(cfg.checkpoint),
-            inference_settings=copy.deepcopy(settings),
-            device=identity["device"],
-            seed=identity["seed"],
+        listing = (
+            listed_for_nitro(str(cfg.checkpoint))
+            if settings.nitro
+            else contextlib.nullcontext()
         )
+        with listing:
+            predictor = pretrained_mlip.get_predict_unit(
+                str(cfg.checkpoint),
+                inference_settings=copy.deepcopy(settings),
+                device=identity["device"],
+                seed=identity["seed"],
+            )
         group_records, group_samples = _records_for_cases(
             suite, predictor, group, identity.get("map_tasks_to")
         )

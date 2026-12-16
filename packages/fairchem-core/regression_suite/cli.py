@@ -63,6 +63,7 @@ from regression_suite.execution.runner import (
     check_task_map,
     checkpoint_datasets,
     compose_run_config,
+    listed_for_nitro,
     resolve_checkpoint,
     run_suite,
 )
@@ -598,7 +599,8 @@ def _head(checkpoint: str, head: str | None) -> str:
 def _refuse_nitro(checkpoint: str, *, cpu: bool) -> None:
     """
     Refuse to grade a UMA Nitro profile on the CPU or on a checkpoint UMA Nitro
-    would not admit, since its runs would then fail.
+    cannot run, since its runs would then fail. An unlisted fine-tune passes,
+    because the suite lists the file it checks for its own runs.
     """
     if cpu:
         raise CommandError(
@@ -610,10 +612,11 @@ def _refuse_nitro(checkpoint: str, *, cpu: bool) -> None:
     path = pretrained_mlip.resolve_checkpoint(checkpoint).path
     loaded = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
     try:
-        admit(loaded, path)
-    except (UMANitroNotSupportedError, ValueError) as error:
+        with listed_for_nitro(checkpoint):
+            admit(loaded, path)
+    except UMANitroNotSupportedError as error:
         raise CommandError(
-            "UMA Nitro would not admit this checkpoint; fix the cause, or grade "
+            "UMA Nitro cannot run this checkpoint; fix the cause, or grade "
             f"with --profile fp32: {error}"
         ) from error
 
