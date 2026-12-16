@@ -126,6 +126,11 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
+    # Ray's metrics exporters keep exporting after ray.shutdown(); an export
+    # that fails while the process exits logs through an already-destroyed
+    # logger and segfaults. The tests do not use Ray metrics.
+    os.environ.setdefault("RAY_enable_open_telemetry", "0")
+    os.environ.setdefault("RAY_enable_metrics_collection", "0")
     _FIXTURE_SETTINGS["inference_settings"] = "high-precision"
     _FIXTURE_SETTINGS["eager"] = config.getoption("--eager-inference", default=False)
     requested = requested_inference_settings(config)
