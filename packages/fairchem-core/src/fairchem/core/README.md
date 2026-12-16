@@ -60,7 +60,7 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
 
 ### December 2026
 
-- **UMA Nitro v2.** Nitro now has kernels written for each GPU. At 1,000 atoms, an MD step takes
+- **Faster UMA Nitro.** Nitro now has kernels written for each GPU. At 1,000 atoms, an MD step takes
   6.5 ms on GB300, 8.0 ms on H200 and 25.9 ms on A100 in `md` (TF32), and 9.7, 14.5 and 53.5 ms
   in `md_high_precision` (FP32-level accuracy). With `activation_checkpointing=True`, one GB300 runs
   MD on over a million atoms. See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#uma-nitro).
