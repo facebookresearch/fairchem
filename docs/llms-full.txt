@@ -2920,8 +2920,9 @@ candidate's launch manifest records the pinned source in `baseline_source`: the
 Hugging Face commit that was downloaded, the concrete W&B version (`:vN`), or
 the local path. Passing that value back as `--baseline` selects the same file.
 Releases pin the revision that holds their baseline, for example
-`baseline: hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline@ce70b06e`
-(the commit that published `uma-s-1p2p1-k3-7fdf4a77`) in a `FAIRCHEM_REGRESSION_CONFIG` file, because `main` moves when a new
+`baseline: hf:facebook/UMA/regression_baselines/v9/{checkpoint}.baseline@8ef2cf78`
+(the commit that holds the four baselines listed under "Publish a baseline to
+Hugging Face") in a `FAIRCHEM_REGRESSION_CONFIG` file, because `main` moves when a new
 baseline is uploaded. If nothing is published at the path, the check stops
 with `no baseline is published at ...`; pass `--baseline <local file>`.
 
@@ -2979,8 +2980,10 @@ so a limit scaled from one quiet run could fail a correct candidate by chance.
 
 ### Fine-tuned checkpoints
 
-A fine-tune of uma-s-1p2p1 has no published baseline, so build one for it and
-grade against that.
+The released fine-tunes, uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, have
+published baselines, so `fast` and `full` grade them with `--checkpoint` alone.
+Your own fine-tune of uma-s-1p2p1 has no published baseline, so build one for it
+and grade against that.
 
 #### Check a fine-tune with one command
 
@@ -3108,8 +3111,15 @@ below.
 
 | Checkpoint | Path | Baseline | Revision |
 | --- | --- | --- | --- |
-| `uma-s-1p2p1` | `regression_baselines/v9/uma-s-1p2p1.baseline` | `uma-s-1p2p1-k3-7fdf4a77` (id `6986b273`), schema 9 | `ce70b06e` |
+| `uma-s-1p2p1` | `regression_baselines/v9/uma-s-1p2p1.baseline` | `uma-s-1p2p1-final-41ad6e62` (id `9f009850`), schema 9 | `8ef2cf78` |
+| `uma-s-1p2p1-ft-d4rev` | `regression_baselines/v9/uma-s-1p2p1-ft-d4rev.baseline` | `uma-s-1p2p1-ft-d4rev-omol-final-41ad6e62` (id `5897d582`), schema 9, tasks mapped to omol | `8ef2cf78` |
+| `uma-s-1p2p1-ft-r2scan` | `regression_baselines/v9/uma-s-1p2p1-ft-r2scan.baseline` | `uma-s-1p2p1-ft-r2scan-omat-final-41ad6e62` (id `fee16622`), schema 9, tasks mapped to omat | `8ef2cf78` |
+| `esen-sm-conserving-all-omol` | `regression_baselines/v9/esen-sm-conserving-all-omol.baseline` | `esen-sm-conserving-all-omol-final-41ad6e62` (id `b27cad9b`), schema 9, tasks mapped to omol | `8ef2cf78` |
+| `uma-s-1p2p1` | `regression_baselines/v9/uma-s-1p2p1.baseline` | `uma-s-1p2p1-k3-7fdf4a77` (id `6986b273`), schema 9, replaced by the row above | `ce70b06e` |
 | `uma-s-1p2p1` | `regression_baselines/uma-s-1p2p1.baseline` | `uma-s-1p2p1-c7730ed6` (id `e205a498`), schema 8, for earlier versions | `1f43bb7f` |
+
+The first four were minted on GB300 at `41ad6e62` with 5 calibration runs per
+profile.
 
 ## How grading works
 
