@@ -77,6 +77,8 @@ Choose your task based on the application domain. Each task corresponds to a spe
 
 `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan` are two fine-tuned variants of UMA-S-1.2.1 at higher levels of theory, both served by UMA Nitro (`inference_settings="md"` or `"md_high_precision"`) on NVIDIA GB300, GB200, H200, H100 (SXM or NVL), and A100 GPUs. Each has a single task with a different level of theory than the corresponding task of `uma-s-1p2p1`.
 
+You can run your own fine-tune of `uma-s-1p2p1` with UMA Nitro too. See [Run your own fine-tune with UMA Nitro](common_tasks/nitro_fine_tunes.md).
+
 | Model name | Task | Level of theory | Training data | Use it for |
 |------|------|------|------|------|
 | `uma-s-1p2p1-ft-d4rev` | `omol` | ωB97M-D4rev, dispersion included | OMol25-4M | molecules, noncovalent interactions, molecular liquids and crystals |

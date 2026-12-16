@@ -55,7 +55,7 @@ os.chdir(repo_root)
 ```
 
 :::{tip}
-UMA Nitro runs a fine-tune only when it starts from `uma-s-1p2p1`. To run your fine-tuned model with Nitro, add `--base-model uma-s-1p2p1` to this command, then follow [Run your own fine-tune with UMA Nitro](./ase_calculator.md#nitro-fine-tunes).
+UMA Nitro runs a fine-tune only when it starts from `uma-s-1p2p1`. To run your fine-tuned model with Nitro, add `--base-model uma-s-1p2p1` to this command, then follow [Run your own fine-tune with UMA Nitro](./nitro_fine_tunes.md).
 :::
 
 :::{warning}
@@ -206,3 +206,6 @@ predictor = load_predict_unit(
 )
 calc = FAIRChemCalculator(predictor, task_name="omat")
 ```
+
+To run MD on a fine-tune of `uma-s-1p2p1` with UMA Nitro, follow
+[Run your own fine-tune with UMA Nitro](./nitro_fine_tunes.md).

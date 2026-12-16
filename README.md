@@ -65,6 +65,9 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
   `single_point_fp64` (numerical checks) or `md_multigpu` (TF32 over multiple GPUs). A mode that
   cannot serve a request raises with the reason instead of falling back to another mode. Legacy names
   still work; see [Choosing inference_settings](https://facebookresearch.github.io/fairchem/ase-calculator#choosing-inference-settings).
+- **Run your own fine-tune with UMA Nitro.** Fine-tune `uma-s-1p2p1` on your own data, verify the
+  checkpoint with the regression suite, then add its MD5 to the Nitro list to run it in `md` and
+  `md_high_precision`. See [Run your own fine-tune with UMA Nitro](https://facebookresearch.github.io/fairchem/nitro-fine-tunes).
 
 ### October 2026
 

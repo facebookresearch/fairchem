@@ -441,7 +441,7 @@ UMA Nitro serves uma-s-1p2p1, its registered fine-tunes
 uma-s-1p2p1-ft-d4rev and uma-s-1p2p1-ft-r2scan, and the fine-tune files you
 list. `finetune` grades `nitro-tf32` on a private file before you list it, and
 you list the file after it passes (see
-[Run your own fine-tune with UMA Nitro](./ase_calculator.md#nitro-fine-tunes)).
+[Run your own fine-tune with UMA Nitro](./nitro_fine_tunes.md)).
 
 `baseline.json` and every run record the mapping as `map_tasks_to`, and the
 baseline header and reports show it as `tasks mapped to omol`.
