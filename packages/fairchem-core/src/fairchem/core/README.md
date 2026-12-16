@@ -43,7 +43,7 @@ demos, and application efforts for materials science and quantum chemistry.
   </a>
 </p>
 
-Uma-nitro brings blazing speedups to UMA, with kernels written and verified for each supported GPU: currently NVIDIA GB300, GB200, H200, H100 (SXM and NVL) and A100, in single-gpu single-system mode (`inference_settings="md"` or `"md_high_precision"`). On other GPU types, choose a non-Nitro mode such as `md_multigpu` or `single_point`. Stay tuned as we bring nitro support for multi-gpu and batch modes. In the sub 5-10 ms/step regime, ASE integrators starts to become a bottleneck. To achieve the true performance capabilities of these models, we recommend moving to non-python/GPU based integrators.
+UMA Nitro is the fastest way to run MD and relaxations of one system on one GPU. It runs on NVIDIA A100, H100 (SXM or NVL), H200, GB200 and GB300 with `inference_settings="md"` (TF32) or `"md_high_precision"` (FP32-level accuracy). For other GPUs, use `md_multigpu` or `single_point`. At a few milliseconds per step, ASE's Python integrator becomes the bottleneck, so a GPU integrator gets the full speed.
 
 The vertical axis is force MAE (meV/Å) on the public OMol25 validation set; the
 horizontal axis is MD speed (ns/day at a 1 fs timestep) from the mean runtime of an ASE
@@ -60,11 +60,15 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
 
 ### December 2026
 
-- **`inference_settings` is now required.** Choose `md` (UMA Nitro, TF32), `md_high_precision`
-  (UMA Nitro, FP32-level accuracy), `single_point` (FP32, any structure or mixed batch),
-  `single_point_fp64` (numerical checks) or `md_multigpu` (TF32 over multiple GPUs). A mode that
-  cannot serve a request raises with the reason instead of falling back to another mode. Legacy names
-  still work; see [Choosing inference_settings](https://facebookresearch.github.io/fairchem/ase-calculator#choosing-inference-settings).
+- **UMA Nitro v2.** Nitro now has kernels written for each GPU. At 1,000 atoms, an MD step takes
+  6.5 ms on GB300, 8.0 ms on H200 and 25.9 ms on A100 in `md` (TF32), and 9.7, 14.5 and 53.5 ms
+  in `md_high_precision` (FP32-level accuracy). With `activation_checkpointing=True`, one GB300 runs
+  MD on over a million atoms. See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#uma-nitro).
+- **`inference_settings` is now required.** Pick `md`, `md_high_precision`, `single_point`,
+  `single_point_fp64` or `md_multigpu`. A mode that cannot serve a request raises an error instead
+  of falling back. Legacy names still work. See [Choosing inference_settings](https://facebookresearch.github.io/fairchem/ase-calculator#choosing-inference-settings).
+- **More models on Nitro.** eSEN-sm (`esen-sm-conserving-all-omol`) and your own fine-tunes of
+  `uma-s-1p2p1` now run on Nitro. See [Run your own fine-tune with UMA Nitro](https://facebookresearch.github.io/fairchem/nitro-fine-tunes).
 
 ### October 2026
 

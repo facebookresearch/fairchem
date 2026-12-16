@@ -27,9 +27,9 @@ as they are. Your own fine-tune takes three steps:
 
    The first command builds the baseline and grades `md`. The second command,
    run from the same commit, reuses that baseline and grades
-   `md_high_precision`. Each command exits 0 when every suite passes. For
-   `nitro-fp32`, also check that every suite reads `PASS@FP32` or `PASS`. A
-   `PASS@TF32` verdict passes too, but it means TF32-level accuracy. To try
+   `md_high_precision`. Each command exits 0 when every suite passes. Each
+   suite reports the accuracy it reached: `PASS` or `PASS@FP32` for FP32-level
+   accuracy, and `PASS@TF32` for TF32-level accuracy, which also passes. To try
    this step without a fine-tune of your own, pass `uma-s-1p2p1-ft-r2scan`
    instead of the path. To read the results, see
    [Check a fine-tune with one command](./regression_suite.md#check-a-fine-tune-with-one-command).

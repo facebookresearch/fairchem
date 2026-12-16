@@ -394,6 +394,8 @@ from another commit builds a new baseline.
 The `full` step ends with a **Suite qualification** table that gives one
 verdict per suite. `nitro-tf32` is expected to reach `PASS@TF32`, and
 `nitro-fp32` to reach `PASS@FP32` (see [Candidate profiles](#candidate-profiles)).
+A `nitro-fp32` suite that reaches only TF32-level accuracy reports `PASS@TF32`,
+which passes.
 Nitro has no autograd Hessian, so `autograd-frequencies` reads `UNSUPPORTED`.
 That verdict does not fail the check. For `uma-s-1p2p1-ft-r2scan`, whose head
 is `omat`, the baseline has eight suites, and each Nitro profile grades seven

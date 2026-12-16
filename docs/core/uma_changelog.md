@@ -27,7 +27,7 @@ Loading now requires a `model_id` to be defined. UMA 1.1 (which ships without on
 
 ## UMA Nitro: kernels for each GPU — December 2026
 
-- **UMA Nitro** now runs kernels written and verified for each supported GPU, NVIDIA GB300, H200 and A100, for `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan`. On an H200, a step of periodic Cu takes 1.4 ms at 108 atoms and 6.8 ms at 864, 3.1x and 2.7x faster than before.
+- **UMA Nitro** now runs kernels written and verified for each supported GPU, NVIDIA GB300, H200 and A100, for `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev` and `uma-s-1p2p1-ft-r2scan`. At 1,000 atoms, an MD step takes 6.5 ms on GB300, 8.0 ms on H200 and 25.9 ms on A100 in `md`, and 9.7, 14.5 and 53.5 ms in `md_high_precision`.
 - **A100** runs Nitro at both precisions, including A100 SXM4 boards that report themselves by board number (`PG509-200`, `PG509-210`).
 - **H100** (SXM and NVL, 132 SMs) runs the H200 kernels, which pass the regression suite on an H100 SXM at both precisions; H100 PCIe has no Nitro kernels.
 - **GB200** (152 SMs) runs the GB300 kernels, which pass the regression suite on a GB200 at both precisions.
