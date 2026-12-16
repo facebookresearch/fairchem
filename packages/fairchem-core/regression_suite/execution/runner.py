@@ -119,8 +119,9 @@ def listed_for_nitro(checkpoint: str) -> Iterator[None]:
     """
     Count a checkpoint file as listed for UMA Nitro while the block runs, so
     the suite can check a fine-tune before its user lists it. The block points
-    FAIRCHEM_CONFIG_DIR at a list that holds only the file's MD5. UMA Nitro
-    still refuses a config that differs from uma-s-1p2p1's architecture. A
+    FAIRCHEM_CONFIG_DIR at a list that holds only the file's MD5, which hides
+    the user's list and is not thread-safe or reentrant. UMA Nitro still
+    refuses a config that differs from uma-s-1p2p1's architecture. A
     registered model name needs no list.
     """
     if checkpoint in pretrained_mlip.available_models:
@@ -130,9 +131,9 @@ def listed_for_nitro(checkpoint: str) -> Iterator[None]:
 
     previous = os.environ.get("FAIRCHEM_CONFIG_DIR")
     with tempfile.TemporaryDirectory() as directory:
-        os.environ["FAIRCHEM_CONFIG_DIR"] = directory
         try:
-            user_list().write_text(f"{cached_file_md5(checkpoint)}  {checkpoint}\n")
+            os.environ["FAIRCHEM_CONFIG_DIR"] = directory
+            user_list().write_text(f"{cached_file_md5(checkpoint)}\n")
             yield
         finally:
             if previous is None:
@@ -417,27 +418,27 @@ def run_suite(config: DictConfig | Mapping[str, Any]) -> dict[str, Any]:
         if identity["predictor_scope"] == "suite"
         else _predictor_groups(suite, case_specs)
     )
-    for group in groups:
-        listing = (
-            listed_for_nitro(str(cfg.checkpoint))
-            if settings.nitro
-            else contextlib.nullcontext()
-        )
-        with listing:
+    listing = (
+        listed_for_nitro(str(cfg.checkpoint))
+        if settings.nitro
+        else contextlib.nullcontext()
+    )
+    with listing:
+        for group in groups:
             predictor = pretrained_mlip.get_predict_unit(
                 str(cfg.checkpoint),
                 inference_settings=copy.deepcopy(settings),
                 device=identity["device"],
                 seed=identity["seed"],
             )
-        group_records, group_samples = _records_for_cases(
-            suite, predictor, group, identity.get("map_tasks_to")
-        )
-        _validate_effective_settings(predictor, identity["inference_settings"])
-        records.extend(group_records)
-        samples.extend(group_samples)
-        del predictor
-        _release_predictor(compiled=settings.compile)
+            group_records, group_samples = _records_for_cases(
+                suite, predictor, group, identity.get("map_tasks_to")
+            )
+            _validate_effective_settings(predictor, identity["inference_settings"])
+            records.extend(group_records)
+            samples.extend(group_samples)
+            del predictor
+            _release_predictor(compiled=settings.compile)
     sidecar = None
     if identity["role"] != "reference" and not smoke and shard_index is None:
         sidecar = _performance_sidecar(suite, samples, identity=identity)

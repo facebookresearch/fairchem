@@ -409,8 +409,8 @@ the baseline would run on the CPU, since Nitro needs CUDA, or when UMA Nitro
 cannot run the checkpoint, such as a fine-tune whose config differs from the
 architecture of uma-s-1p2p1. The error names the cause and suggests
 `--profile fp32`. A fine-tune does not need to be on the UMA Nitro list. The
-suite lists the file it checks for its own runs, so you add the file to the
-list after the check passes.
+suite lets UMA Nitro run the file it checks in its own runs only, and leaves
+your list unchanged, so you add the file to the list after the check passes.
 
 `--suite` also opts in a suite that the head skips by default, such as
 `elastic` or `phonon-crystal` on an omol head. They are skipped by default

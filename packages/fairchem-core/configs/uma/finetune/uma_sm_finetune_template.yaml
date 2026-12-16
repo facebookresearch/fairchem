@@ -18,6 +18,7 @@ job:
     project: uma_finetune
 
 # refers to a model name that can be retrieved from (huggingface)[https://huggingface.co/facebook/UMA]
+# UMA Nitro runs only fine-tunes of uma-s-1p2p1
 base_model_name: uma-s-1p1
 # 300 is effectively infinite neighbors, but if you are memory strained, using 100 is usually just as good
 # UMA Nitro runs only fine-tunes with max_neighbors 300
