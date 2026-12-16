@@ -33,12 +33,13 @@ def seed_everywhere(seed=0):
     torch.cuda.manual_seed_all(seed)
 
 
-def ase_to_graph(atoms, neighbors: int, cutoff: float):
+def ase_to_graph(atoms, neighbors: int, cutoff: float, dtype=torch.float32):
     data_object = AtomicData.from_ase(
         atoms,
         max_neigh=neighbors,
         radius=cutoff,
         r_edges=True,
+        target_dtype=dtype,
     )
     data_object.natoms = torch.tensor(len(atoms))
     data_object.charge = torch.LongTensor([0])
@@ -54,12 +55,14 @@ def ase_to_graph(atoms, neighbors: int, cutoff: float):
     return next(iter(data_loader))
 
 
-def get_diamond_tg_data(neighbors: int, cutoff: float, size: int, device: str):
+def get_diamond_tg_data(
+    neighbors: int, cutoff: float, size: int, device: str, dtype=torch.float32
+):
     # get torch geometric data object for diamond
     # atoms = build.bulk("C", "diamond", a=3.567, cubic=True)
     atoms = build.bulk("Cu", "fcc", a=3.58, cubic=True)
     atoms = atoms.repeat((size, size, size))
-    return ase_to_graph(atoms, neighbors, cutoff).to(device)
+    return ase_to_graph(atoms, neighbors, cutoff, dtype).to(device)
 
 
 def get_batched_tg_data(
@@ -181,12 +184,15 @@ def test_compile_backbone_gpu(compile_reset_state):
 def test_compile_full_gpu(compile_reset_state):
     device = "cuda"
     cutoff = 6.0
-    model = get_escn_md_full(cutoff=cutoff, device=device)
+    seed_everywhere()
+    # float64: in float32, eager and compiled round differently by up to ~1e-3
+    # in the energy of the largest systems, more than the tolerances below
+    model = get_escn_md_full(cutoff=cutoff, device=device).double()
     compiled = torch.compile(model, dynamic=True)
     sizes = range(3, 10)
     neighbors = range(30, 100, 5)
     for size, neigh in list(itertools.product(sizes, neighbors)):
-        data = get_diamond_tg_data(neigh, cutoff, size, device)
+        data = get_diamond_tg_data(neigh, cutoff, size, device, torch.float64)
         seed_everywhere()
         output = model(data)["efs_head"]
         seed_everywhere()
