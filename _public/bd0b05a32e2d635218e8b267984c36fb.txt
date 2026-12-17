@@ -1,0 +1,341 @@
+[31m---------------------------------------------------------------------------[39m
+[31mOutOfMemoryError[39m                          Traceback (most recent call last)
+[36mCell[39m[36m [39m[32mIn[3][39m[32m, line 19[39m
+[32m     15[39m add_adsorbate(adslab, [33m"O"[39m, height=[32m1.2[39m, position=[33m"fcc"[39m)
+[32m     16[39m 
+[32m     17[39m slab.set_calculator(calc)
+[32m     18[39m opt = BFGS(slab)
+[32m---> [39m[32m19[39m opt.run(fmax=[32m0.05[39m, steps=[32m100[39m)
+[32m     20[39m slab_e = slab.get_potential_energy()
+[32m     21[39m 
+[32m     22[39m adslab.set_calculator(calc)
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/ase/optimize/optimize.py:506[39m, in [36mOptimizer.run[39m[34m(self, fmax, steps)[39m
+[32m    491[39m [38;5;250m[39m[33;03m"""Run optimizer.[39;00m
+[32m    492[39m 
+[32m    493[39m [33;03mParameters[39;00m
+[32m   (...)[39m[32m    503[39m [33;03m    True if the forces on atoms are converged.[39;00m
+[32m    504[39m [33;03m"""[39;00m
+[32m    505[39m [38;5;28mself[39m.fmax = fmax
+[32m--> [39m[32m506[39m [38;5;28;01mreturn[39;00m [30;43mDynamics[39;49m[30;43m.[39;49m[30;43mrun[39;49m[30;43m([39;49m[30;43mself[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43msteps[39;49m[30;43m=[39;49m[30;43msteps[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/ase/optimize/optimize.py:375[39m, in [36mDynamics.run[39m[34m(self, steps)[39m
+[32m    357[39m [38;5;28;01mdef[39;00m[38;5;250m [39m[34mrun[39m([38;5;28mself[39m, steps=DEFAULT_MAX_STEPS):
+[32m    358[39m [38;5;250m    [39m[33;03m"""Run dynamics algorithm.[39;00m
+[32m    359[39m 
+[32m    360[39m [33;03m    This method will return when the forces on all individual[39;00m
+[32m   (...)[39m[32m    372[39m [33;03m        True if the forces on atoms are converged.[39;00m
+[32m    373[39m [33;03m    """[39;00m
+[32m--> [39m[32m375[39m [30;43m    [39;49m[30;43;01mfor[39;49;00m[30;43m [39;49m[30;43mconverged[39;49m[30;43m [39;49m[30;43;01min[39;49;00m[30;43m [39;49m[30;43mDynamics[39;49m[30;43m.[39;49m[30;43mirun[39;49m[30;43m([39;49m[30;43mself[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43msteps[39;49m[30;43m=[39;49m[30;43msteps[39;49m[30;43m)[39;49m[30;43m:[39;49m
+[32m    376[39m [30;43m        [39;49m[30;43;01mpass[39;49;00m
+[32m    377[39m     [38;5;28;01mreturn[39;00m converged
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/ase/optimize/optimize.py:322[39m, in [36mDynamics.irun[39m[34m(self, steps)[39m
+[32m    319[39m [38;5;28mself[39m.max_steps = [38;5;28mself[39m.nsteps + steps
+[32m    321[39m [38;5;66;03m# compute the initial step[39;00m
+[32m--> [39m[32m322[39m gradient = [30;43mself[39;49m[30;43m.[39;49m[30;43moptimizable[39;49m[30;43m.[39;49m[30;43mget_gradient[39;49m[30;43m([39;49m[30;43m)[39;49m
+[32m    324[39m [38;5;66;03m# log the initial step[39;00m
+[32m    325[39m [38;5;28;01mif[39;00m [38;5;28mself[39m.nsteps == [32m0[39m:
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/ase/optimize/optimize.py:38[39m, in [36mOptimizableAtoms.get_gradient[39m[34m(self)[39m
+[32m     37[39m [38;5;28;01mdef[39;00m[38;5;250m [39m[34mget_gradient[39m([38;5;28mself[39m):
+[32m---> [39m[32m38[39m     [38;5;28;01mreturn[39;00m -[30;43mself[39;49m[30;43m.[39;49m[30;43matoms[39;49m[30;43m.[39;49m[30;43mget_forces[39;49m[30;43m([39;49m[30;43m)[39;49m.ravel()
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/ase/atoms.py:2015[39m, in [36mAtoms.get_forces[39m[34m(self, apply_constraint, md)[39m
+[32m   2013[39m [38;5;28;01mif[39;00m [38;5;28mself[39m._calc [38;5;129;01mis[39;00m [38;5;28;01mNone[39;00m:
+[32m   2014[39m     [38;5;28;01mraise[39;00m [38;5;167;01mRuntimeError[39;00m([33m'[39m[33mAtoms object has no calculator.[39m[33m'[39m)
+[32m-> [39m[32m2015[39m forces = [30;43mself[39;49m[30;43m.[39;49m[30;43m_calc[39;49m[30;43m.[39;49m[30;43mget_forces[39;49m[30;43m([39;49m[30;43mself[39;49m[30;43m)[39;49m
+[32m   2017[39m [38;5;28;01mif[39;00m apply_constraint:
+[32m   2018[39m     [38;5;66;03m# We need a special md flag here because for MD we want[39;00m
+[32m   2019[39m     [38;5;66;03m# to skip real constraints but include special "constraints"[39;00m
+[32m   2020[39m     [38;5;66;03m# Like Hookean.[39;00m
+[32m   2021[39m     [38;5;28;01mfor[39;00m constraint [38;5;129;01min[39;00m [38;5;28mself[39m.constraints:
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/ase/calculators/abc.py:31[39m, in [36mGetPropertiesMixin.get_forces[39m[34m(self, atoms)[39m
+[32m     30[39m [38;5;28;01mdef[39;00m[38;5;250m [39m[34mget_forces[39m([38;5;28mself[39m, atoms=[38;5;28;01mNone[39;00m):
+[32m---> [39m[32m31[39m     [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43mget_property[39;49m[30;43m([39;49m[30;43m'[39;49m[30;43mforces[39;49m[30;43m'[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43matoms[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/calculate/ase_calculator.py:188[39m, in [36mFAIRChemCalculator.get_property[39m[34m(self, name, atoms, allow_calculation)[39m
+[32m    186[39m [38;5;28;01mdef[39;00m[38;5;250m [39m[34mget_property[39m([38;5;28mself[39m, name, atoms=[38;5;28;01mNone[39;00m, allow_calculation=[38;5;28;01mTrue[39;00m):
+[32m    187[39m     [38;5;28;01mtry[39;00m:
+[32m--> [39m[32m188[39m         result = [30;43msuper[39;49m[30;43m([39;49m[30;43m)[39;49m[30;43m.[39;49m[30;43mget_property[39;49m[30;43m([39;49m
+[32m    189[39m [30;43m            [39;49m[30;43mname[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43matoms[39;49m[30;43m=[39;49m[30;43matoms[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43mallow_calculation[39;49m[30;43m=[39;49m[30;43mallow_calculation[39;49m
+[32m    190[39m [30;43m        [39;49m[30;43m)[39;49m
+[32m    191[39m     [38;5;28;01mexcept[39;00m PropertyNotImplementedError [38;5;28;01mas[39;00m exc:
+[32m    192[39m         msg = [38;5;28mstr[39m(exc)
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/ase/calculators/calculator.py:517[39m, in [36mBaseCalculator.get_property[39m[34m(self, name, atoms, allow_calculation)[39m
+[32m    514[39m     [38;5;28;01mif[39;00m [38;5;28mself[39m.use_cache:
+[32m    515[39m         [38;5;28mself[39m.atoms = atoms.copy()
+[32m--> [39m[32m517[39m     [30;43mself[39;49m[30;43m.[39;49m[30;43mcalculate[39;49m[30;43m([39;49m[30;43matoms[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m[[39;49m[30;43mname[39;49m[30;43m][39;49m[30;43m,[39;49m[30;43m [39;49m[30;43msystem_changes[39;49m[30;43m)[39;49m
+[32m    519[39m [38;5;28;01mif[39;00m name [38;5;129;01mnot[39;00m [38;5;129;01min[39;00m [38;5;28mself[39m.results:
+[32m    520[39m     [38;5;66;03m# For some reason the calculator was not able to do what we want,[39;00m
+[32m    521[39m     [38;5;66;03m# and that is OK.[39;00m
+[32m    522[39m     [38;5;28;01mraise[39;00m PropertyNotImplementedError(
+[32m    523[39m         [33m'[39m[38;5;132;01m{}[39;00m[33m not present in this calculation[39m[33m'[39m.format(name)
+[32m    524[39m     )
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/calculate/ase_calculator.py:240[39m, in [36mFAIRChemCalculator.calculate[39m[34m(self, atoms, properties, system_changes)[39m
+[32m    237[39m data = [38;5;28mself[39m.a2g(atoms)
+[32m    239[39m [38;5;66;03m# Batch and predict[39;00m
+[32m--> [39m[32m240[39m pred = [30;43mself[39;49m[30;43m.[39;49m[30;43mpredictor[39;49m[30;43m.[39;49m[30;43mpredict[39;49m[30;43m([39;49m[30;43mdata[39;49m[30;43m)[39;49m
+[32m    242[39m [38;5;66;03m# Collect the results into self.results[39;00m
+[32m    243[39m [38;5;28mself[39m.results = {}
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/units/mlip_unit/predict.py:688[39m, in [36mMLIPPredictUnit.predict[39m[34m(self, data, undo_element_references)[39m
+[32m    686[39m [38;5;28;01mif[39;00m [38;5;28mself[39m._nitro [38;5;129;01mis[39;00m [38;5;129;01mnot[39;00m [38;5;28;01mNone[39;00m:
+[32m    687[39m     [38;5;28;01mreturn[39;00m [38;5;28mself[39m._predict_nitro(data, undo_element_references)
+[32m--> [39m[32m688[39m [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43m_predict_collated[39;49m[30;43m([39;49m[30;43mdata[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43mundo_element_references[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/units/mlip_unit/predict.py:82[39m, in [36mcollate_predictions.<locals>.collated_predict[39m[34m(predict_unit, data, undo_element_references)[39m
+[32m     77[39m [38;5;129m@wraps[39m(predict_fn)
+[32m     78[39m [38;5;28;01mdef[39;00m[38;5;250m [39m[34mcollated_predict[39m(
+[32m     79[39m     predict_unit, data: AtomicData, undo_element_references: [38;5;28mbool[39m = [38;5;28;01mTrue[39;00m
+[32m     80[39m ):
+[32m     81[39m     [38;5;66;03m# Get the full prediction dictionary from the original predict method[39;00m
+[32m---> [39m[32m82[39m     preds = [30;43mpredict_fn[39;49m[30;43m([39;49m[30;43mpredict_unit[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43mdata[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43mundo_element_references[39;49m[30;43m)[39;49m
+[32m     83[39m     collated_preds = defaultdict([38;5;28mlist[39m)
+[32m     84[39m     [38;5;28;01mfor[39;00m i, dataset [38;5;129;01min[39;00m [38;5;28menumerate[39m(data.dataset):
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/units/mlip_unit/predict.py:796[39m, in [36mMLIPPredictUnit._predict_collated[39m[34m(self, data, undo_element_references)[39m
+[32m    788[39m [38;5;28;01mexcept[39;00m MergeMoleConsistencyError [38;5;28;01mas[39;00m error:
+[32m    789[39m     [38;5;28;01mraise[39;00m MergeMoleConsistencyError(
+[32m    790[39m         [38;5;28mself[39m._cannot_run(
+[32m    791[39m             [33m"[39m[33mthe merged MOLE model requires the same composition, charge, [39m[33m"[39m
+[32m    792[39m             [33mf[39m[33m"[39m[33mspin, and task as the first call ([39m[38;5;132;01m{[39;00merror[38;5;132;01m}[39;00m[33m)[39m[33m"[39m
+[32m    793[39m         )
+[32m    794[39m     ) [38;5;28;01mfrom[39;00m[38;5;250m [39m[34;01merror[39;00m
+[32m--> [39m[32m796[39m [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43m_run_inference[39;49m[30;43m([39;49m[30;43mdata_device[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43mundo_element_references[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/units/mlip_unit/predict.py:835[39m, in [36mMLIPPredictUnit._run_inference[39m[34m(self, data, undo_refs)[39m
+[32m    829[39m inference_context = (
+[32m    830[39m     torch.no_grad()
+[32m    831[39m     [38;5;28;01mif[39;00m [38;5;28mself[39m.model.module.backbone.regress_config.direct_forces
+[32m    832[39m     [38;5;28;01melse[39;00m nullcontext()
+[32m    833[39m )
+[32m    834[39m [38;5;28;01mwith[39;00m inference_context, tf32_context_manager([38;5;28mself[39m.inference_settings.tf32):
+[32m--> [39m[32m835[39m     output = [30;43mself[39;49m[30;43m.[39;49m[30;43mmodel[39;49m[30;43m([39;49m[30;43mdata[39;49m[30;43m)[39;49m
+[32m    836[39m     predictions = [38;5;28mself[39m._process_outputs(data, output, undo_refs)
+[32m    838[39m [38;5;28;01mreturn[39;00m predictions
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1778[39m, in [36mModule._wrapped_call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1776[39m     [38;5;28;01mreturn[39;00m [38;5;28mself[39m._compiled_call_impl(*args, **kwargs)  [38;5;66;03m# type: ignore[misc][39;00m
+[32m   1777[39m [38;5;28;01melse[39;00m:
+[32m-> [39m[32m1778[39m     [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43m_call_impl[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1789[39m, in [36mModule._call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1784[39m [38;5;66;03m# If we don't have any hooks, we want to skip the rest of the logic in[39;00m
+[32m   1785[39m [38;5;66;03m# this function, and just call forward.[39;00m
+[32m   1786[39m [38;5;28;01mif[39;00m [38;5;129;01mnot[39;00m ([38;5;28mself[39m._backward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._backward_pre_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_pre_hooks
+[32m   1787[39m         [38;5;129;01mor[39;00m _global_backward_pre_hooks [38;5;129;01mor[39;00m _global_backward_hooks
+[32m   1788[39m         [38;5;129;01mor[39;00m _global_forward_hooks [38;5;129;01mor[39;00m _global_forward_pre_hooks):
+[32m-> [39m[32m1789[39m     [38;5;28;01mreturn[39;00m [30;43mforward_call[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m   1791[39m result = [38;5;28;01mNone[39;00m
+[32m   1792[39m called_always_called_hooks = [38;5;28mset[39m()
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/optim/swa_utils.py:292[39m, in [36mAveragedModel.forward[39m[34m(self, *args, **kwargs)[39m
+[32m    290[39m [38;5;28;01mdef[39;00m[38;5;250m [39m[34mforward[39m([38;5;28mself[39m, *args, **kwargs):
+[32m    291[39m [38;5;250m    [39m[33;03m"""Forward pass."""[39;00m
+[32m--> [39m[32m292[39m     [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43mmodule[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1778[39m, in [36mModule._wrapped_call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1776[39m     [38;5;28;01mreturn[39;00m [38;5;28mself[39m._compiled_call_impl(*args, **kwargs)  [38;5;66;03m# type: ignore[misc][39;00m
+[32m   1777[39m [38;5;28;01melse[39;00m:
+[32m-> [39m[32m1778[39m     [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43m_call_impl[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1789[39m, in [36mModule._call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1784[39m [38;5;66;03m# If we don't have any hooks, we want to skip the rest of the logic in[39;00m
+[32m   1785[39m [38;5;66;03m# this function, and just call forward.[39;00m
+[32m   1786[39m [38;5;28;01mif[39;00m [38;5;129;01mnot[39;00m ([38;5;28mself[39m._backward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._backward_pre_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_pre_hooks
+[32m   1787[39m         [38;5;129;01mor[39;00m _global_backward_pre_hooks [38;5;129;01mor[39;00m _global_backward_hooks
+[32m   1788[39m         [38;5;129;01mor[39;00m _global_forward_hooks [38;5;129;01mor[39;00m _global_forward_pre_hooks):
+[32m-> [39m[32m1789[39m     [38;5;28;01mreturn[39;00m [30;43mforward_call[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m   1791[39m result = [38;5;28;01mNone[39;00m
+[32m   1792[39m called_always_called_hooks = [38;5;28mset[39m()
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/models/base.py:427[39m, in [36mHydraModel.forward[39m[34m(self, data)[39m
+[32m    422[39m     [38;5;28;01massert[39;00m (
+[32m    423[39m         [38;5;28mlen[39m(device_from_tensors) == [32m1[39m
+[32m    424[39m     ), [33mf[39m[33m"[39m[33mall inputs must be on the same device, found the following devices [39m[38;5;132;01m{[39;00mdevice_from_tensors[38;5;132;01m}[39;00m[33m"[39m
+[32m    425[39m     [38;5;28mself[39m.device = device_from_tensors.pop()
+[32m--> [39m[32m427[39m emb = [30;43mself[39;49m[30;43m.[39;49m[30;43mbackbone[39;49m[30;43m([39;49m[30;43mdata[39;49m[30;43m)[39;49m
+[32m    428[39m [38;5;66;03m# Predict all output properties for all structures in the batch for now.[39;00m
+[32m    429[39m out = {}
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1778[39m, in [36mModule._wrapped_call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1776[39m     [38;5;28;01mreturn[39;00m [38;5;28mself[39m._compiled_call_impl(*args, **kwargs)  [38;5;66;03m# type: ignore[misc][39;00m
+[32m   1777[39m [38;5;28;01melse[39;00m:
+[32m-> [39m[32m1778[39m     [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43m_call_impl[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1789[39m, in [36mModule._call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1784[39m [38;5;66;03m# If we don't have any hooks, we want to skip the rest of the logic in[39;00m
+[32m   1785[39m [38;5;66;03m# this function, and just call forward.[39;00m
+[32m   1786[39m [38;5;28;01mif[39;00m [38;5;129;01mnot[39;00m ([38;5;28mself[39m._backward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._backward_pre_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_pre_hooks
+[32m   1787[39m         [38;5;129;01mor[39;00m _global_backward_pre_hooks [38;5;129;01mor[39;00m _global_backward_hooks
+[32m   1788[39m         [38;5;129;01mor[39;00m _global_forward_hooks [38;5;129;01mor[39;00m _global_forward_pre_hooks):
+[32m-> [39m[32m1789[39m     [38;5;28;01mreturn[39;00m [30;43mforward_call[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m   1791[39m result = [38;5;28;01mNone[39;00m
+[32m   1792[39m called_always_called_hooks = [38;5;28mset[39m()
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/common/utils.py:113[39m, in [36mconditional_grad.<locals>.decorator.<locals>.cls_method[39m[34m(self, *args, **kwargs)[39m
+[32m    111[39m [38;5;28;01mif[39;00m regress_forces [38;5;129;01mand[39;00m [38;5;129;01mnot[39;00m direct_forces:
+[32m    112[39m     f = dec(func)
+[32m--> [39m[32m113[39m [38;5;28;01mreturn[39;00m [30;43mf[39;49m[30;43m([39;49m[30;43mself[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/utils/_contextlib.py:124[39m, in [36mcontext_decorator.<locals>.decorate_context[39m[34m(*args, **kwargs)[39m
+[32m    120[39m [38;5;129m@functools[39m.wraps(func)
+[32m    121[39m [38;5;28;01mdef[39;00m[38;5;250m [39m[34mdecorate_context[39m(*args, **kwargs):
+[32m    122[39m     [38;5;66;03m# pyrefly: ignore [bad-context-manager][39;00m
+[32m    123[39m     [38;5;28;01mwith[39;00m ctx_factory():
+[32m--> [39m[32m124[39m         [38;5;28;01mreturn[39;00m [30;43mfunc[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/models/uma/escn_md.py:911[39m, in [36meSCNMDBackbone.forward[39m[34m(self, data_dict)[39m
+[32m    909[39m [38;5;28;01mfor[39;00m i [38;5;129;01min[39;00m [38;5;28mrange[39m([38;5;28mself[39m.num_layers):
+[32m    910[39m     [38;5;28;01mwith[39;00m record_function([33mf[39m[33m"[39m[33mmessage passing [39m[38;5;132;01m{[39;00mi[38;5;132;01m}[39;00m[33m"[39m):
+[32m--> [39m[32m911[39m         x_message = [30;43mself[39;49m[30;43m.[39;49m[30;43mblocks[39;49m[30;43m[[39;49m[30;43mi[39;49m[30;43m][39;49m[30;43m([39;49m
+[32m    912[39m [30;43m            [39;49m[30;43mx_message[39;49m[30;43m,[39;49m
+[32m    913[39m [30;43m            [39;49m[30;43mx_edge_per_layer[39;49m[30;43m[[39;49m[30;43mi[39;49m[30;43m][39;49m[30;43m,[39;49m
+[32m    914[39m [30;43m            [39;49m[30;43mgraph_dict[39;49m[30;43m[[39;49m[30;43m"[39;49m[30;43medge_index[39;49m[30;43m"[39;49m[30;43m][39;49m[30;43m,[39;49m
+[32m    915[39m [30;43m            [39;49m[30;43mwigner[39;49m[30;43m,[39;49m
+[32m    916[39m [30;43m            [39;49m[30;43mwigner_inv_envelope[39;49m[30;43m,[39;49m
+[32m    917[39m [30;43m            [39;49m[30;43mtotal_atoms_across_gp_ranks[39;49m[30;43m=[39;49m[30;43mdata_dict[39;49m[30;43m[[39;49m[30;43m"[39;49m[30;43matomic_numbers_full[39;49m[30;43m"[39;49m[30;43m][39;49m[30;43m.[39;49m[30;43mshape[39;49m[30;43m[[39;49m
+[32m    918[39m [30;43m                [39;49m[30;43m0[39;49m
+[32m    919[39m [30;43m            [39;49m[30;43m][39;49m[30;43m,[39;49m
+[32m    920[39m [30;43m            [39;49m[30;43msys_node_embedding[39;49m[30;43m=[39;49m[30;43msys_node_embedding[39;49m[30;43m,[39;49m
+[32m    921[39m [30;43m            [39;49m[30;43mscatter_target[39;49m[30;43m=[39;49m[30;43mdata_dict[39;49m[30;43m[[39;49m[30;43m"[39;49m[30;43mscatter_target[39;49m[30;43m"[39;49m[30;43m][39;49m[30;43m,[39;49m
+[32m    922[39m [30;43m            [39;49m[30;43mgp_ctx[39;49m[30;43m=[39;49m[30;43mgp_ctx[39;49m[30;43m,[39;49m
+[32m    923[39m [30;43m        [39;49m[30;43m)[39;49m
+[32m    924[39m         [38;5;66;03m# balance any channels requested[39;00m
+[32m    925[39m         x_message = [38;5;28mself[39m.balance_channels(
+[32m    926[39m             x_message,
+[32m    927[39m             charge=data_dict[[33m"[39m[33mcharge[39m[33m"[39m],
+[32m   (...)[39m[32m    930[39m             batch=data_dict[[33m"[39m[33mbatch[39m[33m"[39m],
+[32m    931[39m         )
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1778[39m, in [36mModule._wrapped_call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1776[39m     [38;5;28;01mreturn[39;00m [38;5;28mself[39m._compiled_call_impl(*args, **kwargs)  [38;5;66;03m# type: ignore[misc][39;00m
+[32m   1777[39m [38;5;28;01melse[39;00m:
+[32m-> [39m[32m1778[39m     [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43m_call_impl[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1789[39m, in [36mModule._call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1784[39m [38;5;66;03m# If we don't have any hooks, we want to skip the rest of the logic in[39;00m
+[32m   1785[39m [38;5;66;03m# this function, and just call forward.[39;00m
+[32m   1786[39m [38;5;28;01mif[39;00m [38;5;129;01mnot[39;00m ([38;5;28mself[39m._backward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._backward_pre_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_pre_hooks
+[32m   1787[39m         [38;5;129;01mor[39;00m _global_backward_pre_hooks [38;5;129;01mor[39;00m _global_backward_hooks
+[32m   1788[39m         [38;5;129;01mor[39;00m _global_forward_hooks [38;5;129;01mor[39;00m _global_forward_pre_hooks):
+[32m-> [39m[32m1789[39m     [38;5;28;01mreturn[39;00m [30;43mforward_call[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m   1791[39m result = [38;5;28;01mNone[39;00m
+[32m   1792[39m called_always_called_hooks = [38;5;28mset[39m()
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/models/uma/escn_md_block.py:461[39m, in [36meSCNMD_Block.forward[39m[34m(self, x, x_edge, edge_index, wigner, wigner_inv_envelope, total_atoms_across_gp_ranks, sys_node_embedding, scatter_target, gp_ctx)[39m
+[32m    458[39m     x[:, [32m0[39m, :] = x[:, [32m0[39m, :] + sys_node_embedding
+[32m    460[39m [38;5;28;01mwith[39;00m record_function([33m"[39m[33medgewise[39m[33m"[39m):
+[32m--> [39m[32m461[39m     x = [30;43mself[39;49m[30;43m.[39;49m[30;43medge_wise[39;49m[30;43m([39;49m
+[32m    462[39m [30;43m        [39;49m[30;43mx[39;49m[30;43m,[39;49m
+[32m    463[39m [30;43m        [39;49m[30;43mx_edge[39;49m[30;43m,[39;49m
+[32m    464[39m [30;43m        [39;49m[30;43medge_index[39;49m[30;43m,[39;49m
+[32m    465[39m [30;43m        [39;49m[30;43mwigner[39;49m[30;43m,[39;49m
+[32m    466[39m [30;43m        [39;49m[30;43mwigner_inv_envelope[39;49m[30;43m,[39;49m
+[32m    467[39m [30;43m        [39;49m[30;43mtotal_atoms_across_gp_ranks[39;49m[30;43m=[39;49m[30;43mtotal_atoms_across_gp_ranks[39;49m[30;43m,[39;49m
+[32m    468[39m [30;43m        [39;49m[30;43mscatter_target[39;49m[30;43m=[39;49m[30;43mscatter_target[39;49m[30;43m,[39;49m
+[32m    469[39m [30;43m        [39;49m[30;43mgp_ctx[39;49m[30;43m=[39;49m[30;43mgp_ctx[39;49m[30;43m,[39;49m
+[32m    470[39m [30;43m    [39;49m[30;43m)[39;49m
+[32m    471[39m     x = x + x_res
+[32m    473[39m x_res = x
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1778[39m, in [36mModule._wrapped_call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1776[39m     [38;5;28;01mreturn[39;00m [38;5;28mself[39m._compiled_call_impl(*args, **kwargs)  [38;5;66;03m# type: ignore[misc][39;00m
+[32m   1777[39m [38;5;28;01melse[39;00m:
+[32m-> [39m[32m1778[39m     [38;5;28;01mreturn[39;00m [30;43mself[39;49m[30;43m.[39;49m[30;43m_call_impl[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/nn/modules/module.py:1789[39m, in [36mModule._call_impl[39m[34m(self, *args, **kwargs)[39m
+[32m   1784[39m [38;5;66;03m# If we don't have any hooks, we want to skip the rest of the logic in[39;00m
+[32m   1785[39m [38;5;66;03m# this function, and just call forward.[39;00m
+[32m   1786[39m [38;5;28;01mif[39;00m [38;5;129;01mnot[39;00m ([38;5;28mself[39m._backward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._backward_pre_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_hooks [38;5;129;01mor[39;00m [38;5;28mself[39m._forward_pre_hooks
+[32m   1787[39m         [38;5;129;01mor[39;00m _global_backward_pre_hooks [38;5;129;01mor[39;00m _global_backward_hooks
+[32m   1788[39m         [38;5;129;01mor[39;00m _global_forward_hooks [38;5;129;01mor[39;00m _global_forward_pre_hooks):
+[32m-> [39m[32m1789[39m     [38;5;28;01mreturn[39;00m [30;43mforward_call[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m   1791[39m result = [38;5;28;01mNone[39;00m
+[32m   1792[39m called_always_called_hooks = [38;5;28mset[39m()
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/models/uma/escn_md_block.py:179[39m, in [36mEdgewise.forward[39m[34m(self, x, x_edge, edge_index, wigner, wigner_inv_envelope, total_atoms_across_gp_ranks, scatter_target, gp_ctx)[39m
+[32m    173[39m ac_mole_start_idx = [32m0[39m
+[32m    174[39m [38;5;28;01mfor[39;00m edges, edge_index_c, target_c [38;5;129;01min[39;00m [38;5;28mzip[39m(
+[32m    175[39m     x_edge.split(chunk),
+[32m    176[39m     edge_index_local.split(chunk, dim=[32m1[39m),
+[32m    177[39m     scatter_target.split(chunk),
+[32m    178[39m ):
+[32m--> [39m[32m179[39m     messages = [30;43mtorch[39;49m[30;43m.[39;49m[30;43mutils[39;49m[30;43m.[39;49m[30;43mcheckpoint[39;49m[30;43m.[39;49m[30;43mcheckpoint[39;49m[30;43m([39;49m
+[32m    180[39m [30;43m        [39;49m[30;43mself[39;49m[30;43m.[39;49m[30;43mchunk_messages[39;49m[30;43m,[39;49m
+[32m    181[39m [30;43m        [39;49m[30;43mx_full[39;49m[30;43m,[39;49m
+[32m    182[39m [30;43m        [39;49m[30;43medges[39;49m[30;43m,[39;49m
+[32m    183[39m [30;43m        [39;49m[30;43medge_index_c[39;49m[30;43m,[39;49m
+[32m    184[39m [30;43m        [39;49m[30;43mac_mole_start_idx[39;49m[30;43m,[39;49m
+[32m    185[39m [30;43m        [39;49m[30;43muse_reentrant[39;49m[30;43m=[39;49m[30;43;01mFalse[39;49;00m[30;43m,[39;49m
+[32m    186[39m [30;43m    [39;49m[30;43m)[39;49m
+[32m    187[39m     scatter_add_rows_(new_embedding, target_c, messages)
+[32m    188[39m     ac_mole_start_idx += target_c.shape[[32m0[39m]
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/_compile.py:54[39m, in [36m_disable_dynamo.<locals>.inner[39m[34m(*args, **kwargs)[39m
+[32m     51[39m     disable_fn = torch._dynamo.disable(fn, recursive, wrapping=[38;5;28;01mFalse[39;00m)
+[32m     52[39m     fn.__dynamo_disable = disable_fn  [38;5;66;03m# type: ignore[attr-defined][39;00m
+[32m---> [39m[32m54[39m [38;5;28;01mreturn[39;00m [30;43mdisable_fn[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/_dynamo/eval_frame.py:1446[39m, in [36mDisableContext.__call__.<locals>._fn[39m[34m(*args, **kwargs)[39m
+[32m   1438[39m         [38;5;28;01mwith[39;00m fx_traceback.annotate(
+[32m   1439[39m             {
+[32m   1440[39m                 [33m"[39m[33m_torchdynamo_disable[39m[33m"[39m: [38;5;28;01mTrue[39;00m,
+[32m   (...)[39m[32m   1443[39m             }
+[32m   1444[39m         ):
+[32m   1445[39m             [38;5;28;01mreturn[39;00m fn(*args, **kwargs)
+[32m-> [39m[32m1446[39m     [38;5;28;01mreturn[39;00m [30;43mfn[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m   1447[39m [38;5;28;01mfinally[39;00m:
+[32m   1448[39m     set_eval_frame([38;5;28;01mNone[39;00m)
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/utils/checkpoint.py:522[39m, in [36mcheckpoint[39m[34m(function, use_reentrant, context_fn, determinism_check, debug, early_stop, *args, **kwargs)[39m
+[32m    520[39m [38;5;28;01mexcept[39;00m [38;5;167;01mBaseException[39;00m [38;5;28;01mas[39;00m e:
+[32m    521[39m     [38;5;28;01mtry[39;00m:
+[32m--> [39m[32m522[39m         [30;43mgen[39;49m[30;43m.[39;49m[30;43mthrow[39;49m[30;43m([39;49m[30;43me[39;49m[30;43m)[39;49m
+[32m    523[39m     [38;5;28;01mexcept[39;00m [38;5;167;01mStopIteration[39;00m [38;5;28;01mas[39;00m stop:
+[32m    524[39m         [38;5;28;01mraise[39;00m [38;5;167;01mRuntimeError[39;00m(
+[32m    525[39m             [33m"[39m[33mtorch.utils.checkpoint: the forward context provided by [39m[33m"[39m
+[32m    526[39m             [33m"[39m[33mcontext_fn suppressed an exception raised during the [39m[33m"[39m
+[32m    527[39m             [33m"[39m[33mcheckpointed forward. This is not supported because [39m[33m"[39m
+[32m    528[39m             [33m"[39m[33mcheckpoint cannot return a value for a failed forward.[39m[33m"[39m
+[32m    529[39m         ) [38;5;28;01mfrom[39;00m[38;5;250m [39m[34;01mstop[39;00m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/utils/checkpoint.py:1706[39m, in [36m_checkpoint_without_reentrant_generator[39m[34m(fn, preserve_rng_state, context_fn, determinism_check, debug, early_stop, *args, **kwargs)[39m
+[32m   1704[39m [38;5;28;01mwith[39;00m _checkpoint_hook(new_frame), forward_context:
+[32m   1705[39m     [38;5;28;01mtry[39;00m:
+[32m-> [39m[32m1706[39m         [38;5;28;01myield[39;00m
+[32m   1707[39m     [38;5;28;01mexcept[39;00m [38;5;167;01mBaseException[39;00m:
+[32m   1708[39m         forward_context_suppressed_exc = [38;5;28;01mTrue[39;00m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/utils/checkpoint.py:519[39m, in [36mcheckpoint[39m[34m(function, use_reentrant, context_fn, determinism_check, debug, early_stop, *args, **kwargs)[39m
+[32m    517[39m [38;5;28mnext[39m(gen)
+[32m    518[39m [38;5;28;01mtry[39;00m:
+[32m--> [39m[32m519[39m     ret = [30;43mfunction[39;49m[30;43m([39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m    520[39m [38;5;28;01mexcept[39;00m [38;5;167;01mBaseException[39;00m [38;5;28;01mas[39;00m e:
+[32m    521[39m     [38;5;28;01mtry[39;00m:
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/models/uma/escn_md_block.py:201[39m, in [36mEdgewise.chunk_messages[39m[34m(self, x_full, edges, edge_index, ac_mole_start_idx)[39m
+[32m    199[39m set_mole_ac_start_index([38;5;28mself[39m, ac_mole_start_idx)
+[32m    200[39m [38;5;28;01mwith[39;00m record_function([33m"[39m[33mSO2Conv[39m[33m"[39m):
+[32m--> [39m[32m201[39m     x_message = [30;43mself[39;49m[30;43m.[39;49m[30;43mbackend[39;49m[30;43m.[39;49m[30;43mnode_to_edge_wigner_permute[39;49m[30;43m([39;49m
+[32m    202[39m [30;43m        [39;49m[30;43mx_full[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43medge_index[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43medges[39;49m[30;43m.[39;49m[30;43mwigner[39;49m
+[32m    203[39m [30;43m    [39;49m[30;43m)[39;49m
+[32m    204[39m     x_message, x_0_gating = [38;5;28mself[39m.so2_conv_1(x_message, edges.features())
+[32m    205[39m     x_message = [38;5;28mself[39m.act(x_0_gating, x_message)
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/fairchem/core/models/uma/nn/execution_backends.py:193[39m, in [36mExecutionBackend.node_to_edge_wigner_permute[39m[34m(x_full, edge_index, wigner)[39m
+[32m    191[39m x_target = x_full[edge_index[[32m1[39m]]
+[32m    192[39m x_message = torch.cat((x_source, x_target), dim=[32m2[39m)
+[32m--> [39m[32m193[39m [38;5;28;01mreturn[39;00m [30;43mtorch[39;49m[30;43m.[39;49m[30;43mbmm[39;49m[30;43m([39;49m[30;43mwigner[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43mx_message[39;49m[30;43m)[39;49m
+
+[36mFile [39m[32m~/work/_tool/Python/3.12.16/x64/lib/python3.12/site-packages/torch/_native/registry.py:925[39m, in [36m_register_overrides_from_graph.<locals>.eager_router[39m[34m(keyset, _fallback, *args, **kwargs)[39m
+[32m    923[39m result = _dispatch(args, kwargs, swallow_cond_exceptions=[38;5;28;01mFalse[39;00m)
+[32m    924[39m [38;5;28;01mif[39;00m result [38;5;129;01mis[39;00m _NO_MATCH:
+[32m--> [39m[32m925[39m     [38;5;28;01mreturn[39;00m [30;43m_fallback[39;49m[30;43m.[39;49m[30;43mcall_boxed[39;49m[30;43m([39;49m[30;43mkeyset[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43margs[39;49m[30;43m,[39;49m[30;43m [39;49m[30;43m*[39;49m[30;43m*[39;49m[30;43mkwargs[39;49m[30;43m)[39;49m
+[32m    926[39m [38;5;28;01mreturn[39;00m result
+
+[31mOutOfMemoryError[39m: CUDA out of memory. Tried to allocate 20.00 MiB. GPU 0 has a total capacity of 15.56 GiB of which 3.69 MiB is free. Process 8489 has 14.31 GiB memory in use. Including non-PyTorch memory, this process has 1.24 GiB memory in use. Of the allocated memory 1.11 GiB is allocated by PyTorch, and 4.84 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
