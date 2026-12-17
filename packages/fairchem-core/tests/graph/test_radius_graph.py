@@ -28,6 +28,7 @@ from ase import Atoms, build
 from ase.build import molecule
 from ase.io import read
 from ase.lattice.cubic import FaceCenteredCubic
+from ase.neighborlist import neighbor_list
 
 from fairchem.core.datasets import data_list_collater
 from fairchem.core.datasets.atomic_data import AtomicData, atomicdata_list_to_batch
@@ -608,6 +609,36 @@ def test_nvidia_graph_larger_system(external_graph_method):
     assert _validate_edges_match(
         data, data_ref
     ), f"{external_graph_method} produced different edges than pymatgen for larger system"
+
+
+def test_nvidia_graph_dense_keeps_nearest_neighbors():
+    """
+    Atoms with more neighbors than the NVIDIA neighbor list buffer still keep
+    their max_neighbors nearest, as found by ASE's float64 neighbor list.
+    """
+    cutoff, max_neigh = 6.0, 30
+    # about 1,400 neighbors per atom, several times the initial buffer of 368
+    rng = np.random.default_rng(0)
+    atoms = Atoms(
+        "C190", scaled_positions=rng.random((190, 3)), cell=np.eye(3) * 5.0, pbc=True
+    )
+    i, j, d, shifts = neighbor_list("ijdS", atoms, cutoff)
+    expected = set()
+    for center in range(len(atoms)):
+        (rows,) = np.nonzero(i == center)
+        for row in rows[np.argsort(d[rows])[:max_neigh]]:
+            expected.add((j[row].item(), center, *shifts[row].tolist()))
+
+    data = AtomicData.from_ase(atoms)
+    graph = generate_graph(
+        data,
+        cutoff=cutoff,
+        max_neighbors=max_neigh,
+        enforce_max_neighbors_strictly=True,
+        radius_pbc_version=3,
+        pbc=data.pbc,
+    )
+    assert _graph_dict_to_edge_set(graph) == expected
 
 
 class TestFilterEdgesByNodePartition:

@@ -7,7 +7,6 @@ LICENSE file in the root directory of this source tree.
 
 from __future__ import annotations
 
-import logging
 from importlib.util import find_spec
 
 import numpy as np
@@ -111,32 +110,14 @@ def get_neighbors_nvidia(
     if natoms is None:
         natoms = torch.tensor([total_atoms], dtype=torch.long, device=device)
 
-    # Request more neighbors to handle degeneracy to allow our max neighbors filter to work properly
-    # The NVIDIA neighbor list doesn't prioritize closest neighbors, so we need
-    # a large buffer to ensure we capture all neighbors within the cutoff.
-    # This allows the mask to correctly include degenerate edges.
-    # note estimate_max_neighbors(cutoff=6.0, safety_factor=2.0) = 640 which should be overly safe.
+    # The NVIDIA neighbor list counts every neighbor within the cutoff but stores
+    # at most buffer_max_neigh per atom, in no particular order. The buffer grows
+    # below until every atom's neighbors fit, so the max neighbors filter sees
+    # them all.
     buffer_max_neigh = estimate_max_neighbors(cutoff=cutoff, safety_factor=2.0)
-    if max_neigh > buffer_max_neigh:
-        logging.warning(
-            f"max_neigh={max_neigh} is greater than the NVIDIA neighbor list buffer size of {buffer_max_neigh}. The returned neighbors will be limited to buffer_max_neigh"
-        )
 
     # Small epsilon to ensure atoms at exactly cutoff distance are included
     nvidia_cutoff = cutoff + 1e-6
-
-    neighbor_matrix = torch.full(
-        (total_atoms, buffer_max_neigh),
-        total_atoms,
-        dtype=torch.int32,
-        device=device,
-    )
-    neighbor_matrix_shifts = torch.zeros(
-        (total_atoms, buffer_max_neigh, 3),
-        dtype=torch.int32,
-        device=device,
-    )
-    num_neighbors = torch.zeros(total_atoms, dtype=torch.int32, device=device)
 
     # nvalchemi wants cell=None and pbc=None for non-periodic systems and only
     # accepts right-handed cells. A reflected basis represents the same lattice
@@ -155,18 +136,34 @@ def get_neighbors_nvidia(
         neighbor_cell = cell * cell_basis_signs.unsqueeze(-1)
     neighbor_pbc = None if neighbor_cell is None else pbc
 
-    neighbor_list(
-        positions=positions,
-        cutoff=nvidia_cutoff,
-        cell=neighbor_cell,
-        pbc=neighbor_pbc,
-        batch_idx=batch.int(),
-        method=f"batch_{method}",
-        neighbor_matrix=neighbor_matrix,
-        neighbor_matrix_shifts=neighbor_matrix_shifts,
-        num_neighbors=num_neighbors,
-        half_fill=False,
-    )
+    while True:
+        neighbor_matrix = torch.full(
+            (total_atoms, buffer_max_neigh),
+            total_atoms,
+            dtype=torch.int32,
+            device=device,
+        )
+        neighbor_matrix_shifts = torch.zeros(
+            (total_atoms, buffer_max_neigh, 3),
+            dtype=torch.int32,
+            device=device,
+        )
+        num_neighbors = torch.zeros(total_atoms, dtype=torch.int32, device=device)
+        neighbor_list(
+            positions=positions,
+            cutoff=nvidia_cutoff,
+            cell=neighbor_cell,
+            pbc=neighbor_pbc,
+            batch_idx=batch.int(),
+            method=f"batch_{method}",
+            neighbor_matrix=neighbor_matrix,
+            neighbor_matrix_shifts=neighbor_matrix_shifts,
+            num_neighbors=num_neighbors,
+            half_fill=False,
+        )
+        if not torch.any(num_neighbors > buffer_max_neigh):
+            break
+        buffer_max_neigh = int(num_neighbors.max())
 
     # Conversion from neighbor matrix to edge list
     atom_indices = torch.arange(total_atoms, device=device).unsqueeze(1)
