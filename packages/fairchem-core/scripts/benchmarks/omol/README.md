@@ -10,11 +10,13 @@ MD speed in ns/day at a 1 fs timestep.
 
 The timing runs used one NVIDIA H200 per model. The initial force evaluation
 and 200 warm-up steps are excluded. Each result is the mean of the following
-100 steps, with CUDA synchronized around every measured step. UMA-S uses Nitro
-(its hollow marker is turbo in `fairchem-core==2.22.0`), UMA-M uses multigpu
-mode (formerly turbo), MACE and SevenNet use CuEq, OrbMol-v2 uses its compile
-option, and DPA4 uses its H200-frozen AOTInductor archive with level-2 Triton
-kernels.
+100 steps, with CUDA synchronized around every measured step. UMA-S uses UMA
+Nitro with `inference_settings="md"` (its hollow marker is turbo in
+`fairchem-core==2.22.0`); both UMA-S points use the force MAE measured with
+md_multigpu, since UMA Nitro serves one fixed system at a time. UMA-M uses
+md_multigpu mode (formerly multigpu and turbo), MACE and SevenNet use CuEq,
+OrbMol-v2 uses its compile option, and DPA4 uses its H200-frozen AOTInductor
+archive with level-2 Triton kernels.
 
 MACE-MH-1 only supports neutral singlets, so its accuracy point uses 1,071,880
 structures (39.4% of the validation set). SevenNet-Omni was trained without
@@ -44,8 +46,8 @@ Run one timing case with:
 python benchmarks/omol/speed.py uma_s results/uma_s_speed.json
 ```
 
-(where you can swap out `uma_s` for other models as well; `uma_s_multigpu` times
-UMA-S in multigpu mode)
+(where you can swap out `uma_s` for other models as well; `uma_s` times UMA-S in
+md mode and `uma_s_multigpu` in md_multigpu mode)
 
 For DPA4 timings, freeze each `.pt` checkpoint to the expected `.pt2` filename
 on the target GPU with `DP_TRITON_INFER=2 dp --pt freeze` first.
@@ -81,3 +83,12 @@ Currently, PET requires the corrected nvalchemi neighbor capacity
 `ceil(max(128, cutoff**3))`, without a factor of `len(system)`. MACE-POLAR-1-M
 requires the nonperiodic reciprocal-grid fix that skips construction of an
 unused k-grid when all periodic-boundary flags are false.
+
+## Regenerating the figure
+
+[`plot.py`](plot.py) draws the figure from the numbers it lists. After rerunning
+`speed.py` or `force_mae.py`, update those numbers and run:
+
+```bash
+python packages/fairchem-core/scripts/benchmarks/omol/plot.py
+```

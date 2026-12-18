@@ -324,7 +324,9 @@ if __name__ == "__main__":
     k = float(args.k)
     fmax = float(args.fmax)
 
-    predictor = pretrained_mlip.get_predict_unit(args.checkpoint)
+    predictor = pretrained_mlip.get_predict_unit(
+        args.checkpoint, inference_settings="single_point"
+    )
     calc = FAIRChemCalculator(predictor, task_name="oc20")
 
     model_id = checkpoint_path.split("/")[-1].split(".")[0]

@@ -371,7 +371,9 @@ def test_e2e_finetuning_bulks(reg_task, type):
         )
         assert os.path.exists(checkpoint_path)
         # try loading this checkpoint and run inference
-        predictor = load_predict_unit(checkpoint_path)
+        predictor = load_predict_unit(
+            checkpoint_path, inference_settings="single_point"
+        )
         calc = FAIRChemCalculator(predictor, task_name="omat")
         if type == "bulk":
             atoms = bulk("Fe")

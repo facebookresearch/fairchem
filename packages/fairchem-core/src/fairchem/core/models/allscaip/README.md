@@ -43,7 +43,9 @@ from ase.md.langevin import Langevin
 from fairchem.core import FAIRChemCalculator
 
 calc = FAIRChemCalculator.from_model_checkpoint(
-    "allscaip-md-conserving-all-omol", task_name="omol"
+    "allscaip-md-conserving-all-omol",
+    task_name="omol",
+    inference_settings="single_point",
 )
 
 atoms = molecule("H2O")
@@ -72,9 +74,11 @@ AllScAIP pads inputs to a fixed `max_atoms` size to enable `torch.compile`. The 
 from fairchem.core import FAIRChemCalculator
 from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
 
-# Without compile (default): works for any system size
+# Without compile (single_point): works for any system size
 calc = FAIRChemCalculator.from_model_checkpoint(
-    "allscaip-md-conserving-all-omol", task_name="omol"
+    "allscaip-md-conserving-all-omol",
+    task_name="omol",
+    inference_settings="single_point",
 )
 
 # With compile: requires max_atoms, best for fixed-size MD simulations

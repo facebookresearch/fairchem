@@ -55,7 +55,12 @@ from fairchem.core.components.batch_server import (
 )
 from fairchem.core.datasets.atomic_data import AtomicData
 from fairchem.core.launchers.cluster.ray_cluster import find_free_port
-from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
+from fairchem.core.units.mlip_unit.api.inference import (
+    InferenceSettings,
+    UMANitroNotSupportedError,
+    guess_inference_settings,
+    inference_settings_help,
+)
 from fairchem.core.units.mlip_unit.predict import BatchServerPredictUnit
 from tests.conftest import sweep_model, uma_models
 
@@ -138,9 +143,10 @@ def test_batch_config_rejects_max_concurrent_batches():
 
 
 def test_model_spec_default_preset_has_canonical_identity():
-    # The server batches requests from different systems: the default is batch.
+    # The server batches requests from different systems: the default is
+    # single_point.
     implicit = ModelSpec("x")
-    explicit = ModelSpec("x", "batch")
+    explicit = ModelSpec("x", "single_point")
 
     assert implicit.inference_settings == explicit.inference_settings
     assert implicit.model_id == explicit.model_id
@@ -187,7 +193,7 @@ def test_model_spec_identity_covers_settings_and_canonicalizes_sets():
 
 
 def test_model_spec_rejects_unknown_preset_at_construction():
-    with pytest.raises(AssertionError, match="inference setting name"):
+    with pytest.raises(ValueError, match="Unknown inference_settings 'nonsense'"):
         ModelSpec(checkpoint="x", inference_settings="nonsense")
 
 
@@ -618,6 +624,64 @@ def test_check_predict_unit_device_rejects_cuda_without_gpu_allocation():
 
     with pytest.raises(ValueError, match="will not see a CUDA device"):
         batch_server._check_predict_unit_device(unit, 0)
+
+
+@pytest.mark.parametrize("mode", ["md", "md_high_precision"])
+def test_check_predict_unit_batchable_rejects_uma_nitro(mode):
+    """
+    UMA Nitro serves one system per call, and a replica cannot deserialize its
+    predictor: refuse it with the modes to choose from.
+    """
+    unit = SimpleNamespace(
+        device="cuda:0", inference_settings=guess_inference_settings(mode)
+    )
+
+    with pytest.raises(UMANitroNotSupportedError) as error:
+        batch_server._check_predict_unit_batchable(unit)
+    message = str(error.value)
+    assert message.startswith(
+        f"Cannot run with inference_settings={mode!r}: UMA Nitro serves one "
+        "system per call"
+    )
+    assert message.endswith(inference_settings_help())
+
+
+@pytest.mark.parametrize("mode", ["single_point", "single_point_fp64", "md_multigpu"])
+def test_check_predict_unit_batchable_accepts_other_modes(mode):
+    unit = SimpleNamespace(inference_settings=guess_inference_settings(mode))
+
+    batch_server._check_predict_unit_batchable(unit)
+
+
+def test_check_predict_unit_batchable_accepts_units_without_settings():
+    batch_server._check_predict_unit_batchable(SimpleNamespace(device="cpu"))
+
+
+def test_setup_batch_predict_server_rejects_uma_nitro_before_ray(monkeypatch):
+    monkeypatch.setattr(
+        batch_server,
+        "_init_ray_and_serve",
+        lambda *args, **kwargs: pytest.fail("started Ray for a UMA Nitro unit"),
+    )
+    unit = SimpleNamespace(
+        device="cuda:0", inference_settings=guess_inference_settings("md")
+    )
+
+    with pytest.raises(UMANitroNotSupportedError):
+        setup_batch_predict_server(unit)
+
+
+def test_update_served_predict_unit_rejects_uma_nitro(monkeypatch):
+    monkeypatch.setitem(batch_server._DEPLOYED_APPS, "nitro", SimpleNamespace())
+    monkeypatch.setattr(
+        batch_server.ray,
+        "put",
+        lambda *args, **kwargs: pytest.fail("put a UMA Nitro unit in the store"),
+    )
+    unit = SimpleNamespace(inference_settings=guess_inference_settings("md"))
+
+    with pytest.raises(UMANitroNotSupportedError):
+        batch_server.update_served_predict_unit("nitro", unit)
 
 
 @pytest.mark.parametrize(

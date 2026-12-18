@@ -34,6 +34,11 @@ Create custom datasets from ASE databases, CIF files, trajectories, and other fo
 Fine-tune pretrained UMA models on your own datasets for improved accuracy.
 :::
 
+:::{card} Fine-tunes on UMA Nitro
+:link: ./nitro_fine_tunes.md
+Verify your fine-tune of uma-s-1p2p1 with the regression suite, then run it with UMA Nitro.
+:::
+
 :::{card} Training
 :link: training
 Train models from scratch using the FAIRChem training framework.

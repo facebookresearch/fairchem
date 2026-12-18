@@ -31,12 +31,14 @@ from regression_suite.evaluation.comparison import (
     summarize_run,
 )
 from regression_suite.evaluation.decision import (
+    calibration_summaries,
     decision_channels,
     limiting_check,
     qualify_suite,
     report_channels,
     tier_status,
     tightest_tier,
+    worst_statistics,
 )
 from regression_suite.evaluation.identity import (
     suite_expectation,
@@ -107,13 +109,14 @@ def _execution_environment_rows(
             baseline_suite["reference"]["execution_environment"],
         )
         for profile, _tier in PROFILE_TIERS:
-            add(
-                "baseline",
-                "calibration",
-                profile,
-                suite,
-                baseline_suite["profiles"][profile]["execution_environment"],
-            )
+            for run in calibration_summaries(baseline_suite, profile):
+                add(
+                    "baseline",
+                    "calibration",
+                    profile,
+                    suite,
+                    run["execution_environment"],
+                )
             add(
                 "baseline",
                 "verification",
@@ -211,8 +214,11 @@ def _channels(
             "statistics": (
                 None if candidate is None else dict(candidate[statistics_key])
             ),
+            # Each tier's limits scale its worst calibration run.
             "calibration": {
-                tier: dict(baseline["profiles"][profile][statistics_key])
+                tier: worst_statistics(
+                    calibration_summaries(baseline, profile), statistics_key
+                )
                 for profile, tier in PROFILE_TIERS
             },
             "limits": (
@@ -616,7 +622,9 @@ def build_candidate_report(
                 suite=suite,
                 profile=profile,
                 baseline=baseline,
-                expectation=suite_expectation(suite, config),
+                expectation=suite_expectation(
+                    suite, config, baseline.get("map_tasks_to")
+                ),
                 role=role,
             )
             candidate_runs.append((suite, summary["identity"]))

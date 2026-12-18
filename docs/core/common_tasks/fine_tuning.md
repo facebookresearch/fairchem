@@ -54,6 +54,10 @@ os.chdir(repo_root)
 ! python src/fairchem/core/scripts/create_uma_finetune_dataset.py --train-dir docs/core/common_tasks/finetune_assets/train/ --val-dir docs/core/common_tasks/finetune_assets/val --output-dir /tmp/bulk --uma-task=omat --regression-task e
 ```
 
+:::{tip}
+UMA Nitro runs a fine-tune only when it starts from `uma-s-1p2p1`. To run your fine-tuned model with Nitro, add `--base-model uma-s-1p2p1` to this command, then follow [Run your own fine-tune with UMA Nitro](./nitro_fine_tunes.md).
+:::
+
 :::{warning}
 **Task Selection:** The `uma-task` can be one of: `omol`, `odac`, `oc20`, `oc22`, `oc25`, `omat`, `omc`. While UMA was trained in a multi-task fashion, we ONLY support fine-tuning on a single UMA task at a time. Multi-task training can become very complicated! Feel free to contact us on GitHub if you have a special use-case for multi-task fine-tuning, or refer to the training configs in `/training_release` to mimic the original UMA training configs.
 :::
@@ -196,6 +200,12 @@ You must use the same task that you used for fine-tuning!
 from fairchem.core.units.mlip_unit import load_predict_unit
 from fairchem.core import FAIRChemCalculator
 
-predictor = load_predict_unit("/tmp/finetune_dir/some_id/checkpoints/final/inference_ckpt.pt")
+predictor = load_predict_unit(
+    "/tmp/finetune_dir/some_id/checkpoints/final/inference_ckpt.pt",
+    inference_settings="single_point",
+)
 calc = FAIRChemCalculator(predictor, task_name="omat")
 ```
+
+To run MD on a fine-tune of `uma-s-1p2p1` with UMA Nitro, follow
+[Run your own fine-tune with UMA Nitro](./nitro_fine_tunes.md).

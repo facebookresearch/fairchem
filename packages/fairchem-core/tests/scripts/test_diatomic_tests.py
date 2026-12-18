@@ -70,7 +70,7 @@ def test_diatomic_cli_selects_loader_and_writes_results(tmp_path, monkeypatch, t
     monkeypatch.setattr(diatomic, "combined_plot", Mock())
     diatomic.main()
     loader.assert_called_once_with(
-        "model", inference_settings="high-precision", device="cuda"
+        "model", inference_settings="single_point", device="cuda"
     )
     with (path / "results.pkl").open("rb") as file:
         results = pickle.load(file)

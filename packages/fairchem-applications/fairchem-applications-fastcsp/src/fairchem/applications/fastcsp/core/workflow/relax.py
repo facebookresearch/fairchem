@@ -89,11 +89,15 @@ def create_calculator(relax_config):
     """
     if CHECKPOINTS[relax_config["calculator"]]["checkpoint"] is not None:
         predictor = mlip_unit.load_predict_unit(
-            CHECKPOINTS[relax_config["calculator"]]["checkpoint"], device="cuda"
+            CHECKPOINTS[relax_config["calculator"]]["checkpoint"],
+            inference_settings="single_point",
+            device="cuda",
         )
     else:
         predictor = pretrained_mlip.get_predict_unit(
-            CHECKPOINTS[relax_config["calculator"]]["model"], device="cuda"
+            CHECKPOINTS[relax_config["calculator"]]["model"],
+            inference_settings="single_point",
+            device="cuda",
         )
     calc = FAIRChemCalculator(
         predictor,
