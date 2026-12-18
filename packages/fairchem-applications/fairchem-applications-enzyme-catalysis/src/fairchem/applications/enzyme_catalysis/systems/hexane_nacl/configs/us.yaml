@@ -1,0 +1,101 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Figure 1F eSEN-OMol: one of the 34 verified publication windows.
+# Use the physical 53.246 Å, 691-hexane topology and this window's prepared
+# starting state. The archive's 43.625 Å example is not that state.
+description: Figure 1F eSEN-OMol NaCl umbrella in the fixed-volume hexane box
+name: hexane-nacl-us-${window}
+output: ./results
+cluster: false
+workers: 1
+reus: false
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+mole_input_path: ???
+traj_input_path: ???
+# Select a window by its Na–Cl restraint center (e.g. r2p50 or r20p00).
+window: r2p50
+# [center in Å, harmonic spring in kJ mol^-1 Å^-2].
+publication_windows:
+  r2p50: [2.50, 200.0]
+  r2p75: [2.75, 200.0]
+  r3p00: [3.00, 200.0]
+  r3p25: [3.25, 200.0]
+  r3p50: [3.50, 200.0]
+  r3p75: [3.75, 200.0]
+  r4p00: [4.00, 200.0]
+  r4p25: [4.25, 200.0]
+  r4p50: [4.50, 200.0]
+  r4p75: [4.75, 200.0]
+  r5p00: [5.00, 200.0]
+  r5p25: [5.25, 200.0]
+  r5p50: [5.50, 200.0]
+  r5p75: [5.75, 200.0]
+  r6p00: [6.00, 200.0]
+  r6p50: [6.50, 50.0]
+  r7p00: [7.00, 50.0]
+  r7p50: [7.50, 50.0]
+  r8p00: [8.00, 50.0]
+  r8p50: [8.50, 50.0]
+  r9p00: [9.00, 50.0]
+  r9p50: [9.50, 50.0]
+  r10p00: [10.00, 50.0]
+  r10p50: [10.50, 50.0]
+  r11p00: [11.00, 15.0]
+  r12p00: [12.00, 15.0]
+  r13p00: [13.00, 15.0]
+  r14p00: [14.00, 15.0]
+  r15p00: [15.00, 15.0]
+  r16p00: [16.00, 15.0]
+  r17p00: [17.00, 15.0]
+  r18p00: [18.00, 15.0]
+  r19p00: [19.00, 15.0]
+  r20p00: [20.00, 15.0]
+UMB_LOC_K: ${publication_windows.${window}}
+temperature_K: 300
+time_step: 0.5
+plumed_setup:
+  - 'd: DISTANCE ATOMS=1,2'
+  - 'r: COMBINE ARG=d COEFFICIENTS=10 PERIODIC=NO'
+  - 'res: RESTRAINT ARG=r AT=${UMB_LOC_K[0]} KAPPA=${UMB_LOC_K[1]}'
+  - 'PRINT ARG=r,res.* FILE=OUTPUT_DIR/COLVAR STRIDE=10'
+  - 'FLUSH STRIDE=100'
+plumed:
+  _target_: ase.calculators.plumed.Plumed
+  _partial_: true
+  input: ${plumed_setup}
+  timestep:
+    _target_: operator.mul
+    _args_: ['${time_step}', '${get_const:ase.units,fs}']
+  kT:
+    _target_: operator.mul
+    _args_: ['${temperature_K}', '${get_const:ase.units,kB}']
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_plumed
+  _partial_: true
+  input_struct_path: ${traj_input_path}
+  reference_pdb_path: ${mole_input_path}
+  starting_traj_index: -1
+  plumed: ${plumed}
+  steps: 300000  # Final 150 ps continuation; not the parent trajectory.
+  label: ${name}
+  print_interval: 500
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  spin: 1
+  charge: 0
+  traj_interval: 500
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_: ['${time_step}', '${get_const:ase.units,fs}']
+    temperature_K: ${temperature_K}
+    friction:
+      _target_: operator.truediv
+      _args_: [0.001, '${get_const:ase.units,fs}']

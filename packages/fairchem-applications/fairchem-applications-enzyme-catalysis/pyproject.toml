@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs", "hatch-fancy-pypi-readme>=24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fairchem-applications-enzyme-catalysis"
+dynamic = ["version", "readme"]
+description = "Prepared-input enzyme simulations with FAIRChem, ASE and PLUMED"
+requires-python = ">=3.11, <3.15"
+license = {text = "MIT License"}
+dependencies = ["fairchem-core", "ase>=3.26", "numpy", "hydra-core", "omegaconf"]
+
+[project.optional-dependencies]
+cluster = ["fairchem-core[ray]", "submitit"]
+plumed = ["plumed"]
+openmm = ["openmm>=8.5.2"]
+dev = ["pytest", "hatchling", "hatch-vcs", "hatch-fancy-pypi-readme>=24"]
+
+[project.scripts]
+run-sim = "fairchem.applications.enzyme_catalysis.cli.run_sim:cli"
+
+[project.urls]
+repository = "https://github.com/facebookresearch/fairchem"
+paper = "https://arxiv.org/abs/2609.09293"
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+root = "../../../"
+git_describe_command = "git describe --tags --match fairchem_applications_enzyme_catalysis-*"
+fallback_version = "0.0.0"
+
+[tool.hatch.build]
+directory = "../../../dist-applications-enzyme-catalysis"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["README.md", "src/fairchem/applications/enzyme_catalysis", "tests"]
+
+[tool.hatch.build.targets.wheel]
+sources = ["src"]
+only-include = ["src/fairchem/applications/enzyme_catalysis"]
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+fragments = [{path = "src/fairchem/applications/enzyme_catalysis/README.md"}]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

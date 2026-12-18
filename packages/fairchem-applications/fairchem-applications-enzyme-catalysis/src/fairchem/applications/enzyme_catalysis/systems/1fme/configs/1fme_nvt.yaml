@@ -1,0 +1,53 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Starting draft: see ../README.md for recipe status and required prepared inputs.
+output: ./results
+name: 1fme-nvt
+cluster: false
+workers: 1
+# Set this to your minimized 1FME coordinates.
+traj_input_path: ???
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_dynamics
+  _partial_: true
+  label: fsd_ey_1fme_nvt
+  input_struct_path: ${traj_input_path}
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  steps: 2000000
+  spin: 1
+  charge: 0
+  traj_interval: 1000
+  log_interval: 1000
+  print_interval: 1000
+  cell:
+  - 48.282258782563034
+  - 48.282258782563034
+  - 48.282258782563034
+  pbc: true
+  initialize_velocities:
+    _target_: ase.md.velocitydistribution.MaxwellBoltzmannDistribution
+    _partial_: true
+    temperature_K: 300
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - 1.0
+      - ${get_const:ase.units,fs}
+    temperature_K: 300
+    friction:
+      _target_: operator.truediv
+      _args_:
+      - 0.01
+      - ${get_const:ase.units,fs}
+  reference_pdb_path: ${data_root}/1FME/starting_structures/reference_1fme.pdb
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false

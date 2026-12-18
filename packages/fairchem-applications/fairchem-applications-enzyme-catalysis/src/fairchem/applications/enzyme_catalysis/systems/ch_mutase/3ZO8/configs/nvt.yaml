@@ -1,0 +1,50 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Starting draft: see ../../README.md for recipe status and required prepared inputs.
+output: ./results
+name: ch_mutase-cm_nvt_equil
+cluster: false
+workers: 1
+mole_input_path: ${data_root}/ch_mutase/3ZO8/starting_structures/reference_ch_mutase_3zo8.pdb
+# Set this to your minimized enzyme coordinates.
+traj_input_path: ???
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_dynamics
+  _partial_: true
+  label: 3ZO8_nvt_300K
+  input_struct_path: ${traj_input_path}
+  reference_pdb_path: ${mole_input_path}
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  steps: 100000
+  spin: 1
+  charge: 0
+  traj_interval: 1000
+  log_interval: 1000
+  starting_traj_index: -1
+  cell:
+  - 76.342
+  - 76.342
+  - 76.342
+  pbc: true
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - 1.0
+      - ${get_const:ase.units,fs}
+    temperature_K: 300
+    friction:
+      _target_: operator.truediv
+      _args_:
+      - 0.001
+      - ${get_const:ase.units,fs}
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false

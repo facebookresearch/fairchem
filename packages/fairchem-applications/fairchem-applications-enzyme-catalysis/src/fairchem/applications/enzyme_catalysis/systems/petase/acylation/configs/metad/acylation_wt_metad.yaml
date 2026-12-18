@@ -1,0 +1,85 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Starting draft: see ../../../README.md for recipe status and required prepared inputs.
+mole_input_path: ${data_root}/petase/acylation/starting_structures/reference_petase_acylation.pdb
+# Default: the archived single starting frame. Override with your local
+# trajectory and set function.starting_traj_index to the intended frame.
+traj_input_path: ${data_root}/petase/acylation/starting_structures/wt_metad_starting_frame.traj
+temperature_K: 310
+time_step: 0.5
+barrier: 100
+pace: 500
+height: 4.0
+lower_wall: -11.0
+upper_wall: 2.2
+biasfactor: 20
+plumed_setup:
+- 'd_HG1_O16: DISTANCE ATOMS=1912,3848'
+- 'd_OG_HG1:  DISTANCE ATOMS=1911,1912'
+- 'd_OG_C30:  DISTANCE ATOMS=1911,3862'
+- 'd_C30_O16: DISTANCE ATOMS=3862,3848'
+- 'cv3: ANGLE ATOMS=1912,3848,3833'
+- 'cv1: COMBINE ARG=d_HG1_O16,d_OG_HG1 COEFFICIENTS=10,-10 PERIODIC=NO'
+- 'cv2: COMBINE ARG=d_OG_C30,d_C30_O16 COEFFICIENTS=10,-10 PERIODIC=NO'
+- 'rc: CUSTOM ARG=cv1,cv2,cv3 VAR=x,y,z FUNC=4.18-2.32*x-2.59*y-0.0119*z PERIODIC=NO'
+- 'rc_lower: LOWER_WALLS ARG=rc AT=${lower_wall} KAPPA=200.0 EXP=2'
+- 'rc_upper: UPPER_WALLS ARG=rc AT=${upper_wall} KAPPA=200.0 EXP=2'
+- 'metad: METAD ARG=rc PACE=500 HEIGHT=${height} SIGMA=0.2 BIASFACTOR=${biasfactor}
+  TEMP=${temperature_K} GRID_MIN=-13 GRID_MAX=3 GRID_BIN=1000 FILE=OUTPUT_DIR/HILLS'
+- PRINT ARG=d_HG1_O16,d_OG_HG1,d_OG_C30,d_C30_O16,cv3,cv1,cv2,rc,rc_lower.*,rc_upper.*,metad.*
+  FILE=OUTPUT_DIR/COLVAR STRIDE=10
+- FLUSH STRIDE=100
+output: ./results
+name: petase-acylation_wt_metad
+cluster: false
+workers: 1
+plumed:
+  _target_: ase.calculators.plumed.Plumed
+  _partial_: true
+  input: ${plumed_setup}
+  timestep:
+    _target_: operator.mul
+    _args_:
+    - ${time_step}
+    - ${get_const:ase.units,fs}
+  kT:
+    _target_: operator.mul
+    _args_:
+    - ${temperature_K}
+    - ${get_const:ase.units,kB}
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_plumed
+  _partial_: true
+  input_struct_path: ${traj_input_path}
+  # The release seed contains source frame 198 at its sole packaged index.
+  starting_traj_index: 0
+  plumed: ${plumed}
+  steps: 5000000
+  label: ${name}
+  model_name: esen-sm-conserving-all-omol
+  traj_interval: 250
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - ${time_step}
+      - ${get_const:ase.units,fs}
+    temperature_K: ${temperature_K}
+    friction:
+      _target_: operator.truediv
+      _args_:
+      - 0.001
+      - ${get_const:ase.units,fs}
+  task_name: omol
+  spin: 1
+  charge: 0
+  reference_pdb_path: ${mole_input_path}
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false
