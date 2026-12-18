@@ -1,0 +1,25 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Protocol: https://arxiv.org/html/2609.09293v2, Appendix A.3.1 / Figure 1B.
+# No cluster extraction, capping, geometry minimization, DFT, or parity analysis.
+output: ./results
+name: cm-cluster-single-point
+cluster: false
+workers: 1
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+cluster_file: ???
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_single_point
+  _partial_: true
+  input_struct_path: ${data_root}/${cluster_file}
+  index: ':'
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  charge: 1
+  spin: 1
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+reus: false

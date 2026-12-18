@@ -57,6 +57,7 @@ applications = [
     "fairchem-applications-cattsunami",
     "fairchem-applications-fastcsp",
     "fairchem-applications-ocx",
+    "fairchem-applications-enzyme-catalysis",
 ]
 demo = [
     "fairchem-demo-ocpapi",
@@ -86,5 +87,6 @@ fairchem-applications-adsorbml = { workspace = true }
 fairchem-applications-cattsunami = { workspace = true }
 fairchem-applications-fastcsp = { workspace = true }
 fairchem-applications-ocx = { workspace = true }
+fairchem-applications-enzyme-catalysis = { workspace = true }
 fairchem-demo-ocpapi = { workspace = true }
 fairchem-lammps = { workspace = true }

@@ -1,0 +1,79 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Starting draft: see ../../README.md for recipe status and required prepared inputs.
+mole_input_path: ${data_root}/ch_mutase/solvent/starting_structures/reference_ch_mutase_solvent.pdb
+temperature_K: 300
+time_step: 0.5
+barrier: 300
+pace: 500
+dmin: 0.28
+plumed_setup:
+- MOLINFO STRUCTURE=${mole_input_path}
+- 'd1: DISTANCE ATOMS=1,13'
+- 'd2: DISTANCE ATOMS=9,8'
+- 'dd: COMBINE ARG=d1,d2 COEFFICIENTS=1,-1 PERIODIC=NO'
+- 'dmin: CUSTOM ARG=d1,d2 FUNC=0.5*(x+y-sqrt((x-y)^2+1e-6)) PERIODIC=NO'
+- UPPER_WALLS ARG=dmin AT=${dmin} KAPPA=100000.0 EXP=2 LABEL=uwall_dmin
+- UPPER_WALLS ARG=dd AT=0.27 KAPPA=1000.0 EXP=2 LABEL=dd_over
+- LOWER_WALLS ARG=dd AT=-0.27 KAPPA=1000.0 EXP=2 LABEL=dd_under
+- 'dd_exc: CUSTOM ARG=dd FUNC=step(x-0.25)+step(-x-0.25) PERIODIC=NO'
+- 'opes: OPES_METAD ARG=dd PACE=${pace} ADAPTIVE_SIGMA_STRIDE=1000 BARRIER=${barrier}
+  TEMP=300.0 FILE=OUTPUT_DIR/Kernels_opes.dat STATE_WSTRIDE=500 STORE_STATES STATE_WFILE=OUTPUT_DIR/STATE'
+- PRINT ARG=d1,d2,dd,dd_over.*,dd_under.*,uwall_dmin.*,dd_exc,opes.* FILE=OUTPUT_DIR/COLVAR
+  STRIDE=10
+- FLUSH STRIDE=100
+output: ./results
+name: ch_mutase-solution_opes
+cluster: false
+workers: 1
+plumed:
+  _target_: ase.calculators.plumed.Plumed
+  _partial_: true
+  input: ${plumed_setup}
+  timestep:
+    _target_: operator.mul
+    _args_:
+    - ${time_step}
+    - ${get_const:ase.units,fs}
+  kT:
+    _target_: operator.mul
+    _args_:
+    - ${temperature_K}
+    - ${get_const:ase.units,kB}
+# Default: the archived single starting frame. Override with your local
+# trajectory and set function.starting_traj_index to the intended frame.
+traj_input_path: ${data_root}/ch_mutase/solvent/starting_structures/opes_starting_frame.traj
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_plumed
+  _partial_: true
+  input_struct_path: ${traj_input_path}
+  starting_traj_index: 0
+  plumed: ${plumed}
+  steps: 50000000
+  label: ${name}
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  spin: 1
+  charge: 0
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - ${time_step}
+      - ${get_const:ase.units,fs}
+    temperature_K: ${temperature_K}
+    friction:
+      _target_: operator.truediv
+      _args_:
+      - 0.001
+      - ${get_const:ase.units,fs}
+  reference_pdb_path: ${mole_input_path}
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false
