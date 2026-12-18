@@ -23,6 +23,6 @@ water/starting_structures/reference_512_water.pdb
 ```
 
 Use `run-sim --config-path <absolute-path-to-this-folder>/configs
---config-name water512_em` followed by the NVT template with its selected
-prepared input, or override `function.input_struct_path` to the exact EM output.
+--config-name water512_em` followed by `water512_nvt` with
+`traj_input_path` set to the local EM output.
 The input retains contiguous O/H/H ordering, full cell/PBC and topology.

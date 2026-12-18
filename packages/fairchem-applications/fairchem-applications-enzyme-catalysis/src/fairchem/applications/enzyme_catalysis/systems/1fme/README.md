@@ -23,4 +23,4 @@ Use `run-sim --config-path <absolute-path-to-this-folder>/configs
 
 The input uses deposited [1FME](https://www.rcsb.org/structure/1FME) model 4,
 the backbone-RMSD medoid of the 34 NMR conformers. To run NVT on your own EM
-output, set `function.input_struct_path` to that output explicitly.
+output, set `traj_input_path` to that output explicitly.

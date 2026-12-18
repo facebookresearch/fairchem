@@ -4,8 +4,9 @@
 # LICENSE file in the root directory of this source tree.
 
 # Figure 1F eSEN-OMol: one of the 34 verified publication windows.
-# Use the physical 53.246 Å, 691-hexane topology and this window's prepared
-# starting state. The archive's 43.625 Å example is not that state.
+# Use the physical 53.246 Å, 691-hexane topology and a prepared trajectory
+# in that box. One seed can initialize multiple windows; the archive's
+# 43.625 Å example is not compatible with this recipe.
 description: Figure 1F eSEN-OMol NaCl umbrella in the fixed-volume hexane box
 name: hexane-nacl-us-${window}
 output: ./results

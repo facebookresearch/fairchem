@@ -188,12 +188,13 @@ not fit a full protein. Normal campaign launch leaves `reus_role=null` and requi
 
 ## Preparation and metadynamics
 
-Both reactions supply EM, NVT, NPT, and well-tempered metadynamics YAMLs. Their
-prepared states are selected explicitly by the YAMLs. Set
-`function.input_struct_path` to a verified previous-stage output when chaining
-stages. Acylation MetaD selects NPT frame 198 and uses a 2.5 ns step cap;
-deacylation MetaD uses a 5 ns cap and Ser–C30 and water–C30 upper walls at
-0.35 nm with K=2000. See each YAML for its topology, CVs and integrator.
+Both reactions supply EM, NVT, NPT, and well-tempered metadynamics YAMLs.
+EM and MetaD select their prepared inputs from the archive. For NVT and NPT,
+set `traj_input_path` to a verified local output of the preceding stage.
+The packaged acylation MetaD seed is source NPT frame 198, packaged as frame 0.
+The recipe uses a 2.5 ns step cap. Deacylation MetaD uses a 5 ns cap and
+Ser–C30 and water–C30 upper walls at 0.35 nm with K=2000. See each YAML for
+its topology, CVs and integrator.
 
 ## Required local inputs
 

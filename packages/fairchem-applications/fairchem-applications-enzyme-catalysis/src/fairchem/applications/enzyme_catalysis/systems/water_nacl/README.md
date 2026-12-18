@@ -21,18 +21,20 @@ With the installed app and `config_dir` pointing to this `configs/` directory:
 
 ```bash
 run-sim --config-path "$config_dir" --config-name em
-run-sim --config-path "$config_dir" --config-name nvt function.input_struct_path="$em_output_pdb"
-run-sim --config-path "$config_dir" --config-name npt function.input_struct_path="$nvt_output_traj"
-run-sim --config-path "$config_dir" --config-name us window=r5p00 traj_input_path="$window_seed_traj"
+run-sim --config-path "$config_dir" --config-name nvt traj_input_path="$em_output_pdb"
+run-sim --config-path "$config_dir" --config-name npt traj_input_path="$nvt_output_traj"
+run-sim --config-path "$config_dir" --config-name us window=r5p00 traj_input_path="$prepared_seed_traj"
 ```
 
-The default prepared paths select the archived EM and NVT endpoints. The US
-recipe requires a local starting trajectory for the selected window; the
-archived `umbrella_starting_frame.traj` is the 5 Å example only. A US seed
-must carry positions, momenta, PBC, full cell and atom order; a PDB alone is
-insufficient. Keep outputs in a new
-local root; configs default to `./results`, `cluster: false`, `workers: 1`,
-`reus: false`. Cluster allocation is caller-owned through the app launcher.
+NVT and NPT require local EM and NVT outputs, respectively; those endpoints
+are not in the supplement. For US, pass a prepared trajectory with positions,
+momenta, PBC, full cell, and the correct atom order. You can reuse the same
+seed across windows and equilibrate each window under its own restraint. The
+archive provides `water_nacl/starting_structures/umbrella_starting_frame.traj`,
+prepared at 5 Å, as one such seed. A coordinate-only PDB is not sufficient.
+Keep outputs in a new local root. Configs default to `./results`,
+`cluster: false`, `workers: 1`, and `reus: false`. Cluster allocation is
+caller-owned through the app launcher.
 
 Source EM uses fmax=0.05 eV/Å; NVT is 100 ps / 1 fs Langevin, NPT is
 200 ps / 1 fs / 1 bar. **NPT changes the box**; use the prepared fixed-volume seed directly when
@@ -63,12 +65,14 @@ python -m fairchem.applications.enzyme_catalysis.systems.water_nacl.openmm.run_d
 
 For one umbrella, use `run-sim` with the corresponding YAML. Mandatory fields:
 `function.center` and, for AMOEBA/Drude, `function.seed`. The prepared PDB and
-serialized states in the archive correspond to the 5.0 Å window. Override the
-seed file when choosing a different prepared state. Model-specific seed
-preparation remains available via each source CLI's `prepare` command.
+serialized states in the archive were prepared at 5.0 Å. A common seed can
+be used for multiple windows with restrained equilibration before production.
+Override the seed file only if you want to use a different prepared state.
+Model-specific seed preparation remains available via each source CLI's
+`prepare` command.
 The adapter writes source outputs under `<run-root>/openmm/`, leaving the
 launcher's recorded config untouched. One source CUDA context is allowed
-(`workers=0/1`). Supply a center and seed for each window you run.
+(`workers=0/1`). Supply a center and any required random seed for each run.
 
 - JC: `amber14/tip3p.xml`, rigid/H-bond constraints, PME 10 Å cutoff,
   Ewald tolerance 5e-4, 2 fs LangevinMiddle, 300 K / 1 ps^-1. YAML explicitly

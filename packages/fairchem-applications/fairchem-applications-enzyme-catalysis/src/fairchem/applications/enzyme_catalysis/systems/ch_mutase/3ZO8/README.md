@@ -36,15 +36,16 @@ settings exactly.
 The enzyme MetaD and flooding recipes share the OPES starting frame.
 Set `traj_input_path` to a local minimized state for NVT, or a local NVT
 trajectory for NPT. Keep the cell, atom order, and momenta of the selected state.
-Cluster input filename remains mandatory via `cluster_file=<relative-path>`;
-provide the 343-atom capped-cluster frames with the specified composition and
-atom ordering.
+Cluster single points require a user-supplied file of 343-atom capped-cluster
+frames. Set `cluster_file` to its path relative to `data_root`. The smaller
+chorismate XYZs under the archive's `cluster_models/` are not inputs for this
+recipe.
 
 ```bash
 run-sim --config-path /absolute/path/to/ch_mutase/3ZO8/configs \
   --config-name enzyme_opes_metad
 run-sim --config-path /absolute/path/to/ch_mutase/3ZO8/configs \
-  --config-name cluster_single_points cluster_file=ch_mutase/3ZO8/clusters.traj
+  --config-name cluster_single_points cluster_file=local-inputs/chorismate_343atom_clusters.traj
 ```
 
 Set `FAIRCHEM_ENZYME_DATA_ROOT` to your prepared-input directory before launching.

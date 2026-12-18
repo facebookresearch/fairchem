@@ -15,23 +15,23 @@ Source configs retain **43.625 Å / 0.02 M** and the original known filename
 `FAIRCHEM_ENZYME_DATA_ROOT`. They use eSEN/task `omol`, Q=0,
 spin **multiplicity=1**, and the FAIRChem `multigpu` inference preset.
 EM fmax is 0.05 eV/Å; NVT is 100 ps / 1 fs at 300 K, NPT is
-200 ps / 1 fs at 1 bar. NVT uses the archived small-box EM output by default;
-NPT uses the archived small-box NVT endpoint.
-Preserve momenta, cell/PBC and atom order when overriding a trajectory seed.
+200 ps / 1 fs at 1 bar. Set `traj_input_path` to the local EM output for
+NVT and to the local NVT output for NPT. The supplement does not include
+these endpoints. Preserve momenta, cell/PBC and atom order in trajectory seeds.
 Defaults are local `./results`, `reus: false`, `cluster: false`, `workers: 1`.
 
 **Figure 1F used a different system:** one NaCl pair and **691 hexanes
 (13,822 physical atoms)** in a fixed **53.246 Å** periodic cube at 300 K
 (0.011 M). `us.yaml` contains the 34 verified eSEN-OMol windows.
 `window` selects one of the named entries (for example, `r2p50` for 2.50 Å).
-Supply the large-box physical PDB and the chosen window's parent trajectory
-(last frame) or a one-frame trajectory of that exact starting state. The
-historical window starting states are not included. Do not use the archived
-small-box seed for this recipe.
+Supply the large-box physical PDB and a prepared trajectory in the same box.
+The same trajectory can seed multiple windows; equilibrate each window under
+its own restraint before collecting samples. The recipe uses the last frame.
+Do not use the archived 43.625 Å small-box seed for this recipe.
 
 ```bash
 run-sim --config-path "$config_dir" --config-name us \
-  window=r2p50 traj_input_path="$window_start" mole_input_path="$big_box_pdb"
+  window=r2p50 traj_input_path="$prepared_big_box_traj" mole_input_path="$big_box_pdb"
 ```
 
 The eSEN settings were 300 K Langevin, friction 1 ps⁻¹, 0.5 fs timestep,

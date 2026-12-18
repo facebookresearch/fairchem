@@ -19,16 +19,16 @@ PETase REUS seed banks. Set `data_root` to the archive extraction root, not to
 an individual `starting_structures/` directory. Each system README lists its
 packaged and locally supplied inputs. Preserve atom ordering, topology, constraints,
 cell/PBC, momenta, and electronic state. A coordinate-only PDB is not a substitute
-for a trajectory seed that requires momenta. Default prepared states may be
-replaced with explicitly selected outputs of a preceding stage using
-`function.input_struct_path=...`; do not silently switch their physical lineage.
+for a trajectory seed that requires momenta. If the YAML defines
+`traj_input_path`, set it to the preceding stage's output. For recipes that
+point directly at a fixed input, override `function.input_struct_path` instead.
 
 With the package installed, use an absolute config directory:
 
 ```bash
 export FAIRCHEM_ENZYME_DATA_ROOT=/your/local/prepared-inputs
 run-sim --config-path /your/checkout/packages/fairchem-applications/fairchem-applications-enzyme-catalysis/src/fairchem/applications/enzyme_catalysis/systems/water/configs \
-  --config-name water512_nvt
+  --config-name water512_nvt traj_input_path=/absolute/path/to/water_em.traj
 ```
 
 Simulation/component configs default to `reus=false`, `cluster=false`,

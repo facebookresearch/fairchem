@@ -6,8 +6,8 @@
 # Stage inputs marked ??? must be supplied explicitly.
 description: NaCl water-box umbrella sampling (Na-Cl distance)
 mole_input_path: ${data_root}/water_nacl/starting_structures/reference_water_nacl.pdb
-# Supply the prepared starting state for the chosen window. The archived
-# umbrella_starting_frame.traj is the 5 Å example, not a bank of 16 seeds.
+# Supply a prepared trajectory; the same seed can initialize multiple windows.
+# The archive's umbrella_starting_frame.traj was prepared at 5 Å.
 traj_input_path: ???
 window: r5p00
 # [center in Å, total MD steps at 0.5 fs]; all windows use K=20 kJ/mol/Å².
