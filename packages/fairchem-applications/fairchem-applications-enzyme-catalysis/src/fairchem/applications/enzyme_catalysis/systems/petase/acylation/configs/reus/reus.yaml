@@ -1,0 +1,580 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Original coordinator provenance:
+# Original worker provenance:
+# Seed indices below preserve the old effective worker mapping, including explicit
+# per-window overrides; the old ignored coordinator fallback list is not used.
+reus: true
+reus_role: null
+cluster: true
+output: ./results
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+campaign_id: ???
+worker_id: 0
+temperature_K: 310
+time_step: 0.5
+base_seed: 20260828
+label: petase-wt-acylation-reus-v2-async
+simulation_output_path: ${campaign.run_root}
+campaign:
+  system: petase
+  worker_count: ???
+  run_root: ${output}/petase/results/${campaign_id}
+coordinator:
+  ranks_per_worker: 1
+  function:
+    _target_: fairchem.applications.enzyme_catalysis.common.reus.reus_coordinator.run_reus_coordinator
+    _partial_: true
+    window_registry:
+      version: 36
+      windows:
+      - id: 0
+        center: -10.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 0
+      - id: 1
+        center: -9.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 1
+      - id: 2
+        center: -9.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 2
+      - id: 3
+        center: -8.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 3
+      - id: 4
+        center: -8.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 4
+      - id: 5
+        center: -7.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 5
+      - id: 6
+        center: -7.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 6
+      - id: 7
+        center: -6.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 7
+      - id: 8
+        center: -6.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 8
+      - id: 9
+        center: -5.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 9
+      - id: 10
+        center: -5.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 10
+      - id: 11
+        center: -4.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 11
+      - id: 12
+        center: -4.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 12
+      - id: 13
+        center: -3.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 13
+      - id: 14
+        center: -3.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 14
+      - id: 15
+        center: -2.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 15
+      - id: 16
+        center: -2.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 16
+      - id: 17
+        center: -1.75
+        kappa: 20.0
+        active_from: 0
+        seed_index: 17
+      - id: 18
+        center: -1.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 18
+      - id: 19
+        center: -1.25
+        kappa: 20.0
+        active_from: 0
+        seed_index: 19
+      - id: 20
+        center: -1.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 20
+      - id: 21
+        center: -0.75
+        kappa: 20.0
+        active_from: 0
+        seed_index: 21
+      - id: 22
+        center: -0.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 22
+      - id: 23
+        center: -0.25
+        kappa: 20.0
+        active_from: 0
+        seed_index: 23
+      - id: 24
+        center: 0.0
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 1200
+        seed_index: 24
+      - id: 25
+        center: 0.25
+        kappa: 20.0
+        active_from: 0
+        seed_index: 25
+      - id: 26
+        center: 0.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 26
+      - id: 27
+        center: 0.75
+        kappa: 20.0
+        active_from: 0
+        seed_index: 27
+      - id: 28
+        center: 1.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 28
+      - id: 29
+        center: 1.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 29
+      - id: 30
+        center: 2.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 30
+      - id: 31
+        center: 2.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 31
+      - id: 32
+        center: 3.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 32
+      - id: 33
+        center: 3.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 33
+      - id: 34
+        center: 4.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 34
+      - id: 35
+        center: 4.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 35
+      - id: 36
+        center: 5.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 36
+      - id: 37
+        center: 5.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 37
+      - id: 38
+        center: 6.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 38
+      - id: 39
+        center: 6.5
+        kappa: 20.0
+        active_from: 0
+        seed_index: 39
+      - id: 40
+        center: 7.0
+        kappa: 20.0
+        active_from: 0
+        seed_index: 40
+      - id: 41
+        center: 7.5
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 41
+      - id: 42
+        center: 7.75
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 42
+      - id: 43
+        center: 8.0
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 43
+      - id: 44
+        center: 8.25
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 44
+      - id: 45
+        center: 8.5
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 45
+      - id: 46
+        center: 8.75
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 46
+      - id: 47
+        center: 9.0
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 47
+      - id: 48
+        center: 9.25
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 48
+      - id: 49
+        center: 9.5
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 49
+      - id: 50
+        center: 10.0
+        kappa: 20.0
+        active_from: 0
+        inactive_from: 426
+        seed_index: 50
+      - id: 51
+        center: 7.0
+        kappa: 100.0
+        active_from: 426
+        seed_index: 51
+      - id: 52
+        center: 7.25
+        kappa: 100.0
+        active_from: 426
+        seed_index: 52
+      - id: 53
+        center: 7.375
+        kappa: 100.0
+        active_from: 426
+        seed_index: 53
+      - id: 54
+        center: 7.5
+        kappa: 100.0
+        active_from: 426
+        seed_index: 54
+      - id: 55
+        center: 7.625
+        kappa: 100.0
+        active_from: 426
+        seed_index: 55
+      - id: 56
+        center: 7.75
+        kappa: 100.0
+        active_from: 426
+        seed_index: 56
+      - id: 57
+        center: 7.875
+        kappa: 100.0
+        active_from: 426
+        seed_index: 57
+      - id: 58
+        center: 8.0
+        kappa: 100.0
+        active_from: 426
+        seed_index: 58
+      - id: 59
+        center: 8.125
+        kappa: 100.0
+        active_from: 426
+        seed_index: 59
+      - id: 60
+        center: 8.25
+        kappa: 100.0
+        active_from: 426
+        seed_index: 60
+      - id: 61
+        center: 8.5
+        kappa: 100.0
+        active_from: 426
+        seed_index: 61
+      - id: 62
+        center: 8.75
+        kappa: 100.0
+        active_from: 426
+        seed_index: 62
+      - id: 63
+        center: 9.0
+        kappa: 100.0
+        active_from: 426
+        seed_index: 63
+      - id: 64
+        center: 9.25
+        kappa: 100.0
+        active_from: 426
+        seed_index: 64
+      - id: 65
+        center: 9.5
+        kappa: 100.0
+        active_from: 426
+        seed_index: 65
+      - id: 66
+        center: 9.75
+        kappa: 100.0
+        active_from: 426
+        seed_index: 66
+      - id: 67
+        center: 10.0
+        kappa: 100.0
+        active_from: 426
+        seed_index: 67
+      - id: 68
+        center: 8.375
+        kappa: 100.0
+        active_from: 457
+        seed_index: 44
+      - id: 69
+        center: 0.0
+        kappa: 300.0
+        active_from: 1182
+        seed_index: 24
+      - id: 70
+        center: -0.2
+        kappa: 40.0
+        active_from: 1200
+        seed_index: 23
+      - id: 71
+        center: -0.15
+        kappa: 75.0
+        active_from: 1200
+        seed_index: 23
+      - id: 72
+        center: -0.1
+        kappa: 150.0
+        active_from: 1200
+        seed_index: 24
+      - id: 73
+        center: -0.05
+        kappa: 250.0
+        active_from: 1200
+        seed_index: 24
+      - id: 74
+        center: 0.05
+        kappa: 250.0
+        active_from: 1200
+        seed_index: 24
+      - id: 75
+        center: 0.1
+        kappa: 150.0
+        active_from: 1200
+        seed_index: 24
+      - id: 76
+        center: 0.15
+        kappa: 75.0
+        active_from: 1200
+        seed_index: 25
+      - id: 77
+        center: 0.2
+        kappa: 40.0
+        active_from: 1200
+        seed_index: 25
+      - id: 78
+        center: 0.625
+        kappa: 300.0
+        active_from: 1220
+        seed_index: 26
+      - id: 79
+        center: 0.525
+        kappa: 40.0
+        active_from: 1225
+        seed_index: 26
+      - id: 80
+        center: 0.55
+        kappa: 75.0
+        active_from: 1225
+        seed_index: 26
+      - id: 81
+        center: 0.6
+        kappa: 150.0
+        active_from: 1225
+        seed_index: 26
+      - id: 82
+        center: 0.65
+        kappa: 150.0
+        active_from: 1225
+        seed_index: 27
+      - id: 83
+        center: 0.7
+        kappa: 75.0
+        active_from: 1225
+        seed_index: 27
+      - id: 84
+        center: 0.725
+        kappa: 40.0
+        active_from: 1225
+        seed_index: 27
+    tau: 1000
+    n_rounds: 2000
+    worker_ids: null
+    campaign_id: ${campaign_id}
+    rc_period: null
+    temperature_K: ${temperature_K}
+    exchange: true
+    base_seed: ${base_seed}
+    units: kJ
+    label: ${label}
+    registry_poll_s: 5
+    worker_timeout_s: 300
+    task_timeout_s: 3600
+    poll_s: 2
+    simulation_output_path: ${simulation_output_path}
+    seed_spec:
+      kind: traj
+      traj_path: ${data_root}/petase/acylation/starting_structures/reus_seeds.traj
+worker:
+  ranks_per_worker: 1
+  plumed:
+    _target_: ase.calculators.plumed.Plumed
+    _partial_: true
+    input:
+    - 'd_HG1_O16: DISTANCE ATOMS=1912,3848'
+    - 'd_OG_HG1:  DISTANCE ATOMS=1911,1912'
+    - 'd_OG_C30:  DISTANCE ATOMS=1911,3862'
+    - 'd_C30_O16: DISTANCE ATOMS=3862,3848'
+    - 'cv3: ANGLE ATOMS=1912,3848,3833'
+    - 'cv1: COMBINE ARG=d_HG1_O16,d_OG_HG1 COEFFICIENTS=10,-10 PERIODIC=NO'
+    - 'cv2: COMBINE ARG=d_OG_C30,d_C30_O16 COEFFICIENTS=10,-10 PERIODIC=NO'
+    - 'rc: CUSTOM ARG=cv1,cv2,cv3 VAR=x,y,z FUNC=4.18-2.32*x-2.59*y-0.0119*z PERIODIC=NO'
+    - 'rc_res: RESTRAINT ARG=rc AT=__CENTER__ KAPPA=__KAPPA__'
+    - PRINT ARG=d_HG1_O16,d_OG_HG1,d_OG_C30,d_C30_O16,cv3,cv1,cv2,rc,rc_res.* FILE=OUTPUT_DIR/COLVAR
+      STRIDE=10
+    - FLUSH STRIDE=100
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - ${time_step}
+      - ${get_const:ase.units,fs}
+    kT:
+      _target_: operator.mul
+      _args_:
+      - ${temperature_K}
+      - ${get_const:ase.units,kB}
+  function:
+    _target_: fairchem.applications.enzyme_catalysis.common.reus.replica_worker.run_reus_worker
+    _partial_: true
+    worker_id: ${worker_id}
+    campaign_id: ${campaign_id}
+    simulation_output_path: ${simulation_output_path}
+    dynamics:
+      _target_: ase.md.langevin.Langevin
+      _partial_: true
+      timestep:
+        _target_: operator.mul
+        _args_:
+        - ${time_step}
+        - ${get_const:ase.units,fs}
+      temperature_K: ${temperature_K}
+      friction:
+        _target_: operator.truediv
+        _args_:
+        - 0.001
+        - ${get_const:ase.units,fs}
+    temperature_K: ${temperature_K}
+    bias_mode: plumed
+    plumed: ${worker.plumed}
+    model_name: esen-sm-conserving-all-omol
+    task_name: omol
+    settings:
+      _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+    spin: 1
+    charge: 0
+    label: ${label}
+    traj_interval: 1000
+    base_seed: ${base_seed}
+    group_size: 1
+    gp_config: null
+    poll_s: 5
+    heartbeat_s: 30
+
+# Paper v2 Appendix C.3, Table S4: https://arxiv.org/html/2609.09293v2#A3.T4
+# 74 curated windows; these are not a uniform ladder or the full source registry.
+# Table header is ID/Center/k, without explicit unit labels.
+# Centers use composite RC (Appendix C.2), NOT Na-Cl distance in Angstrom.
+# w=0.5*k*(RC-center)^2: k is energy/(RC-unit)^2; source energy is kJ/mol.
+# Paper does not label angle units; retain source Angstrom/radian RC convention.
+# k=20 centers (exact table entries):
+#   -10, -9.5, -9, -8.5, -8, -7.5, -7, -6.5
+#   -6, -5.5, -5, -4.5, -4, -3.5, -3, -2.5
+#   -2, -1.75, -1.5, -1.25, -1, -0.75, -0.5, -0.25
+#   0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3
+#   3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7
+# k=40 centers (exact table entries):
+#   -0.2, 0.2, 0.525, 0.725
+# k=75 centers (exact table entries):
+#   -0.15, 0.15, 0.55, 0.7
+# k=100 centers (exact table entries):
+#   7, 7.25, 7.375, 7.5, 7.625, 7.75, 7.875, 8
+#   8.125, 8.25, 8.375, 8.5, 8.75, 9, 9.25, 9.5
+#   9.75, 10
+# k=150 centers (exact table entries):
+#   -0.1, 0.1, 0.6, 0.65
+# k=250 centers (exact table entries):
+#   -0.05, 0.05
+# k=300 centers (exact table entries):
+#   0, 0.625
+# Same center with different k remains distinct; IDs are in the cited table.
+# Do not replace source registry activation/history/seeds with this comment list.
