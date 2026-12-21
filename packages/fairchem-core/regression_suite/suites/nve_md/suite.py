@@ -333,6 +333,10 @@ class NVEMDSuite(Suite):
     }
     decision_statistics = ("mean_absolute",)
     safety_factor = _SAFETY_FACTOR
+    # Each gate already averages a curve over a system's seeds and frames, and
+    # the suite takes many times the GPU time of every other suite together,
+    # so it calibrates on one run per profile.
+    calibration_runs = 1
     merge_unresolved_tiers = True
     explanation = _explanation()
     observable_descriptions = _observable_descriptions()

@@ -28,6 +28,8 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
+from fairchem.core.models.uma.nn.matmul import fp32_matmul
+
 # Precomputed coefficients file path
 _COEFFICIENTS_FILE = Path(__file__).parent / "wigner_d_coefficients.pt"
 
@@ -198,12 +200,13 @@ def quaternion_to_wigner_d_l2_einsum(
     C_l2: torch.Tensor,
 ) -> torch.Tensor:
     """
-    Convert quaternion to 5x5 l=2 Wigner D matrix using einsum tensor contraction.
+    Convert quaternion to 5x5 l=2 Wigner D matrix using a tensor contraction.
 
     Expresses D as a tensor contraction:
         D[i,j] = C[i,j,a,b,c,d] * q[a] * q[b] * q[c] * q[d]
 
-    where C is a precomputed (5,5,4,4,4,4) coefficient tensor.
+    where C is a precomputed (5,5,4,4,4,4) coefficient tensor, computed as one
+    [N, 256] x [256, 25] GEMM at full FP32 precision even under TF32.
 
     Args:
         q: Quaternions of shape (N, 4) in (w, x, y, z) convention
@@ -221,10 +224,13 @@ def quaternion_to_wigner_d_l2_einsum(
         -3
     )  # (N, 4, 4, 4, 4)
 
-    # Contract with coefficient tensor
-    D = torch.einsum("nabcd,ijabcd->nij", q4, C)
+    # Contract with the coefficient tensor in full FP32 even under TF32: TF32
+    # rounding of this GEMM makes the edge rotations, and the forces, jump as
+    # atoms move, which finite-difference Hessians amplify (and only on GPUs
+    # where cuBLAS picks a TF32 kernel for this small GEMM).
+    D = fp32_matmul(q4.reshape(-1, 256), C.reshape(25, 256).mT)
 
-    return D
+    return D.reshape(-1, 5, 5)
 
 
 # =============================================================================

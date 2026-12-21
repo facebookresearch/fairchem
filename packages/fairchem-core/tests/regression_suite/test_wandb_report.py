@@ -74,6 +74,7 @@ def _fast_result() -> dict:
         "records_path": "/records",
         "reference_path": "/reference",
         "summary": {
+            "identity": {"profile": "nitro"},
             "completion": {"completed_cases": 2, "requested_cases": 2},
             "observables": {
                 "energy": {"statistics": {"median_absolute": 1e-6, "p95": float("nan")}}

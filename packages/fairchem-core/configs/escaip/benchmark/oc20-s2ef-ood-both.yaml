@@ -35,6 +35,7 @@ runner:
     _target_: fairchem.core.FAIRChemCalculator.from_model_checkpoint
     name_or_path: ${checkpoint.ckpt_path}
     task_name: oc20
+    inference_settings: single_point
   evaluate_total_energy: False
   adsorption_energy_model: False
   input_data:

@@ -250,7 +250,9 @@ def sweep_batch_server(
         Aggregated results dictionary (also written to JSON).
     """
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    predict_unit = pretrained_mlip.get_predict_unit(model_name, device=device)
+    predict_unit = pretrained_mlip.get_predict_unit(
+        model_name, inference_settings="single_point", device=device
+    )
 
     autobatch_config = AutobatchConfig(
         min_batch_size=min_batch_size,

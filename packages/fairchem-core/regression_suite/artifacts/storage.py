@@ -128,14 +128,20 @@ def open_artifact(path: str | Path) -> ArtifactPath:
 
 
 def fragment_path(
-    root: str | ArtifactPath, suite: str, profile: str, role: str
+    root: str | ArtifactPath, suite: str, profile: str, role: str, repeat: int = 0
 ) -> ArtifactPath:
     """
     Return where the records of one suite, profile, and role live.
+
+    The first run of a role keeps the role's directory; a later independent
+    run of it, such as the second calibration run (``repeat`` 1), lives in
+    ``calibration-2``.
     """
     base = (Path(root) if isinstance(root, str) else root) / "fragments"
     base = base / suite / profile
-    return base / "reference" if role == "reference" else base / role / "records"
+    if role == "reference":
+        return base / "reference"
+    return base / (f"{role}-{repeat + 1}" if repeat else role) / "records"
 
 
 def load_json(path: str | ArtifactPath) -> dict[str, Any]:
@@ -260,6 +266,20 @@ def load_reference_manifest(directory: str | ArtifactPath) -> dict[str, Any]:
     return manifest
 
 
+def baseline_runs(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """
+    Return the calibration and verification runs of one baseline suite entry.
+
+    Baselines of schema version 8 have no ``calibration_repeats``.
+    """
+    repeats = entry.get("calibration_repeats", {})
+    return [
+        *entry["profiles"].values(),
+        *(run for runs in repeats.values() for run in runs),
+        *entry["verifications"].values(),
+    ]
+
+
 def pack_baseline(artifact_dir: str | Path, destination: str | Path) -> Path:
     """
     Seal a finalized baseline and every run it references into one file.
@@ -275,13 +295,12 @@ def pack_baseline(artifact_dir: str | Path, destination: str | Path) -> Path:
     for entry in payload["suites"].values():
         reference = entry["reference"]
         members += [reference["manifest"], reference["values"]]
-        for collection in ("profiles", "verifications"):
-            for run in entry[collection].values():
-                records = Path(run["fragment"]).parent
-                members += [str(records / "manifest.json"), str(records / "values.npz")]
-                sidecar = records.parent / "performance.json"
-                if (root / sidecar).is_file():
-                    members.append(str(sidecar))
+        for run in baseline_runs(entry):
+            records = Path(run["fragment"]).parent
+            members += [str(records / "manifest.json"), str(records / "values.npz")]
+            sidecar = records.parent / "performance.json"
+            if (root / sidecar).is_file():
+                members.append(str(sidecar))
     output = Path(destination)
     temporary = output.with_name(f".{output.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -293,12 +312,11 @@ def pack_baseline(artifact_dir: str | Path, destination: str | Path) -> Path:
         sealed = zipfile.Path(temporary)
         for entry in payload["suites"].values():
             load_reference_manifest((sealed / entry["reference"]["manifest"]).parent)
-            for collection in ("profiles", "verifications"):
-                for run in entry[collection].values():
-                    manifest = sealed / run["fragment"]
-                    if file_sha256(manifest) != run["fragment_sha256"]:
-                        raise RegressionSchemaError(f"{run['fragment']} changed")
-                    load_reference_manifest(manifest.parent)
+            for run in baseline_runs(entry):
+                manifest = sealed / run["fragment"]
+                if file_sha256(manifest) != run["fragment_sha256"]:
+                    raise RegressionSchemaError(f"{run['fragment']} changed")
+                load_reference_manifest(manifest.parent)
         os.replace(temporary, output)
     finally:
         temporary.unlink(missing_ok=True)

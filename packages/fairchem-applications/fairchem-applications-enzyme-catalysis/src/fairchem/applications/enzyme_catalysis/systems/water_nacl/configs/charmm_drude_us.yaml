@@ -1,0 +1,38 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Retained water branch: Nose-Hoover, 100 ps + 500 ps; 5 fs cadence is explicit, not certified as-run.
+output: ./results
+name: water_nacl-charmm_drude_us
+reus: false
+cluster: false
+workers: 1
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+function:
+  _target_: fairchem.applications.enzyme_catalysis.systems.water_nacl.openmm.run_drude.run
+  _partial_: true
+  stage: umbrella
+  input_pdb: ${data_root}/water_nacl/starting_structures/reference_water_nacl.pdb
+  state_file: ${data_root}/water_nacl/charmm_drude_us/starting_structures/starting_state.xml
+  density: normal
+  center: ???
+  kappa: 20.0
+  timestep_fs: 0.25
+  integrator: nose-hoover
+  hardwall_nm: 0.02
+  equilibration_steps: 400000
+  production_steps: 2000000
+  sample_interval: 20
+  trajectory_interval: 2000
+  log_interval: 10000
+  minimize_iterations: 0
+  seed: ???
+  device: '0'
+
+# Paper v2 Appendix A.3.3, classical NaCl/water reference:
+# https://arxiv.org/html/2609.09293v2#A1.SS3.SSS3.Px3.p2.1
+# 16 windows spanning Na-Cl distance 2.0-9.0 Angstrom; K=20 kJ/mol/Angstrom^2.
+# The paper does not enumerate centers, exact spacing or a 3.75-A bridge.
+# Do not invent a uniform ladder from endpoints/count. Active parameters unchanged.

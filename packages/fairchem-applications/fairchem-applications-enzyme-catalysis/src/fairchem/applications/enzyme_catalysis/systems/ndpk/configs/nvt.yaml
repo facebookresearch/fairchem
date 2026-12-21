@@ -1,0 +1,48 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Prepared filenames retain source identity; provide the exact input states locally.
+description: Generic NVT MD of NDPK with esen-sm-conserving-all-omol; PLUMED-free
+mole_input_path: ${data_root}/ndpk/starting_structures/reference_ndpk.pdb
+temperature_K: 300
+time_step: 0.5
+output: ./results
+name: ndpk-nvt
+cluster: false
+workers: 1
+# Set this to your local NDPK starting state.
+traj_input_path: ???
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_dynamics
+  _partial_: true
+  label: ${name}
+  input_struct_path: ${traj_input_path}
+  starting_traj_index: -1
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  spin: 1
+  charge: 0
+  steps: 1000000
+  traj_interval: 1000
+  log_interval: 1000
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - ${time_step}
+      - ${get_const:ase.units,fs}
+    temperature_K: ${temperature_K}
+    friction:
+      _target_: operator.truediv
+      _args_:
+      - 0.001
+      - ${get_const:ase.units,fs}
+  reference_pdb_path: ${mole_input_path}
+reus: false
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}

@@ -1,0 +1,34 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+output: ./results
+name: hexane_nacl-charmm_drude_us
+reus: false
+cluster: false
+workers: 1
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+function:
+  _target_: fairchem.applications.enzyme_catalysis.systems.hexane_nacl.openmm.run.run
+  _partial_: true
+  stage: umbrella
+  input_pdb: ${data_root}/hexane_nacl/charmm_drude_us/starting_structures/reference_hexane_nacl_charmm_drude_us.pdb
+  state_file: ${data_root}/hexane_nacl/charmm_drude_us/starting_structures/starting_state.xml
+  center: ???
+  kappa: ???
+  equilibration_steps: 50000
+  production_steps: 600000
+  sample_interval: 10
+  trajectory_interval: 1000
+  log_interval: 10000
+  minimize_iterations: 1000
+  seed: 20260811
+  device: '0'
+
+# Paper v2 Appendix A.3.3, classical NaCl/n-hexane reference:
+# https://arxiv.org/html/2609.09293v2#A1.SS3.SSS3.Px3.p3.1
+# Figure 1F used 35 fixed-volume windows at 300 K. The verified as-run
+# center/K grid is the 34 entries in us.yaml plus [6.25, 50.0].
+# K is in kJ mol^-1 Å^-2. Supply function.center and function.kappa from
+# that grid; this recipe runs one window, not the historical continuations.

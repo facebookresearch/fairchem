@@ -43,7 +43,7 @@ demos, and application efforts for materials science and quantum chemistry.
   </a>
 </p>
 
-Uma-nitro brings blazing speedups to UMA. Currently it is only supported on Nvidia Ampere GPUs and above. Speed is heavily optimized on Hopper series and above for single-gpu single-system mode. On unsupported GPU types, the system will fallback to other non-nitro modes. Stay tuned as we bring nitro support for multi-gpu and batch modes. In the sub 5-10 ms/step regime, ASE integrators starts to become a bottleneck. To achieve the true performance capabilities of these models, we recommend moving to non-python/GPU based integrators.
+UMA Nitro is the fastest way to run MD and relaxations of one system on one GPU. It runs on NVIDIA A100, H100 (SXM or NVL), H200, GB200 and GB300 with `inference_settings="md"` (TF32) or `"md_high_precision"` (FP32-level accuracy). For other GPUs, use `md_multigpu` or `single_point`. At a few milliseconds per step, ASE's Python integrator becomes the bottleneck, so a GPU integrator gets the full speed.
 
 The vertical axis is force MAE (meV/Å) on the public OMol25 validation set; the
 horizontal axis is MD speed (ns/day at a 1 fs timestep) from the mean runtime of an ASE
@@ -58,6 +58,20 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
 
 ## Latest news
 
+### December 2026
+
+- **UMA Nitro.** Nitro now has kernels written for each GPU. At 1,000 atoms, an MD step takes
+  6.5 ms on GB300, 8.0 ms on H200 and 25.9 ms on A100 in `md` (TF32), and 9.7, 14.5 and 53.5 ms
+  in `md_high_precision` (FP32-level accuracy). With `activation_checkpointing=True`, one GB300 runs
+  MD on over a million atoms. See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#uma-nitro).
+- **`inference_settings` is now required.** Pick `md`, `md_high_precision`, `single_point`,
+  `single_point_fp64` or `md_multigpu`. A mode that cannot serve a request raises an error instead
+  of falling back. Legacy names still work. See [Choosing inference_settings](https://facebookresearch.github.io/fairchem/ase-calculator#choosing-inference-settings).
+- **Checkpoints on UMA Nitro.** `uma-s-1p2p1`, `uma-s-1p2p1-ft-d4rev`, `uma-s-1p2p1-ft-r2scan` and
+  eSEN-sm (`esen-sm-conserving-all-omol`) run on UMA Nitro, and so do your own fine-tunes of
+  `uma-s-1p2p1`. See [UMA Nitro checkpoints](https://facebookresearch.github.io/fairchem/ase-calculator#uma-nitro-checkpoints)
+  and [Run your own fine-tune with UMA Nitro](https://facebookresearch.github.io/fairchem/nitro-fine-tunes).
+
 ### October 2026
 
 - **UMA Nitro**, the new default inference mode, is much faster than turbo for molecular dynamics and relaxations on a single GPU.
@@ -65,7 +79,7 @@ Please use this logo for references to [UMA](docs/assets/uma-diagram-light-mode.
   and raw inference throughput equivalent to **~33 ns/day for 150 atoms**,
   with support for systems up to **15,000 atoms**.
   Special thanks to Emanuele Arcelli and Max Zhdanov (for their [FlashUMA work](https://github.com/ArcelliEmanuele/flash-uma)), Carole-Jean Wu, Christian Puhrsch, Zachary DeVito, Aditya Venkataraman, Michael Lazos, and Animesh Jain, all of whom contributed to and helped improve UMA Nitro.
-  See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#default-mode-nitro).
+  See [UMA Nitro](https://facebookresearch.github.io/fairchem/ase-calculator#uma-nitro).
 - **Two new UMA-S-1.2.1 models**: `uma-s-1p2p1-ft-d4rev` for molecules (ωB97M-D4rev) and
   `uma-s-1p2p1-ft-r2scan` for materials (r²SCAN, trained on [MAD-1.6](https://arxiv.org/abs/2603.02089)). These improve a wide range of observables compared to experiments. Please be aware of their [limitations](https://facebookresearch.github.io/fairchem/uma#uma-s-1p2p1-fine-tunes).
 - **DFT-D3(BJ) dispersion (including GPU support)** for any ASE calculator, with PBE and r²SCAN presets. These make the respective materials tasks significantly more transferable outside of solid-state systems. See
@@ -149,7 +163,9 @@ from ase.build import fcc100, add_adsorbate, molecule
 from ase.optimize import LBFGS
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1", device="cuda", inference_settings="single_point"
+)
 calc = FAIRChemCalculator(predictor, task_name="oc20")
 
 # Set up your system as an ASE atoms object
@@ -171,7 +187,9 @@ from ase.optimize import FIRE
 from ase.filters import FrechetCellFilter
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1", device="cuda", inference_settings="single_point"
+)
 calc = FAIRChemCalculator(predictor, task_name="omat")
 
 atoms = bulk("Fe")
@@ -203,8 +221,11 @@ from ase.build import molecule
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
 seed = np.random.randint(0, np.iinfo(np.int32).max, dtype=int)
-# the default inference mode (nitro) is the fastest for MD on a single GPU
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda", seed=seed)
+# "md" runs UMA Nitro with TF32 on GB300, GB200, H200, H100 and A100 GPUs;
+# "md_high_precision" runs it at FP32-level accuracy
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1", device="cuda", inference_settings="md", seed=seed
+)
 calc = FAIRChemCalculator(predictor, task_name="omol")
 
 atoms = molecule("H2O")
@@ -226,7 +247,10 @@ dyn.run(steps=1000)
 from ase.build import molecule
 from fairchem.core import pretrained_mlip, FAIRChemCalculator
 
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda")
+# Two systems (different spins) on one predictor: single_point serves both
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1", device="cuda", inference_settings="single_point"
+)
 
 #  singlet CH2
 singlet = molecule("CH2_s1A1d")
@@ -248,7 +272,9 @@ ASE calculator. For example, use `functional="pbe"` for PBE-trained heads and `f
 ```python
 from fairchem.core import DFTD3Calculator, FAIRChemCalculator, pretrained_mlip
 
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p2p1", device="cuda")
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p2p1", device="cuda", inference_settings="single_point"
+)
 calc = DFTD3Calculator(
     FAIRChemCalculator(predictor, task_name="omat"), functional="pbe", device="cuda"
 )
@@ -258,7 +284,7 @@ See the [D3 docs](https://facebookresearch.github.io/fairchem/ase-calculator#add
 parameters and references.
 
 #### Multi-GPU Inference and LAMMPs
-If you have multiple gpus (or multiple nodes), we handle all the parallelism for you under the hood by a single flag (workers=N). Use `inference_settings="multigpu"` (formerly `turbo`) with `workers > 1`, since the default (nitro) runs on a single GPU. This is also compatible with LAMMPs to perform large scale MD. See our [docs](https://facebookresearch.github.io/fairchem/summary) for more details. This requires the Ray package to be installed and comes with the extras bundle.
+If you have multiple gpus (or multiple nodes), we handle all the parallelism for you under the hood by a single flag (workers=N). Use `inference_settings="md_multigpu"` (formerly `multigpu` and `turbo`) with `workers > 1`, since UMA Nitro (`md`, `md_high_precision`) runs on a single GPU. This is also compatible with LAMMPs to perform large scale MD. See our [docs](https://facebookresearch.github.io/fairchem/summary) for more details. This requires the Ray package to be installed and comes with the extras bundle.
 ```
 pip install fairchem-core[extras]
 ```
@@ -276,7 +302,7 @@ from fairchem.core.datasets.common_structures import get_fcc_crystal_by_num_atom
 seed = np.random.randint(0, np.iinfo(np.int32).max, dtype=int)
 predictor = pretrained_mlip.get_predict_unit(
     "uma-s-1p2p1",
-    inference_settings="multigpu",
+    inference_settings="md_multigpu",
     device="cuda",
     workers=8,
     seed=seed,

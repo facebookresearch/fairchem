@@ -37,6 +37,7 @@ project:
             - file: core/common_tasks/evaluation.md
             - file: core/common_tasks/regression_suite.md
             - file: core/common_tasks/fine_tuning.md
+            - file: core/common_tasks/nitro_fine_tunes.md
             - file: core/common_tasks/workflows.md
         - file: core/generative_models.md
     - file: leaderboard/leaderboard.md

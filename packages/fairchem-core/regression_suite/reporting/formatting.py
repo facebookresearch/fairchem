@@ -339,6 +339,8 @@ def provenance_lines(provenance: Mapping[str, Any]) -> list[str]:
         f"  {provenance['checkpoint']}, {provenance['campaign']} campaign, "
         f"{provenance['scope']} scope, {provenance['device']}",
     ]
+    if "map_tasks_to" in provenance:
+        lines.append(f"  tasks mapped to {provenance['map_tasks_to']}")
     software = [
         f"{label} {provenance[key]}"
         for label, key in (

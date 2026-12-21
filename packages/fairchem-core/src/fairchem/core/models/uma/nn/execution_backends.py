@@ -161,16 +161,11 @@ class ExecutionBackend:
             wigner = wigner.index_select(1, coefficient_index)
             wigner_inv = wigner_inv.index_select(2, coefficient_index)
 
-        wigner = torch.einsum(
-            "mk,nkj->nmj",
-            mappingReduced.to_m.to(wigner.dtype),
-            wigner,
-        )
-        wigner_inv = torch.einsum(
-            "njk,mk->njm",
-            wigner_inv,
-            mappingReduced.to_m.to(wigner_inv.dtype),
-        )
+        # to_m is a permutation matrix: apply it as an exact gather. As an
+        # einsum it ran as a GEMM, which rounds the Wigner matrices under TF32.
+        order = mappingReduced.to_m.argmax(dim=1)
+        wigner = wigner.index_select(1, order)
+        wigner_inv = wigner_inv.index_select(2, order)
         return wigner, wigner_inv
 
     @staticmethod
