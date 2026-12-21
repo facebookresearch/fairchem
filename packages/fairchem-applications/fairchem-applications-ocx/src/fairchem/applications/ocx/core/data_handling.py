@@ -425,10 +425,11 @@ def compute_comp_stats(df, adsorbates, bulk_id=None, comp=None):
         }
         for stat in ["min", "mean", "median", "max", "std"]:
             if len(energies) == 0:
-                mean_value = None
+                stat_value = None
             else:
-                mean_value = _np_stat_fns[stat](energies)
-            summary_stats[f"{ads}_{stat}_energy"] = mean_value
+                stat_value = _np_stat_fns[stat](energies)
+            summary_stats[f"{ads}_{stat}_energy"] = stat_value
+        mean_value = summary_stats[f"{ads}_mean_energy"]
         # Compute Wulff energies
         wulff_df = entries.copy()
         wulff_df = get_normalized_facet_fracs(wulff_df, [f"{ads}_min_sp_e"])
