@@ -78,6 +78,9 @@ unfixable = [
 known-first-party = ["fairchem.core", "regression_suite"]
 required-imports = ["from __future__ import annotations"]
 
+[lint.flake8-tidy-imports.banned-api]
+"src".msg = "Import fairchem.* instead: src.* loads a second copy of the package."
+
 [lint.pydocstyle]
 convention = "google"
 
