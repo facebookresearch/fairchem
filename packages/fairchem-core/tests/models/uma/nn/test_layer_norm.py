@@ -14,7 +14,7 @@ import torch
 import torch.nn as nn
 from e3nn.o3 import rand_angles, wigner_D
 
-from src.fairchem.core.models.uma.nn.layer_norm import (
+from fairchem.core.models.uma.nn.layer_norm import (
     EquivariantDegreeLayerScale,
     EquivariantLayerNormArray,
     EquivariantLayerNormArraySphericalHarmonics,
