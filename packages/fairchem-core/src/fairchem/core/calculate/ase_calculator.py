@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 # The atoms.info entries that become model input.
 INFO_INPUT_KEYS = ("charge", "spin")
 
+# How each property transforms under inversion r -> -r (parity_average).
+_INVERSION_SIGNS = {"energy": 1.0, "forces": -1.0, "stress": 1.0, "hessian": 1.0}
+
 
 class FAIRChemCalculator(Calculator):
     def __init__(
@@ -38,6 +41,7 @@ class FAIRChemCalculator(Calculator):
         predict_unit: MLIPPredictUnit,
         task_name: UMATask | str | None = None,
         seed: int | None = None,  # deprecated
+        parity_average: bool = False,
     ):
         """
         Initialize the FAIRChemCalculator from a model MLIPPredictUnit
@@ -47,6 +51,13 @@ class FAIRChemCalculator(Calculator):
             task_name (UMATask or str, optional): Name of the task to use if using a UMA checkpoint.
                 Determines default key names for energy, forces, and stress.
                 Can be one of 'omol', 'omat', 'oc20', 'odac', or 'omc'.
+            parity_average (bool): If True, also evaluate the inverted structure
+                (positions r -> -r, same cell) and average the two predictions, so that
+                a structure and its mirror image get the same energy (up to floating
+                point noise). UMA and other eSCN-family models are invariant to
+                rotations but not to reflections, so mirror images (e.g. enantiomers)
+                can otherwise differ in energy. Doubles the cost of every call.
+                Defaults to False.
         Notes:
             - For models that require total charge and spin multiplicity (currently UMA models on omol mode), `charge`
               and `spin` (corresponding to `spin_multiplicity`) are pulled from `atoms.info` during calculations.
@@ -90,6 +101,7 @@ class FAIRChemCalculator(Calculator):
             )  # Free energy is a copy of energy, see docstring above
 
         self.predictor = predict_unit
+        self.parity_average = parity_average
 
         if predict_unit.inference_settings.external_graph_gen is True:
             r_edges = True
@@ -128,6 +140,7 @@ class FAIRChemCalculator(Calculator):
         device: Literal["cuda", "cpu"] | None = None,
         seed: int = 41,
         workers: int = 1,
+        parity_average: bool = False,
     ) -> FAIRChemCalculator:
         """Instantiate a FAIRChemCalculator from a checkpoint file.
 
@@ -150,6 +163,8 @@ class FAIRChemCalculator(Calculator):
             device: Optional torch device to load the model onto.
             seed: Random seed for reproducibility.
             workers: Number of parallel workers for prediction unit. Default is 1.
+            parity_average: Average every prediction with that of the inverted
+                structure. See `FAIRChemCalculator.__init__`.
         """
 
         predict_unit = pretrained_mlip.get_predict_unit(
@@ -159,7 +174,12 @@ class FAIRChemCalculator(Calculator):
             device=device,
             workers=workers,
         )
-        return cls(predict_unit=predict_unit, task_name=task_name, seed=seed)
+        return cls(
+            predict_unit=predict_unit,
+            task_name=task_name,
+            seed=seed,
+            parity_average=parity_average,
+        )
 
     def check_state(self, atoms: Atoms, tol: float = 1e-15) -> list:
         """
@@ -238,6 +258,8 @@ class FAIRChemCalculator(Calculator):
 
         # Batch and predict
         pred = self.predictor.predict(data)
+        if self.parity_average:
+            pred = self._parity_average(atoms, pred)
 
         # Collect the results into self.results
         self.results = {}
@@ -258,6 +280,33 @@ class FAIRChemCalculator(Calculator):
             if calc_key == "hessian":
                 hessian = pred[calc_key].detach().cpu().numpy().squeeze()
                 self.results["hessian"] = hessian
+
+    def _parity_average(self, atoms: Atoms, pred: dict) -> dict:
+        """
+        Average a prediction with the prediction for the inverted structure.
+
+        The inverted structure has positions -r and the same cell (a lattice is
+        inversion symmetric), so it is the mirror image of the input up to a proper
+        rotation. The averaged energy (E(r) + E(-r)) / 2 is parity invariant (up to
+        floating point noise), and its derivatives are (F(r) - F(-r)) / 2 for forces,
+        (H(r) + H(-r)) / 2 for the Hessian and (s(r) + s(-r)) / 2 for stress.
+        Other predicted quantities are returned for the input structure only.
+
+        Args:
+            atoms: The input structure.
+            pred: The prediction for `atoms`.
+
+        Returns:
+            The averaged prediction.
+        """
+        inverted = atoms.copy()
+        inverted.positions = -atoms.positions
+        pred_inv = self.predictor.predict(self.a2g(inverted))
+        averaged = dict(pred)
+        for key, sign in _INVERSION_SIGNS.items():
+            if key in pred:
+                averaged[key] = 0.5 * (pred[key] + sign * pred_inv[key])
+        return averaged
 
     def _check_atoms_pbc(self, atoms) -> None:
         """
