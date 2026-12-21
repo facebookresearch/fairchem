@@ -448,8 +448,7 @@ def radius_graph_pbc_v2(
 
     # Use per-system PBC from data.pbc so mixed-PBC batches are handled correctly.
     # Each system's rep (number of periodic image repetitions) is computed from
-    # its own cell and masked to zero for non-periodic dimensions. Unlike
-    # radius_graph_pbc, the pbc argument does not override data.pbc.
+    # its own cell and masked to zero for non-periodic dimensions.
     sys_pbc = torch.atleast_2d(data.pbc)  # (batch_size, 3)
 
     inv_min_dist_a1 = torch.norm(cross_a2a3 / cell_vol, p=2, dim=-1)

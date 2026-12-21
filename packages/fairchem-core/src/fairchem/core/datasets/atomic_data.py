@@ -363,7 +363,7 @@ class AtomicData:
             atoms.pbc = np.array([True, True, True])
         elif np.all(~np.asarray(atoms.pbc)):
             pass  # This is fine
-        elif atoms.cell.volume < 0.1:
+        elif not np.all(np.asarray(atoms.pbc)) and atoms.cell.volume < 0.1:
             raise ValueError(
                 "atoms must either have a cell or have a cell created by setting <molecule_cell_size>."
             )

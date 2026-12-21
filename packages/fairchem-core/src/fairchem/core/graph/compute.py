@@ -96,20 +96,12 @@ def get_pbc_distances(
 
     # redundancy: remove zero distances
     nonzero_idx = torch.arange(len(distances), device=distances.device)[distances != 0]
-    if len(nonzero_idx) < len(distances):
-        # distinct atoms at the same position: recount each system's edges
-        system = torch.repeat_interleave(
-            torch.arange(len(neighbors), device=neighbors.device), neighbors
-        )
-        neighbors = torch.bincount(system[nonzero_idx], minlength=len(neighbors))
     edge_index = edge_index[:, nonzero_idx]
     distances = distances[nonzero_idx]
 
     out = {
         "edge_index": edge_index,
         "distances": distances,
-        "cell_offsets": cell_offsets[nonzero_idx],
-        "neighbors": neighbors,
     }
 
     if return_distance_vec:
@@ -184,9 +176,6 @@ def generate_graph(
             neighbors,
             num_atoms=data.pos.shape[0],
         )
-    elif node_partition is not None:
-        # radius_graph_pbc_v2 reads it from data; do not keep it for later calls
-        del data["node_partition"]
 
     out = get_pbc_distances(
         data.pos,
@@ -207,7 +196,7 @@ def generate_graph(
         "edge_index": edge_index,
         "edge_distance": edge_dist,
         "edge_distance_vec": distance_vec,
-        "cell_offsets": out["cell_offsets"],
+        "cell_offsets": cell_offsets,
         "offset_distances": cell_offset_distances,
-        "neighbors": out["neighbors"],
+        "neighbors": neighbors,
     }
