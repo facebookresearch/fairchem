@@ -119,27 +119,16 @@ def get_neighbors_nvidia(
     # Small epsilon to ensure atoms at exactly cutoff distance are included
     nvidia_cutoff = cutoff + 1e-6
 
-    # nvalchemi wants cell=None and pbc=None for non-periodic systems and only
-    # accepts right-handed cells. A reflected basis represents the same lattice
-    # after negating the corresponding integer cell-offset component.
-    cell_basis_signs = None
+    # nvalchemi wants cell=None and pbc=None for non-periodic systems. It handles
+    # left- and right-handed cells since nvalchemi-toolkit-ops 0.3.1.
     neighbor_cell = None
     if bool(pbc.any().item()):
-        cell_basis_signs = torch.ones(
-            (cell.shape[0], 3), dtype=torch.int32, device=device
-        )
-        cell_basis_signs[:, 0] = torch.where(
-            torch.linalg.det(cell) < 0,
-            -1,
-            1,
-        )
-        neighbor_cell = cell * cell_basis_signs.unsqueeze(-1)
         # nvalchemi rejects singular cells, which a non-periodic system may have
         no_cell = ~pbc.any(dim=1) & (torch.linalg.det(cell) == 0)
         neighbor_cell = torch.where(
             no_cell[:, None, None],
             torch.eye(3, dtype=cell.dtype, device=device),
-            neighbor_cell,
+            cell,
         )
     neighbor_pbc = None if neighbor_cell is None else pbc
 
@@ -180,8 +169,6 @@ def get_neighbors_nvidia(
     c_index = atom_indices.expand(-1, buffer_max_neigh)[valid_mask]
     n_index = neighbor_matrix[valid_mask]
     offsets = neighbor_matrix_shifts[valid_mask]
-    if cell_basis_signs is not None:
-        offsets = offsets * cell_basis_signs[batch[c_index]]
 
     # We used to sort the edges here but the ordering of the edges is no longer required, leaving this comment here for reference
 
