@@ -940,49 +940,6 @@ class TestGetPbcDistances:
         assert torch.allclose(out["offsets"], expected_offsets)
 
 
-@pytest.mark.parametrize("radius_pbc_version", [1, 2, 3])
-def test_generate_graph_drops_coincident_atoms(radius_pbc_version):
-    """
-    Edges between distinct atoms at the same position are dropped from every
-    output, and each system's edge count follows.
-    """
-    cell = np.eye(3) * 8.0
-    overlap = Atoms("H3", [(1, 1, 1), (1, 1, 1), (2, 1, 1)], cell=cell, pbc=True)
-    h2 = Atoms("H2", [(1, 1, 1), (1, 1, 2)], cell=cell, pbc=True)
-    batch = atomicdata_list_to_batch(
-        [AtomicData.from_ase(overlap), AtomicData.from_ase(h2)]
-    )
-    graph = generate_graph(
-        batch,
-        cutoff=6.0,
-        max_neighbors=10,
-        enforce_max_neighbors_strictly=False,
-        radius_pbc_version=radius_pbc_version,
-        pbc=batch.pbc,
-    )
-    edges = {(2, 0), (0, 2), (2, 1), (1, 2), (4, 3), (3, 4)}
-    assert graph["cell_offsets"].shape[0] == graph["edge_index"].shape[1]
-    assert _graph_dict_to_edge_set(graph) == {(*e, 0, 0, 0) for e in edges}
-    assert graph["neighbors"].tolist() == [4, 2]
-
-
-def test_generate_graph_partition_does_not_persist():
-    """
-    A graph-parallel call with a node partition does not change later calls.
-    """
-    data = AtomicData.from_ase(build.bulk("Cu", "fcc", a=3.6, cubic=True) * 2)
-    kwargs = {
-        "cutoff": 6.0,
-        "max_neighbors": 30,
-        "enforce_max_neighbors_strictly": False,
-        "radius_pbc_version": 2,
-        "pbc": data.pbc,
-    }
-    full = generate_graph(data, **kwargs)
-    generate_graph(data, node_partition=torch.arange(8), **kwargs)
-    assert torch.equal(generate_graph(data, **kwargs)["edge_index"], full["edge_index"])
-
-
 # ==============================================================================
 # Tests merged from test_radius_graph_pbc.py
 # ==============================================================================

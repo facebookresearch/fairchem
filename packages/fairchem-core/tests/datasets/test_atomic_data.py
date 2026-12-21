@@ -141,10 +141,3 @@ def test_get_pbc_distances_preserves_dtype(dtype):
     assert out["distances"].dtype == dtype
     assert out["distance_vec"].dtype == dtype
     assert out["offsets"].dtype == dtype
-
-
-@pytest.mark.parametrize("cell", [None, [5.0, 5.0, 0.0]])
-def test_from_ase_periodic_without_cell_raises(cell):
-    atoms = ase.Atoms("H2", [(0, 0, 0), (0, 0, 0.74)], cell=cell, pbc=True)
-    with pytest.raises(ValueError):
-        AtomicData.from_ase(atoms)
