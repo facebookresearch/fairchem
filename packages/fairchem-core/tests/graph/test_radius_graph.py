@@ -1633,6 +1633,22 @@ class TestMixedPBCBatch:
 
         assert (co_h2o == 0).all(), "Non-periodic molecule has non-zero cell offsets"
 
+    def test_nonperiodic_molecule_without_cell(self, radius_pbc_version):
+        """A non-periodic molecule with an all-zero cell, batched with a crystal."""
+        pt_data = AtomicData.from_ase(build.bulk("Pt"), task_name="omat")
+        h2o_data = AtomicData.from_ase(molecule("H2O"), task_name="omol")
+        h2o_data.cell = torch.zeros_like(h2o_data.cell)
+
+        alone = self._gen(atomicdata_list_to_batch([h2o_data]), radius_pbc_version)
+        mixed = self._gen(
+            atomicdata_list_to_batch([pt_data, h2o_data]), radius_pbc_version
+        )
+        ei_h2o, co_h2o = _extract_system_edges(mixed, 1, 3)
+
+        assert check_features_match(
+            alone["edge_index"], alone["cell_offsets"], ei_h2o, co_h2o
+        )
+
     @pytest.mark.gpu()
     @pytest.mark.pretrained("uma-s-1p1", "uma-s-1p2")
     def test_inference_results_match_mixed_vs_individual(
