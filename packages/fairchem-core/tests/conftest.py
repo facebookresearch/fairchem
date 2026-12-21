@@ -8,7 +8,9 @@ LICENSE file in the root directory of this source tree.
 # conftest.py
 from __future__ import annotations
 
+import importlib.abc
 import random
+import sys
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
@@ -22,6 +24,23 @@ from fairchem.core.common import distutils
 
 if TYPE_CHECKING:
     from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
+
+
+class _RejectSrcImports(importlib.abc.MetaPathFinder):
+    """
+    Refuse src.* imports, which load a second copy of a package next to
+    fairchem.*: a custom op defined twice leaves the first copy's op freed.
+    """
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.partition(".")[0] == "src":
+            raise ImportError(
+                f"Import fairchem.* instead of {fullname}: src.* loads a second "
+                "copy of the package."
+            )
+
+
+sys.meta_path.insert(0, _RejectSrcImports())
 
 
 @pytest.fixture()
