@@ -1,0 +1,34 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Saved full-system EM: fmax 0.05 eV/A, 5000-step cap, 70 A cubic cell/PBC, Q=0/M=1.
+# Original model basename: esen_sm_conserving_4M_omol.pt.
+# The multigpu preset selects the execution backend automatically.
+struct: ${data_root}/ndpk/starting_structures/reference_ndpk.pdb
+output: ./results
+name: ndpk-em
+cluster: false
+workers: 1
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_em
+  _partial_: true
+  label: ndpk_em_esen_omol
+  input_struct_path: ${struct}
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  fmax: 0.05
+  steps: 5000
+  spin: 1
+  charge: 0
+  print_interval: 10
+  pbc: true
+  cell:
+  - 70.0
+  - 70.0
+  - 70.0
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+reus: false
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}

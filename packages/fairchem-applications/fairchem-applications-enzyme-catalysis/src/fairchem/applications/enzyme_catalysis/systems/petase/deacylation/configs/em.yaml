@@ -1,0 +1,32 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Starting draft: see ../../README.md for recipe status and required prepared inputs.
+output: ./results
+name: petase-deacylation_em
+cluster: false
+workers: 1
+mole_input_path: ${data_root}/petase/deacylation/starting_structures/reference_petase_deacylation.pdb
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_em
+  _partial_: true
+  label: pt_deacylation_em
+  input_struct_path: ${mole_input_path}
+  model_name: esen-sm-conserving-all-omol
+  fmax: 0.05
+  steps: 5000
+  spin: 1
+  charge: 0
+  print_interval: 10
+  cell:
+  - 80.994
+  - 80.994
+  - 80.994
+  pbc: true
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  task_name: omol
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false

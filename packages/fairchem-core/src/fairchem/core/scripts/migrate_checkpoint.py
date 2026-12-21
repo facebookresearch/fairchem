@@ -254,7 +254,9 @@ if __name__ == "__main__":
     torch.save(checkpoint, args.checkpoint_out)
 
     # test to see if checkpoint loads
-    MLIPPredictUnit(args.checkpoint_out, device="cpu")
+    MLIPPredictUnit(
+        args.checkpoint_out, device="cpu", inference_settings="single_point"
+    )
 
     # task_name="omol"
     # calc = FAIRChemCalculator.from_model_checkpoint(args.checkpoint_out,task_name)

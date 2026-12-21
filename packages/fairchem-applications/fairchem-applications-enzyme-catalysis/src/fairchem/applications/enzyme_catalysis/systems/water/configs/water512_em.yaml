@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Starting draft: see ../README.md for recipe status and required prepared inputs.
+output: ./results
+name: water-water512_em
+cluster: false
+workers: 1
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_em
+  _partial_: true
+  label: water_em
+  input_struct_path: ${data_root}/water/starting_structures/reference_512_water.pdb
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  fmax: 0.05
+  steps: 1000
+  spin: 1
+  charge: 0
+  print_interval: 10
+  cell:
+  - 24.859
+  - 24.859
+  - 24.859
+  pbc: true
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false

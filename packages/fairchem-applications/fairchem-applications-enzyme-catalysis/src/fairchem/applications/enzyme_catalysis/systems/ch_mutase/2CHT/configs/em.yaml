@@ -1,0 +1,33 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Model override requested for release: source UMA-S-1p1 -> eSEN-OMol; other physical settings retained.
+output: ./results
+name: ch-mutase-ch_mutase-2CHT-em
+cluster: false
+workers: 1
+# Supply a verified local starting structure; no default is bundled.
+structure_input_path: ???
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_em
+  _partial_: true
+  label: ${name}
+  input_struct_path: ${structure_input_path}
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  fmax: 0.05
+  steps: 10000
+  spin: 1
+  charge: 0
+  print_interval: 10
+  cell:
+  - 72.846838178589
+  - 73.47013057810781
+  - 72.86896690283295
+  pbc: true
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false

@@ -4,9 +4,12 @@ defaults:
 
 suite: prediction_fidelity
 role: reference
+# Which independent run of a calibration this is, from 0.
+repeat: 0
 scope: full
 checkpoint: ???
 checkpoint_id: null
+map_tasks_to: null
 device: cuda
 seed: 42
 run_id: null

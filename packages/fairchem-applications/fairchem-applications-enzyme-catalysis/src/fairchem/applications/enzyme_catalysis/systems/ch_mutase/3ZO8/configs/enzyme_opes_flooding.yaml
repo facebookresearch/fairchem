@@ -1,0 +1,79 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Starting draft: see ../../README.md for recipe status and required prepared inputs.
+mole_input_path: ${data_root}/ch_mutase/3ZO8/starting_structures/reference_ch_mutase_3zo8.pdb
+temperature_K: 300
+time_step: 0.5
+barrier: 60
+pace: 500
+method: OPES_METAD
+BIAS_EXCLUSION: 0.075
+plumed_setup:
+- MOLINFO STRUCTURE=${mole_input_path}
+- 'd1: DISTANCE ATOMS=5777,5764'
+- 'd2: DISTANCE ATOMS=5772,5762'
+- 'dd: COMBINE ARG=d1,d2 COEFFICIENTS=1,-1 PERIODIC=NO'
+- UPPER_WALLS ARG=dd AT=0.27 KAPPA=1000.0 EXP=2 LABEL=dd_over
+- LOWER_WALLS ARG=dd AT=-0.27 KAPPA=1000.0 EXP=2 LABEL=dd_under
+- 'cv_exc: CUSTOM ARG=dd FUNC=step(${BIAS_EXCLUSION}-x) PERIODIC=NO'
+- 'opes: ${method} ARG=dd PACE=${pace} ADAPTIVE_SIGMA_STRIDE=1000 BARRIER=${barrier}
+  TEMP=300.0 EXCLUDED_REGION=cv_exc FILE=OUTPUT_DIR/Kernels_opes.dat STATE_WSTRIDE=500
+  STORE_STATES STATE_WFILE=OUTPUT_DIR/STATE'
+- PRINT ARG=d1,d2,dd,dd_over.*,dd_under.*,cv_exc,opes.* FILE=OUTPUT_DIR/COLVAR STRIDE=10
+- FLUSH STRIDE=100
+output: ./results
+name: ch_mutase-cm_flooding
+cluster: false
+workers: 1
+plumed:
+  _target_: ase.calculators.plumed.Plumed
+  _partial_: true
+  input: ${plumed_setup}
+  timestep:
+    _target_: operator.mul
+    _args_:
+    - ${time_step}
+    - ${get_const:ase.units,fs}
+  kT:
+    _target_: operator.mul
+    _args_:
+    - ${temperature_K}
+    - ${get_const:ase.units,kB}
+# Default: the archived single starting frame. Override with your local
+# trajectory and set function.starting_traj_index to the intended frame.
+traj_input_path: ${data_root}/ch_mutase/3ZO8/starting_structures/opes_starting_frame.traj
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_plumed
+  _partial_: true
+  input_struct_path: ${traj_input_path}
+  reference_pdb_path: ${mole_input_path}
+  starting_traj_index: 0
+  plumed: ${plumed}
+  steps: 10000000
+  label: ${name}
+  model_name: esen-sm-conserving-all-omol
+  traj_interval: 500
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - ${time_step}
+      - ${get_const:ase.units,fs}
+    temperature_K: ${temperature_K}
+    friction:
+      _target_: operator.truediv
+      _args_:
+      - 0.001
+      - ${get_const:ase.units,fs}
+  task_name: omol
+  spin: 1
+  charge: 0
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}
+reus: false

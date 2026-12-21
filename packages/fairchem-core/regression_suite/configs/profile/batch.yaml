@@ -1,7 +1,7 @@
-# FAIRChem's batch preset for heterogeneous inputs: unmerged, eager, activation
-# checkpointing.
+# FAIRChem's single_point mode (legacy name batch) for heterogeneous inputs:
+# unmerged, eager, activation checkpointing.
 label: batch
-preset: batch
+preset: single_point
 # Pinned so the backend the predictor would choose is part of the run identity.
 inference_settings:
   execution_mode: general

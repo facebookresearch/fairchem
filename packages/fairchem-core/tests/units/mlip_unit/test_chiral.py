@@ -108,7 +108,9 @@ def test_uma_cases_all(
     batch1 = data_list_collater([sample1], otf_graph=True)
     batch2 = data_list_collater([sample2], otf_graph=True)
 
-    predictor = MLIPPredictUnit(direct_inference_checkpoint_pt, device="cpu")
+    predictor = MLIPPredictUnit(
+        direct_inference_checkpoint_pt, device="cpu", inference_settings="single_point"
+    )
     predictor.model = predictor.model.to(dtype)
 
     energy1 = predictor.predict(batch1)["energy"]

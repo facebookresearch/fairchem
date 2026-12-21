@@ -1,0 +1,100 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+#
+# Prepared filenames retain source identity; provide the exact input states locally.
+description: 2D metad on CV1/CV2 for NDPK with esen-sm-conserving-all-omol; port of
+  trial_93
+mole_input_path: ${data_root}/ndpk/starting_structures/reference_ndpk.pdb
+C2C_DIST: 1.2
+OPES_BARRIER: 200
+OPES_PACE: 500
+temperature_K: 300
+time_step: 0.5
+plumed_setup:
+- MOLINFO STRUCTURE=${mole_input_path}
+- 'ATP: GROUP ATOMS=2320-2362'
+- 'PRO: GROUP ATOMS=1787,1789,1790,1792,1794'
+- WHOLEMOLECULES ENTITY0=ATP ENTITY1=PRO
+- 'PROc: CENTER ATOMS=PRO'
+- 'ATPc: CENTER ATOMS=ATP'
+- 'cd: DISTANCE ATOMS=PROc,ATPc'
+- 'wall_com: UPPER_WALLS ARG=cd AT=${C2C_DIST} KAPPA=500.0'
+- 'Cw:  COORDINATION GROUPA=2320 GROUPB=2364-32339:3 R_0=0.20 MM=30 NN=8 NLIST NL_CUTOFF=0.3
+  NL_STRIDE=40'
+- 'Cw_res: UPPER_WALLS ARG=Cw AT=0.0 KAPPA=1000.0 EPS=0.01'
+- 'OH_bond: DISTANCE ATOMS=2337,2355'
+- 'OH_bond_res: RESTRAINT ARG=OH_bond AT=0.1 KAPPA=150.0'
+- 'CPO: COORDINATION GROUPA=2320 GROUPB=2337 R_0=0.20 MM=30 NN=8'
+- 'CPO_res: UPPER_WALLS ARG=CPO AT=0.0 KAPPA=1000.0 EPS=0.01'
+- 'CP1: COORDINATION GROUPA=2320 GROUPB=1792 R_0=0.18'
+- 'CP2: COORDINATION GROUPA=2320 GROUPB=2325,2326,2327 R_0=0.18'
+- 'cv1: COMBINE ARG=CP1,CP2 COEFFICIENTS=1.000,-1.000 PERIODIC=NO'
+- 'CH1: COORDINATION GROUPA=1793 GROUPB=2321,2322 R_0=0.12'
+- 'dH11: DISTANCE ATOMS=1793,2321'
+- 'dH12: DISTANCE ATOMS=1793,2322'
+- 'dH1_res: UPPER_WALLS ARG=dH11,dH12 AT=0.6,0.6 KAPPA=1000.0,1000.0'
+- 'CH2: COORDINATION GROUPA=1793 GROUPB=1792 R_0=0.12'
+- 'dH2: DISTANCE ATOMS=1793,1792'
+- 'dH2_res: UPPER_WALLS ARG=dH2 AT=0.6 KAPPA=1000.0'
+- 'cv2: COMBINE ARG=CH1,CH2 COEFFICIENTS=1.000,-1.000 PERIODIC=NO'
+- FLUSH STRIDE=100
+- 'metad: METAD ARG=cv1,cv2 PACE=${OPES_PACE} SIGMA=0.05,0.05 TEMP=300 HEIGHT=5.0
+  BIASFACTOR=40 GRID_MIN=-1.5,-1.5 GRID_MAX=1.5,1.5 FILE=OUTPUT_DIR/HILLS GRID_WSTRIDE=500
+  GRID_BIN=1000,1000 GRID_WFILE=OUTPUT_DIR/GRID'
+- PRINT FMT=%g STRIDE=10 FILE=OUTPUT_DIR/COLVAR ARG=cd,CP1,CP2,cv1,CH1,CH2,dH11,dH12,dH1_res.bias,dH2,dH2_res.bias,cv2,Cw,wall_com.bias,Cw_res.bias,OH_bond,OH_bond_res.bias,CPO,CPO_res.bias,metad.bias
+output: ./results
+name: ndpk-2d_metad
+cluster: false
+workers: 1
+plumed:
+  _target_: ase.calculators.plumed.Plumed
+  _partial_: true
+  input: ${plumed_setup}
+  timestep:
+    _target_: operator.mul
+    _args_:
+    - ${time_step}
+    - ${get_const:ase.units,fs}
+  kT:
+    _target_: operator.mul
+    _args_:
+    - ${temperature_K}
+    - ${get_const:ase.units,kB}
+# Default: the archived single starting frame. Override with your local
+# trajectory and set function.starting_traj_index to the intended frame.
+traj_input_path: ${data_root}/ndpk/starting_structures/wt_metad_starting_frame.traj
+function:
+  _target_: fairchem.applications.enzyme_catalysis.common.dynamics.run_plumed
+  _partial_: true
+  label: ${name}
+  input_struct_path: ${traj_input_path}
+  starting_traj_index: 0
+  plumed: ${plumed}
+  model_name: esen-sm-conserving-all-omol
+  task_name: omol
+  spin: 1
+  charge: 0
+  steps: 20000000
+  traj_interval: 1000
+  log_interval: 1000
+  settings:
+    _target_: fairchem.core.units.mlip_unit.api.inference.inference_settings_multigpu
+  dynamics:
+    _target_: ase.md.langevin.Langevin
+    _partial_: true
+    timestep:
+      _target_: operator.mul
+      _args_:
+      - ${time_step}
+      - ${get_const:ase.units,fs}
+    temperature_K: ${temperature_K}
+    friction:
+      _target_: operator.truediv
+      _args_:
+      - 0.001
+      - ${get_const:ase.units,fs}
+  reference_pdb_path: ${mole_input_path}
+reus: false
+data_root: ${oc.env:FAIRCHEM_ENZYME_DATA_ROOT}

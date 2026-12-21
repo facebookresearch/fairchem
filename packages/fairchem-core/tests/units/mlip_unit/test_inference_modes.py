@@ -22,6 +22,8 @@ from fairchem.core.datasets.atomic_data import AtomicData, atomicdata_list_to_ba
 from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     InferenceSettings,
+    MergeMoleConsistencyError,
+    inference_settings_help,
     inference_settings_high_precision,
 )
 
@@ -318,8 +320,8 @@ def test_checkpoints_work(conserving_mole_checkpoint, direct_mole_checkpoint):
 
 
 @pytest.mark.gpu()
-def test_mole_merge_inference_falls_back(
-    conserving_mole_checkpoint, fake_uma_dataset, caplog
+def test_mole_merge_inference_raises_for_another_system(
+    conserving_mole_checkpoint, fake_uma_dataset
 ):
     conserving_inference_checkpoint_pt, conserving_train_state_yaml = (
         conserving_mole_checkpoint
@@ -361,12 +363,13 @@ def test_mole_merge_inference_falls_back(
     batch = data_list_collater(
         [sample], otf_graph=not inference_mode.external_graph_gen
     )
-    with caplog.at_level("WARNING"):
-        _ = predictor.predict(batch.clone())
-    assert "fast path (merge_mole + compile) is only available" in caplog.text
-    assert predictor.inference_settings.merge_mole is False
-    assert predictor.inference_settings.compile is False
-    assert predictor.inference_settings.execution_mode == "general"
+    with pytest.raises(MergeMoleConsistencyError) as error:
+        predictor.predict(batch.clone())
+    assert "the merged MOLE model requires the same composition" in str(error.value)
+    assert str(error.value).endswith(inference_settings_help())
+    # Nothing fell back: the predictor keeps its settings and its first system.
+    assert predictor.inference_settings.merge_mole is True
+    assert predictor.inference_settings.execution_mode == "umas_fast_gpu"
 
     sample = a2g(db.get_atoms(0), task_name="oc20")
     batch = data_list_collater(
@@ -376,11 +379,10 @@ def test_mole_merge_inference_falls_back(
 
 
 @pytest.mark.parametrize("contract_change", ["composition", "task", "charge", "spin"])
-def test_mole_merge_contract_change_permanently_disables_fast_path(
+def test_mole_merge_contract_change_raises(
     contract_change,
     conserving_mole_checkpoint,
     fake_uma_dataset,
-    caplog,
     monkeypatch,
 ):
     checkpoint, _ = conserving_mole_checkpoint
@@ -389,8 +391,8 @@ def test_mole_merge_contract_change_permanently_disables_fast_path(
         compile=True,
         external_graph_gen=True,
     )
-    # Exercise the compile flag and fallback state transition without paying the
-    # torch.compile startup cost in this behavioral test.
+    # Exercise the compile flag without paying the torch.compile startup cost in
+    # this behavioral test.
     monkeypatch.setattr(torch, "compile", lambda model, **kwargs: model)
 
     db = AseDBDataset(config={"src": os.path.join(fake_uma_dataset, "oc20")})
@@ -422,18 +424,16 @@ def test_mole_merge_contract_change_permanently_disables_fast_path(
     )
     predictor.predict(initial)
 
-    with caplog.at_level("WARNING"):
-        output = predictor.predict(changed)
+    with pytest.raises(MergeMoleConsistencyError) as error:
+        predictor.predict(changed)
 
-    assert output
-    assert "fast path (merge_mole + compile) is only available" in caplog.text
-    assert "inference_settings='batch'" in caplog.text
-    assert predictor.inference_settings.merge_mole is False
-    assert predictor.inference_settings.compile is False
-
-    caplog.clear()
-    predictor.predict(initial)
-    assert "fast path (merge_mole + compile) is only available" not in caplog.text
+    message = str(error.value)
+    assert message.startswith("Cannot run with inference_settings=InferenceSettings(")
+    assert "the merged MOLE model requires the same composition" in message
+    assert message.endswith(inference_settings_help())
+    assert predictor.inference_settings.merge_mole is True
+    assert predictor.inference_settings.compile is True
+    assert predictor.predict(initial)
 
 
 def test_mole_merge_on_non_mole_model(direct_checkpoint, fake_uma_dataset):
@@ -563,5 +563,7 @@ def test_supports_single_atoms_in_checkpoint(conserving_mole_checkpoint):
     model config has the flag set on the loaded predict unit.
     """
     inference_checkpoint_pt, _ = conserving_mole_checkpoint
-    predictor = MLIPPredictUnit(inference_checkpoint_pt, device="cpu")
+    predictor = MLIPPredictUnit(
+        inference_checkpoint_pt, device="cpu", inference_settings="single_point"
+    )
     assert predictor.model.module.supports_single_atoms is True

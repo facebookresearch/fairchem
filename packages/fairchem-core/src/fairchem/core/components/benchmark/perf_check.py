@@ -25,6 +25,7 @@ from fairchem.core.units.mlip_unit import MLIPPredictUnit
 from fairchem.core.units.mlip_unit.api.inference import (
     InferenceSettings,
     inference_settings_high_precision,
+    inference_settings_single_point,
 )
 
 if TYPE_CHECKING:
@@ -820,7 +821,8 @@ class MixedPerfCheckRunner(Runner):
         pool_n_per_bucket: int = 2,
         pool_tasks: tuple[str, ...] = ("oc20", "omat", "omol", "odac", "omc"),
         oom_policy: str = "skip",
-        inference_settings: InferenceSettings = inference_settings_high_precision(),  # noqa: B008
+        # Mixed batches need unmerged MOLE: a merged model raises for them.
+        inference_settings: InferenceSettings = inference_settings_single_point(),  # noqa: B008
     ):
         from fairchem.core.components.benchmark.systems import (
             get_diverse_benchmark_pool,
